@@ -116,3 +116,18 @@ Status terms:
 - Single/group frames use the real User RPC permission methods and server-owned
   sender, message ID, and timestamp. Until phase 6 supplies canonical Kafka
   publication, an accepted frame returns `PUBLISHER_UNAVAILABLE`, never success.
+
+## Phase-6 evidence
+
+- An authenticated frame publishes one typed version-1 event to
+  `message-topic`, keyed by session ID; independent Store and Route groups both
+  consume it without a second producer write.
+- Redis proposal/lease/accepted state and MySQL's two unique identities make a
+  repeated `(senderId,clientMessageId)` return the original message result;
+  Kafka or dependency failure cannot produce a successful ACK.
+- Routing uses one group, one member RPC per group message, leased route
+  ownership, and per-node Redis Streams. Realtime verifies connection ID and
+  XACKs only after bounded-queue enqueue.
+- Fresh two-node E2E proves cross-node single/group delivery, session ordering,
+  offline persistence, one canonical publication, and Pending recovery through
+  XAUTOCLAIM. These are at-least-once/idempotent effects, not Exactly Once.

@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jiawei-wang-dev/relayim-go/common/event"
 	"github.com/jiawei-wang-dev/relayim-go/service/user/rpc/pb"
 )
 
@@ -24,7 +25,7 @@ const (
 
 type MessageIDGenerator interface{ NextID() int64 }
 type MessagePublisher interface {
-	Publish(context.Context, CanonicalMessage) error
+	Publish(context.Context, CanonicalMessage) (CanonicalMessage, bool, error)
 }
 type MessageValidator interface {
 	ValidateSingle(context.Context, int64, int64, int64) (bool, string, error)
@@ -33,18 +34,11 @@ type MessageValidator interface {
 
 type UnavailablePublisher struct{}
 
-func (UnavailablePublisher) Publish(context.Context, CanonicalMessage) error {
-	return ErrPublisherUnavailable
+func (UnavailablePublisher) Publish(context.Context, CanonicalMessage) (CanonicalMessage, bool, error) {
+	return CanonicalMessage{}, false, ErrPublisherUnavailable
 }
 
-type CanonicalMessage struct {
-	MessageID                       int64  `json:"messageId"`
-	ClientMessageID                 string `json:"clientMessageId"`
-	SenderID, ReceiverID, SessionID int64
-	SessionType, Type               int32
-	Content                         string
-	CreatedTime                     time.Time
-}
+type CanonicalMessage = event.MessagePayload
 
 type inboundMessage struct {
 	ClientMessageID string `json:"clientMessageId"`
@@ -112,18 +106,26 @@ func (h *MessageHandler) Handle(ctx context.Context, connection *Connection, pay
 		return marshalOutbound(Outbound{Type: "ack", Success: false, Code: reason, ClientMessageID: clientID})
 	}
 	created := h.now().UTC()
-	message := CanonicalMessage{MessageID: h.ids.NextID(), ClientMessageID: clientID, SenderID: connection.userID, ReceiverID: inbound.ReceiverID, SessionID: inbound.SessionID, SessionType: inbound.SessionType, Type: inbound.Type, Content: inbound.Content, CreatedTime: created}
+	message := CanonicalMessage{MessageID: h.ids.NextID(), ClientMessageID: clientID, SenderID: connection.userID, ReceiverID: inbound.ReceiverID, SessionID: inbound.SessionID, SessionType: inbound.SessionType, MessageType: inbound.Type, Content: inbound.Content, CreatedTime: created}
 	publishCtx, publishCancel := context.WithTimeout(ctx, h.rpcTimeout)
-	err = h.publisher.Publish(publishCtx, message)
+	accepted, duplicate, err := h.publisher.Publish(publishCtx, message)
 	publishCancel()
 	if err != nil {
 		code := "PUBLISH_FAILED"
 		if errors.Is(err, ErrPublisherUnavailable) {
 			code = "PUBLISHER_UNAVAILABLE"
+		} else if errors.Is(err, ErrPublishInProgress) {
+			code = "DUPLICATE_IN_PROGRESS"
+		} else if errors.Is(err, ErrClientIDConflict) {
+			code = "CLIENT_MESSAGE_ID_CONFLICT"
 		}
 		return marshalOutbound(Outbound{Type: "ack", Success: false, Code: code, ClientMessageID: clientID})
 	}
-	return marshalOutbound(Outbound{Type: "ack", Success: true, MessageID: message.MessageID, CreatedTime: created.Format(time.RFC3339Nano), ClientMessageID: clientID})
+	code := ""
+	if duplicate {
+		code = "DUPLICATE"
+	}
+	return marshalOutbound(Outbound{Type: "ack", Success: true, Code: code, MessageID: accepted.MessageID, CreatedTime: accepted.CreatedTime.UTC().Format(time.RFC3339Nano), ClientMessageID: accepted.ClientMessageID})
 }
 
 type GRPCValidator struct{ client pb.UserRpcClient }

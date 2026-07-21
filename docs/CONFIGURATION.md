@@ -46,6 +46,23 @@ Realtime readiness becomes false on shutdown or etcd lease failure. Redis
 route registration failure rejects a handshake with 503; renew failure closes
 the connection rather than advertising stale online state.
 
+## Phase-6 messaging
+
+Realtime now also requires `RELAYIM_KAFKA_BROKERS`; the only chat topic is the
+fixed `message-topic`. `RELAYIM_MESSAGE_PUBLISH_TIMEOUT` must be shorter than
+the publish lock TTL, and that lock must be shorter than the dedupe TTL. Every
+Realtime process needs a unique `RELAYIM_DELIVERY_CONSUMER_NAME`. Read block,
+claim idle, batch size, and maximum attempts are bounded at startup.
+
+`relayim-message-worker` requires MySQL, Redis, Kafka, User RPC, a unique
+Snowflake pair, and its HTTP listen address. Group size, Kafka message bytes,
+consumer retry backoff, and shutdown timeout have validated limits. It reports
+not-ready unless both independent Kafka consumers are running.
+
+Topic, consumer-group, and Redis key names are code-owned constants rather
+than free-form production configuration. This prevents store/push name drift
+and avoids configuring notification or RedPacket ghost topics early.
+
 ## Secret-safe logging
 
 The shared logger redacts fields whose names identify passwords, tokens,

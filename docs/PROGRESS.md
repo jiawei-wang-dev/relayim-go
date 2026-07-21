@@ -268,7 +268,48 @@
 - The current product retains one active connection per user; multi-device
   semantics are not introduced.
 
-## Next: phase 6
+## Phase 6 — Canonical message delivery
 
-Freeze the canonical versioned message event, implement one Kafka publish plus
-independent Store/Route groups, and deliver through per-node Redis Streams.
+### Implemented
+
+- Added strict typed message event version 1, one-pass JSON encoding, fixed
+  `message-topic`, session keying, and redacted permanent-event DLQ metadata.
+- Replaced the unavailable boundary with synchronous Kafka publication and
+  Redis proposal/publish-lease/accepted-event idempotency that preserves the
+  original result across concurrent, failed, and late client retries.
+- Added `relayim-message-worker` with observable Store and Route groups,
+  retry-before-commit behavior, MySQL identity checks, batch group membership,
+  route expiry checks, and per-node Redis Stream append.
+- Added node-specific Stream consumers, connection-ID validation, write-pump
+  enqueue-before-XACK, Pending inspection, XAUTOCLAIM, bounded retry DLQ, and
+  coordinated cancellation/producer/reader shutdown.
+- Disabled expanded SQL statement logs in the message process so content never
+  enters application logs; added public config, Make targets, event/messaging
+  docs, and no ghost notification or RedPacket topics.
+
+### Verification
+
+- Unit tests cover schema/version/double-encoding, producer bytes/close/failure,
+  Store insert/duplicate/conflict/transient retry/poison, Router online/offline/
+  batch/XADD retry duplication, and consumer commit order/shutdown.
+- Fresh pinned Kafka, Redis, MySQL, etcd, and MinIO E2E starts User, User RPC,
+  Gateway, Message Worker, and two Realtime nodes. It proves one canonical
+  publish, two groups, stable retry IDs after proposal removal, conflict denial,
+  cross-node single/group delivery, session order, offline persistence,
+  Pending/XAUTOCLAIM recovery, clean routes/leases, and safe logs.
+- Local Go 1.24 generation, tidy/verify, full test/vet, scoped race, diff,
+  reference-material, and credential scans are phase-gate requirements.
+
+### Risks carried forward
+
+- Phase 7 owns Canal hot caching, Offline pull/ACK, notification consumers and
+  queries. Redis online delivery never replaces MySQL truth.
+- Kafka partition expansion changes key-to-partition mapping; any future change
+  requires a documented drain/cutover ordering boundary.
+- Legacy connection-scoped client IDs cannot deduplicate reconnect retries; new
+  clients must send a stable `clientMessageId`.
+
+## Next: phase 7
+
+Start Offline, NotificationStoreConsumer, and CanalRunner; add seven-day hot
+history, composite cursors, response-loss-safe pull, and monotonic ACK.

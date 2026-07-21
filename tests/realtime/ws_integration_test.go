@@ -58,15 +58,15 @@ func TestPhase5WebSocketLifecycle(t *testing.T) {
 	if current := waitConnectionID(t, client, key); current != secondID {
 		t.Fatalf("old cleanup removed/replaced new route: %q", current)
 	}
-	assertUnavailableACK(t, second, map[string]any{"clientMessageId": "single-c1", "senderId": 999, "receiverId": friendID, "sessionId": singleID, "sessionType": 0, "type": 1, "content": "hello"})
-	assertUnavailableACK(t, second, map[string]any{"clientMessageId": "group-c1", "senderId": 999, "sessionId": groupID, "sessionType": 1, "type": 1, "content": "hello group"})
+	assertPublishACK(t, second, map[string]any{"clientMessageId": "single-c1", "senderId": 999, "receiverId": friendID, "sessionId": singleID, "sessionType": 0, "type": 1, "content": "hello"})
+	assertPublishACK(t, second, map[string]any{"clientMessageId": "group-c1", "senderId": 999, "sessionId": groupID, "sessionType": 1, "type": 1, "content": "hello group"})
 	var pingCount atomic.Int64
 	second.SetPingHandler(func(data string) error {
 		pingCount.Add(1)
 		return second.WriteControl(websocket.PongMessage, []byte(data), time.Now().Add(time.Second))
 	})
 	time.Sleep(2200 * time.Millisecond)
-	assertUnavailableACK(t, second, map[string]any{"clientMessageId": "ping-c1", "receiverId": friendID, "sessionId": singleID, "sessionType": 0, "type": 1, "content": "after ping"})
+	assertPublishACK(t, second, map[string]any{"clientMessageId": "ping-c1", "receiverId": friendID, "sessionId": singleID, "sessionType": 0, "type": 1, "content": "after ping"})
 	if pingCount.Load() == 0 {
 		t.Fatal("protocol Ping was not observed")
 	}
@@ -149,7 +149,7 @@ func TestPhase5RedisRouteOwnership(t *testing.T) {
 	}
 }
 
-func assertUnavailableACK(t *testing.T, connection *websocket.Conn, message map[string]any) {
+func assertPublishACK(t *testing.T, connection *websocket.Conn, message map[string]any) {
 	t.Helper()
 	if err := connection.WriteJSON(message); err != nil {
 		t.Fatal(err)
@@ -158,8 +158,14 @@ func assertUnavailableACK(t *testing.T, connection *websocket.Conn, message map[
 	if err := connection.ReadJSON(&ack); err != nil {
 		t.Fatal(err)
 	}
+	if os.Getenv("RELAYIM_TEST_EXPECT_PUBLISH_SUCCESS") == "true" {
+		if ack["success"] != true || ack["messageId"] == nil {
+			t.Fatalf("canonical publish was not accepted: %#v", ack)
+		}
+		return
+	}
 	if ack["success"] != false || ack["code"] != "PUBLISHER_UNAVAILABLE" {
-		t.Fatalf("fake success ack: %#v", ack)
+		t.Fatalf("unavailable publisher response: %#v", ack)
 	}
 }
 func waitConnectionID(t *testing.T, client *redis.Client, key string) string {

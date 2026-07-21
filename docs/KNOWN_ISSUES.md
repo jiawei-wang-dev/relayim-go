@@ -95,6 +95,19 @@ This register records defects confirmed from the reference source, the study doc
 | KI-014 | Phase-5 closed | TTL Hash leases replace the global non-expiring route; renew/delete validate ownership. Phase 6 consumes the route. |
 | KI-038 | In progress | Handshake, revocation, origin, replacement, queue pressure, writer serialization, publisher failure, Lua ownership, shutdown, and E2E tests are added. |
 
+## Phase-6 status update
+
+| ID | Status after phase 6 | Evidence / remaining work |
+|---|---|---|
+| KI-013 | Closed | One Router group resolves leased node ownership and writes node-specific Streams; two-node E2E delivers across nodes and XAUTOCLAIM recovers Pending work. |
+| KI-015 | Closed | Realtime publishes one versioned event to `message-topic` with Kafka key `sessionId`; Store and Route groups independently consume it. |
+| KI-016 | Closed | Publish errors fail the ACK; Redis proposal/lease/accepted-event state and MySQL unique keys return the original result for client retries. |
+| KI-017 | Closed for messages | Typed version-1 envelope, strict one-pass JSON codec, central validation, unsupported-version rejection, and redacted poison DLQ are tested. Notification events remain phase 7. |
+| KI-019 | Message consumer closed | Transient MySQL errors retry before commit; matching duplicates succeed idempotently and permanent conflicts/poison events require a DLQ write. Phase-7 notification wiring remains. |
+| KI-027 | Messaging side closed | The canonical message path no longer defines store/push duplicates. RedPacket Outbox integration remains phase 8. |
+| KI-033 | Phase-6 messaging closed | Only `message-topic` is configured for this phase; friend/notification/RedPacket ghost topics are absent until a real owning flow exists. |
+| KI-038 | In progress | Event, publish failure/idempotency, Store retry/duplicate/DLQ, route batching/failure, Stream Pending/reclaim, ordering, offline, two-node, race, and shutdown coverage is added. |
+
 ## Resolution rules
 
 1. A row is closed only when its fix and regression test are committed.

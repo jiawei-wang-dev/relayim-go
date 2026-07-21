@@ -1,8 +1,8 @@
 # Realtime WebSocket lifecycle
 
-Phase 5 provides authenticated connection lifecycle at `GET /ws/chat`. It does
-not yet provide Kafka persistence or multi-node message delivery; those are
-phase 6 responsibilities.
+Phase 5 established authenticated connection lifecycle at `GET /ws/chat`.
+Phase 6 connects that boundary to canonical Kafka publication and per-node
+Redis Stream delivery.
 
 ## Handshake and identity
 
@@ -42,15 +42,21 @@ Realtime registers under `/relayim/services/realtime/<nodeId>/...` with an etcd
 lease. The registration value is the configured public `ws://` or `wss://` URL,
 which lets User API return a usable endpoint without exposing credentials.
 
-## Message boundary in phase 5
+## Message publish and delivery
 
-The server assigns message ID/time and derives legacy missing
-`clientMessageId` as `legacy:<connectionId>:<sequence>`. This only preserves old
-client connectivity; phase 6 finalizes cross-reconnect idempotency. Permission
-validation is real. The production publisher is intentionally unavailable, so
-a validated send returns `PUBLISHER_UNAVAILABLE` with `success=false`; no fake
-delivery acknowledgement is possible.
+The server assigns message ID/time and derives a missing `clientMessageId` as
+`legacy:<connectionId>:<sequence>`. New client IDs use the Redis proposal,
+publish-lease, and accepted-event state documented in `MESSAGING.md`; Kafka
+failure never produces success. The event is keyed by session and published
+once to `message-topic` for independent Store and Route groups.
 
-Shutdown first makes readiness fail, cancels and closes all connections, waits
-for pumps through HTTP draining, compare-deletes routes, revokes the etcd lease,
-and then closes RPC/Redis dependencies.
+Each node consumes `<namespace>:realtime:deliver:<nodeId>` with a unique
+consumer name. A Stream entry is delivered only when user and connection ID
+still match the local ChannelManager, and only through the bounded write pump.
+Successful enqueue precedes XACK; idle Pending entries use XAUTOCLAIM after a
+node failure.
+
+Shutdown first makes readiness fail, stops the node Stream consumer, cancels
+and closes all connections, waits for pumps through HTTP draining,
+compare-deletes routes, revokes the etcd lease, flushes/closes the synchronous
+Kafka producer, and then closes RPC/Redis dependencies.

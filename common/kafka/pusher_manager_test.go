@@ -93,3 +93,19 @@ func TestPusherManagerReturnsPublishAndCloseErrors(t *testing.T) {
 		t.Fatalf("push after close returned %v", err)
 	}
 }
+
+func TestKPushBytesDoesNotDoubleEncodeJSON(t *testing.T) {
+	producer := &fakeProducer{}
+	manager, err := kafka.NewPusherManagerWithFactory(
+		kafka.Config{Brokers: []string{"127.0.0.1:9092"}, Topics: []string{"message-topic"}},
+		func([]string, string) (kafka.Producer, error) { return producer, nil },
+	)
+	testutil.NoError(t, err)
+	t.Cleanup(func() { _ = manager.Close() })
+	testutil.NoError(t, manager.KPushBytes(context.Background(), "message-topic", "session-9", []byte(`{"eventId":"event-1"}`)))
+	testutil.Equal(t, "session-9", producer.key)
+	testutil.Equal(t, `{"eventId":"event-1"}`, producer.payload)
+	if err = manager.KPushBytes(context.Background(), "message-topic", "session-9", []byte(`not-json`)); err == nil {
+		t.Fatal("invalid canonical payload was accepted")
+	}
+}

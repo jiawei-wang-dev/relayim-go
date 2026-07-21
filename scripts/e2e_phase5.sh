@@ -10,10 +10,12 @@ cleanup(){ status=$?; if [[ $status -ne 0 ]]; then for log in "$user_log" "$rpc_
 trap cleanup EXIT INT TERM
 mysql_password="$(openssl rand -hex 16)"; redis_password="$(openssl rand -hex 16)"; minio_access="e2e$(openssl rand -hex 6)"; minio_secret="$(openssl rand -hex 20)"; jwt_secret="$(openssl rand -hex 32)"; identity_secret="$(openssl rand -hex 32)"; verification_pepper="$(openssl rand -hex 32)"
 printf '%s\n' "RELAYIM_MYSQL_ROOT_PASSWORD=$mysql_password" "RELAYIM_MYSQL_PASSWORD=$mysql_password" "RELAYIM_MYSQL_DATABASE=relayim" "RELAYIM_MYSQL_USER=relayim" "RELAYIM_MYSQL_PORT=13306" "RELAYIM_REDIS_PASSWORD=$redis_password" "RELAYIM_REDIS_PORT=16379" "RELAYIM_ETCD_PORT=12379" "RELAYIM_MINIO_ACCESS_KEY=$minio_access" "RELAYIM_MINIO_SECRET_KEY=$minio_secret" "RELAYIM_MINIO_PORT=19000" "RELAYIM_MINIO_CONSOLE_PORT=19001" >"$env_file"; chmod 600 "$env_file"
-docker compose --project-name "$compose_project" --env-file "$env_file" -f "$repo_dir/deploy/compose/docker-compose.yml" up -d --wait mysql redis etcd minio >/dev/null
+docker compose --project-name "$compose_project" --env-file "$env_file" -f "$repo_dir/deploy/compose/docker-compose.yml" up -d --wait mysql redis etcd minio kafka >/dev/null
+docker compose --project-name "$compose_project" --env-file "$env_file" -f "$repo_dir/deploy/compose/docker-compose.yml" exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server 127.0.0.1:9092 --create --if-not-exists --topic message-topic --partitions 3 --replication-factor 1 >/dev/null
 export GOTOOLCHAIN=local GOCACHE="${GOCACHE:-/tmp/relayim-go-cache}" RELAYIM_ENVIRONMENT=test
 export RELAYIM_MYSQL_DSN="relayim:${mysql_password}@tcp(127.0.0.1:13306)/relayim?parseTime=true&loc=UTC&charset=utf8mb4"
 export RELAYIM_REDIS_ADDR=127.0.0.1:16379 RELAYIM_REDIS_PASSWORD="$redis_password" RELAYIM_REDIS_NAMESPACE=relayim-phase5-e2e RELAYIM_ETCD_ENDPOINTS=127.0.0.1:12379
+export RELAYIM_KAFKA_BROKERS=127.0.0.1:9092
 export RELAYIM_JWT_SIGNING_KEY="$jwt_secret" RELAYIM_INTERNAL_IDENTITY_SECRET="$identity_secret" RELAYIM_VERIFICATION_PEPPER="$verification_pepper" RELAYIM_TEST_VERIFICATION_FILE="$delivery_file"
 export RELAYIM_SNOWFLAKE_WORKER_ID=0 RELAYIM_SNOWFLAKE_DATACENTER_ID=0 RELAYIM_USER_RPC_SNOWFLAKE_WORKER_ID=1 RELAYIM_USER_RPC_SNOWFLAKE_DATACENTER_ID=0
 export RELAYIM_REALTIME_SNOWFLAKE_WORKER_ID=2 RELAYIM_REALTIME_SNOWFLAKE_DATACENTER_ID=0
@@ -23,7 +25,10 @@ export RELAYIM_REALTIME_LISTEN_ADDR=127.0.0.1:18083 RELAYIM_REALTIME_ADVERTISE_A
 export RELAYIM_REALTIME_WRITE_WAIT=1s RELAYIM_REALTIME_PONG_WAIT=4s RELAYIM_REALTIME_PING_PERIOD=2s RELAYIM_REALTIME_ROUTE_LEASE_TTL=8s RELAYIM_REALTIME_ROUTE_RENEW=3s RELAYIM_REALTIME_RPC_TIMEOUT=2s
 (cd "$repo_dir" && go run ./cmd/relayim-migrate -dir migrations >/dev/null)
 (cd "$repo_dir" && go build -o "$run_dir/user" ./cmd/relayim-user-api && go build -o "$run_dir/rpc" ./cmd/relayim-user-rpc && go build -o "$run_dir/gateway" ./cmd/relayim-gateway && go build -o "$run_dir/realtime" ./cmd/relayim-realtime)
-"$run_dir/user" >"$user_log" 2>&1 & user_pid=$!; "$run_dir/rpc" >"$rpc_log" 2>&1 & rpc_pid=$!; "$run_dir/gateway" >"$gateway_log" 2>&1 & gateway_pid=$!; "$run_dir/realtime" >"$realtime_log" 2>&1 & realtime_pid=$!
+"$run_dir/user" >"$user_log" 2>&1 & user_pid=$!; "$run_dir/rpc" >"$rpc_log" 2>&1 & rpc_pid=$!; "$run_dir/gateway" >"$gateway_log" 2>&1 & gateway_pid=$!
+for _ in $(seq 1 60); do if curl -fsS http://127.0.0.1:18080/readyz >/dev/null 2>&1 && nc -z 127.0.0.1 18082 >/dev/null 2>&1; then break; fi; sleep 1; done
+curl -fsS http://127.0.0.1:18080/readyz >/dev/null; nc -z 127.0.0.1 18082 >/dev/null
+"$run_dir/realtime" >"$realtime_log" 2>&1 & realtime_pid=$!
 for _ in $(seq 1 60); do if curl -fsS http://127.0.0.1:18080/readyz >/dev/null 2>&1 && curl -fsS http://127.0.0.1:18083/readyz >/dev/null 2>&1; then break; fi; sleep 1; done
 curl -fsS http://127.0.0.1:18080/readyz >/dev/null; curl -fsS http://127.0.0.1:18083/readyz >/dev/null
 register_user(){ local label="$1" account code response; account="phase5-${label}-$(date +%s)@example.com"; curl -fsS "http://127.0.0.1:18080/api/user/sendCaptcha?purpose=register&account=$account" >/dev/null; for _ in $(seq 1 30); do code="$(awk -F'|' -v account="$account" '$1==account&&$2=="register"{value=$3}END{print value}' "$delivery_file" 2>/dev/null||true)"; [[ ${#code} -eq 6 ]]&&break; sleep .2; done; [[ ${#code} -eq 6 ]]; response="$(curl -fsS http://127.0.0.1:18080/api/user/register -H 'Content-Type: application/json' -d "{\"account\":\"$account\",\"password\":\"Relay1234\",\"confirmPassword\":\"Relay1234\",\"code\":\"$code\",\"nickname\":\"Realtime $label\"}")"; jq -er '[.data.userId,.data.token]|@tsv'<<<"$response"; }
@@ -33,7 +38,7 @@ curl -fsS "http://127.0.0.1:18080/api/contact/$user_b/application/1" -H "Authori
 single_session="$(curl -fsS "http://127.0.0.1:18080/api/contact/$user_a/friend/$user_b" -H "Authorization: Bearer $token_a"|jq -er '.data.sessionId')"
 group_session="$(curl -fsS http://127.0.0.1:18080/api/group -H "Authorization: Bearer $token_a" -H 'Content-Type: application/json' -d "{\"creatorId\":$user_a,\"memberIds\":[$user_b]}"|jq -er '.data.sessionId')"
 uri="$(curl -fsS http://127.0.0.1:18080/api/user/refresh/uri -H "Authorization: Bearer $token_a"|jq -er '.data')"; [[ "$uri" == ws://127.0.0.1:18083/ws/chat ]]
-export RELAYIM_TEST_WS_URL="$uri" RELAYIM_TEST_WS_ORIGIN=http://localhost:3000 RELAYIM_TEST_ACCESS_TOKEN="$token_a" RELAYIM_TEST_USER_ID="$user_a" RELAYIM_TEST_FRIEND_ID="$user_b" RELAYIM_TEST_SINGLE_SESSION_ID="$single_session" RELAYIM_TEST_GROUP_SESSION_ID="$group_session"
+export RELAYIM_TEST_WS_URL="$uri" RELAYIM_TEST_WS_ORIGIN=http://localhost:3000 RELAYIM_TEST_ACCESS_TOKEN="$token_a" RELAYIM_TEST_USER_ID="$user_a" RELAYIM_TEST_FRIEND_ID="$user_b" RELAYIM_TEST_SINGLE_SESSION_ID="$single_session" RELAYIM_TEST_GROUP_SESSION_ID="$group_session" RELAYIM_TEST_EXPECT_PUBLISH_SUCCESS=true
 (cd "$repo_dir" && go test ./tests/realtime -run Phase5 -count=1)
 kill -TERM "$realtime_pid"; wait "$realtime_pid"; realtime_pid=""
 sleep .3

@@ -74,7 +74,7 @@ All monetary values remain `int64` cents. Core timestamps are UTC.
 |---|---|---|
 | `store-topic`, `message-topic` | `message-topic` | One canonical publish; store and route consumer groups |
 | `message-store-topic`, `message-push-topic` | `message-topic` | Remove mismatched RedPacket duplicates |
-| `system-notification-topic`, `store-notification-topic` | Versioned notification event flow; exact topic split finalized in phase 6 | Ensure online and durable consumers each receive required events |
+| `system-notification-topic`, `store-notification-topic` | No phase-6 topic; phase 7 adds one versioned notification flow with real producers/consumers | Do not configure a ghost topic |
 | `friend-request-creation-topic` | Fold into typed notification/domain events unless a real worker requires it | No orphan topic |
 | `friend-request-expiration-topic` | Remove or implement a durable expiry worker | No ghost topic |
 | `redpacket-creation-topic` | Outbox event `redpacket.created` | Producer is durable and has an actual publisher/handler |
@@ -82,7 +82,9 @@ All monetary values remain `int64` cents. Core timestamps are UTC.
 | `topic-redpacket-completed` | Typed idempotent completion event or settlement result | Conditional status transition |
 | `redpacket-expiration-topic` | Typed expiration work event | Processing/ACK/reaper state machine |
 
-Exact RelayIM topic names and envelope schemas will be frozen in phase 6 (messaging) and phase 8 (RedPacket), with fixed versions and initialization scripts.
+Message event version 1, `message-topic`, `relayim-message-store-v1`, and
+`relayim-message-route-v1` are frozen in phase 6. RedPacket event names remain
+owned by phase 8 and are not configured early.
 
 ## Phase-2 contract result
 

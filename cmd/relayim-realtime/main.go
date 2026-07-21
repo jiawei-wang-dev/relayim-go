@@ -11,7 +11,9 @@ import (
 
 	"github.com/jiawei-wang-dev/relayim-go/common/auth"
 	register "github.com/jiawei-wang-dev/relayim-go/common/etcd"
+	"github.com/jiawei-wang-dev/relayim-go/common/event"
 	"github.com/jiawei-wang-dev/relayim-go/common/idgen"
+	commonkafka "github.com/jiawei-wang-dev/relayim-go/common/kafka"
 	"github.com/jiawei-wang-dev/relayim-go/common/logsafe"
 	"github.com/jiawei-wang-dev/relayim-go/service/realtime"
 	"github.com/jiawei-wang-dev/relayim-go/service/user/rpc/pb"
@@ -30,7 +32,7 @@ func main() {
 	}
 }
 
-func run(ctx context.Context) error {
+func run(ctx context.Context) (runErr error) {
 	config, err := realtime.LoadConfig()
 	if err != nil {
 		return err
@@ -78,15 +80,40 @@ func run(ctx context.Context) error {
 	if rpcCheckErr != nil {
 		return errors.New("User RPC dependency initialization failed")
 	}
+	kafkaCheckCtx, kafkaCheckCancel := context.WithTimeout(ctx, 5*time.Second)
+	err = commonkafka.CheckTopic(kafkaCheckCtx, config.KafkaBrokers, event.MessageTopic)
+	kafkaCheckCancel()
+	if err != nil {
+		return errors.New("Kafka message-topic dependency initialization failed")
+	}
+	pushers, err := commonkafka.NewPusherManager(commonkafka.Config{Brokers: config.KafkaBrokers, Topics: []string{event.MessageTopic}})
+	if err != nil {
+		return err
+	}
+	defer func() { runErr = errors.Join(runErr, pushers.Close()) }()
 	validator, err := realtime.NewGRPCValidator(pb.NewUserRpcClient(rpcConn))
 	if err != nil {
 		return err
 	}
-	messageHandler, err := realtime.NewMessageHandler(validator, realtime.UnavailablePublisher{}, generator, config.RPCTimeout)
+	publisher, err := realtime.NewKafkaMessagePublisher(redisClient, pushers, generator, config.RedisNamespace, config.NodeID, config.PublishTimeout, config.MessageDedupeTTL, config.PublishLockTTL)
+	if err != nil {
+		return err
+	}
+	messageHandler, err := realtime.NewMessageHandler(validator, publisher, generator, config.RPCTimeout)
 	if err != nil {
 		return err
 	}
 	manager := realtime.NewChannelManager()
+	deliveryConsumer, err := realtime.NewDeliveryConsumer(redisClient, manager, realtime.DeliveryConsumerConfig{Namespace: config.RedisNamespace, NodeID: config.NodeID, ConsumerName: config.DeliveryConsumerName, ReadBlock: config.DeliveryReadBlock, ClaimIdle: config.DeliveryClaimIdle, BatchSize: config.DeliveryBatchSize, MaxDeliveries: config.DeliveryMaxAttempts})
+	if err != nil {
+		return err
+	}
+	initializeCtx, initializeCancel := context.WithTimeout(ctx, 5*time.Second)
+	err = deliveryConsumer.Initialize(initializeCtx)
+	initializeCancel()
+	if err != nil {
+		return err
+	}
 	realtimeServer, err := realtime.NewServer(config, authenticator, manager, routes, messageHandler, generator)
 	if err != nil {
 		return err
@@ -96,6 +123,10 @@ func run(ctx context.Context) error {
 		return err
 	}
 	defer registrar.Close()
+	serviceCtx, cancelService := context.WithCancel(ctx)
+	defer cancelService()
+	deliveryErrors := make(chan error, 1)
+	go func() { deliveryErrors <- deliveryConsumer.Run(serviceCtx) }()
 	httpServer := &http.Server{Addr: config.ListenAddr, Handler: realtimeServer.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 0, WriteTimeout: 0, IdleTimeout: 60 * time.Second}
 	serveErrors := make(chan error, 1)
 	go func() { serveErrors <- httpServer.ListenAndServe() }()
@@ -111,13 +142,24 @@ func run(ctx context.Context) error {
 			realtimeServer.SetReady(false)
 			return err
 		}
+	case err = <-deliveryErrors:
+		realtimeServer.SetReady(false)
+		if err != nil {
+			return err
+		}
 	}
 	realtimeServer.SetReady(false)
+	cancelService()
 	realtimeServer.Shutdown()
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), config.ShutdownTimeout)
 	defer cancel()
 	if err = httpServer.Shutdown(shutdownCtx); err != nil {
 		return err
 	}
-	return nil
+	select {
+	case err = <-deliveryErrors:
+		return err
+	case <-shutdownCtx.Done():
+		return errors.New("Realtime delivery consumer shutdown timed out")
+	}
 }

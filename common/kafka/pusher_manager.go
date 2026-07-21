@@ -99,6 +99,33 @@ func (m *PusherManager) KPush(ctx context.Context, topic, key string, message an
 	return m.push(ctx, topic, key, message, true)
 }
 
+// KPushBytes publishes one already-encoded canonical event without applying a
+// second JSON encoding layer.
+func (m *PusherManager) KPushBytes(ctx context.Context, topic, key string, payload []byte) error {
+	if ctx == nil {
+		return errors.New("kafka push context is nil")
+	}
+	if strings.TrimSpace(key) == "" {
+		return errors.New("kafka message key must not be blank")
+	}
+	if len(payload) == 0 || !json.Valid(payload) {
+		return errors.New("kafka canonical payload must be valid JSON")
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.closed {
+		return ErrPusherManagerClosed
+	}
+	producer, exists := m.producers[topic]
+	if !exists {
+		return fmt.Errorf("kafka producer for topic %q is not configured", topic)
+	}
+	if err := producer.KPush(ctx, key, string(payload)); err != nil {
+		return fmt.Errorf("push keyed kafka message to topic %q: %w", topic, err)
+	}
+	return nil
+}
+
 func (m *PusherManager) push(ctx context.Context, topic, key string, message any, keyed bool) error {
 	if ctx == nil {
 		return errors.New("kafka push context is nil")

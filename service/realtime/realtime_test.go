@@ -212,9 +212,9 @@ type publisherStub struct {
 	err     error
 }
 
-func (p *publisherStub) Publish(_ context.Context, message CanonicalMessage) error {
+func (p *publisherStub) Publish(_ context.Context, message CanonicalMessage) (CanonicalMessage, bool, error) {
 	p.message = message
-	return p.err
+	return message, false, p.err
 }
 
 func TestMessageHandlerBindsSenderAndNeverFakesPublishSuccess(t *testing.T) {
@@ -341,5 +341,5 @@ func TestHandshakeAuthOriginAndRevocation(t *testing.T) {
 }
 
 func validConfig() Config {
-	return Config{ListenAddr: "127.0.0.1:8083", AdvertiseAddr: "127.0.0.1:8083", PublicWSURL: "ws://127.0.0.1:8083/ws/chat", NodeID: "node-a", AllowedOrigins: []string{"https://relayim.example"}, RedisAddr: "127.0.0.1:6379", RedisNamespace: "relayim-test", EtcdEndpoints: []string{"127.0.0.1:2379"}, UserRPCAddr: "127.0.0.1:8082", JWT: auth.TokenConfig{Issuer: "relayim", Audience: "clients", SigningKey: strings.Repeat("s", 32), AccessTTL: time.Minute, RefreshTTL: time.Hour, ClockSkew: time.Second, TokenPrefix: "Bearer", TokenSource: "header"}, Snowflake: idgen.Config{WorkerID: 0, DataCenterID: 0}, SendQueueSize: 8, WriteWait: time.Second, PongWait: 4 * time.Second, PingPeriod: 2 * time.Second, LeaseTTL: 8 * time.Second, LeaseRenew: 3 * time.Second, RPCTimeout: time.Second, MaxMessageBytes: 1024, ShutdownTimeout: time.Second}
+	return Config{ListenAddr: "127.0.0.1:8083", AdvertiseAddr: "127.0.0.1:8083", PublicWSURL: "ws://127.0.0.1:8083/ws/chat", NodeID: "node-a", AllowedOrigins: []string{"https://relayim.example"}, RedisAddr: "127.0.0.1:6379", RedisNamespace: "relayim-test", EtcdEndpoints: []string{"127.0.0.1:2379"}, UserRPCAddr: "127.0.0.1:8082", KafkaBrokers: []string{"127.0.0.1:9092"}, JWT: auth.TokenConfig{Issuer: "relayim", Audience: "clients", SigningKey: strings.Repeat("s", 32), AccessTTL: time.Minute, RefreshTTL: time.Hour, ClockSkew: time.Second, TokenPrefix: "Bearer", TokenSource: "header"}, Snowflake: idgen.Config{WorkerID: 0, DataCenterID: 0}, SendQueueSize: 8, WriteWait: time.Second, PongWait: 4 * time.Second, PingPeriod: 2 * time.Second, LeaseTTL: 8 * time.Second, LeaseRenew: 3 * time.Second, RPCTimeout: time.Second, PublishTimeout: time.Second, MessageDedupeTTL: time.Hour, PublishLockTTL: 3 * time.Second, DeliveryReadBlock: 100 * time.Millisecond, DeliveryClaimIdle: time.Second, DeliveryConsumerName: "node-a-test", DeliveryBatchSize: 100, DeliveryMaxAttempts: 5, MaxMessageBytes: 1024, ShutdownTimeout: time.Second}
 }

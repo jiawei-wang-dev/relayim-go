@@ -147,3 +147,16 @@ recorded baseline and supporting the enforced one-reader/one-writer model. It
 declares a Go version below the project target and passes Go 1.24.10 unit,
 race, handshake, Ping/Pong, replacement, and live E2E tests. No message broker
 dependency or fake production publisher is added in this phase.
+
+## Phase-6 messaging dependencies
+
+`github.com/segmentio/kafka-go v0.4.47` becomes a direct dependency. It was
+already selected transitively by pinned `go-queue v1.2.2`; making it direct
+allows explicit consumer-group `FetchMessage`/synchronous commit control and
+topic/partition health checks without adding a second Kafka client. The
+existing synchronous go-queue Pusher remains the one producer implementation.
+
+No Redis test server or mock library is added. Redis Stream, publish-dedupe,
+Pending, and XAUTOCLAIM behavior is verified against pinned Redis 7.4.2 in the
+phase-6 E2E. Kafka remains pinned to Apache Kafka 3.9.2. Both pass
+`GOTOOLCHAIN=local` on Go 1.24.10; no version downgrade is required.

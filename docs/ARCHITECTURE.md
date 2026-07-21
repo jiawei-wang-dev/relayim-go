@@ -118,10 +118,9 @@ Each connection owns:
 
 Online routing uses `ws:user:<userId>` with `nodeId`, `connectionId`, and expiry. Heartbeats renew the lease.
 
-Phase 5 implements this authenticated connection/lease lifecycle with one
-reader, one writer, a bounded queue, protocol Ping/Pong, compare-delete cleanup,
-and leased etcd discovery. The diagram's canonical Kafka publish and per-node
-Stream delivery remain phase 6 and are not simulated as success.
+Phase 5 implemented the authenticated connection/lease lifecycle. Phase 6 now
+implements the diagram's canonical Kafka publish, independent Store/Route
+groups, and per-node Stream delivery; no local-only shared Kafka group remains.
 
 ```mermaid
 sequenceDiagram

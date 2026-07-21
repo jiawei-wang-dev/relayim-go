@@ -4,7 +4,7 @@ GOCACHE ?= /tmp/relayim-go-cache
 COMPOSE_FILE ?= deploy/compose/docker-compose.yml
 GO_FILES := $(shell find . -type f -name '*.go' -not -path './.git/*')
 
-.PHONY: fmt tidy verify test test-race vet check compose-config migrate run-gateway run-user run-user-rpc run-realtime e2e-phase4 e2e-phase5 tools generate generate-api generate-rpc generate-model
+.PHONY: fmt tidy verify test test-race vet check compose-config migrate run-gateway run-user run-user-rpc run-realtime run-message-worker e2e-phase4 e2e-phase5 e2e-phase6 tools generate generate-api generate-rpc generate-model
 
 TOOLS_DIR ?= $(CURDIR)/.tools
 
@@ -21,7 +21,7 @@ test:
 	GOTOOLCHAIN=$(GOTOOLCHAIN) GOCACHE=$(GOCACHE) $(GO) test ./...
 
 test-race:
-	GOTOOLCHAIN=$(GOTOOLCHAIN) GOCACHE=$(GOCACHE) $(GO) test -race ./common/auth ./common/discovery ./common/verification ./service/gateway ./service/user/...
+	GOTOOLCHAIN=$(GOTOOLCHAIN) GOCACHE=$(GOCACHE) $(GO) test -race ./common/... ./service/message/... ./service/realtime/... ./service/user/...
 
 vet:
 	GOTOOLCHAIN=$(GOTOOLCHAIN) GOCACHE=$(GOCACHE) $(GO) vet ./...
@@ -67,3 +67,9 @@ generate-model: tools
 
 check: fmt tidy verify test vet
 	git diff --check
+
+run-message-worker:
+	GOTOOLCHAIN=$(GOTOOLCHAIN) GOCACHE=$(GOCACHE) $(GO) run ./cmd/relayim-message-worker
+
+e2e-phase6:
+	./scripts/e2e_phase6.sh

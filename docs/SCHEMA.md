@@ -39,8 +39,14 @@ why no natural business key exists.
 `message.client_message_id` is nullable. Old clients that omit
 `clientMessageId` store SQL `NULL`; MySQL permits multiple NULL values in the
 unique `(sender_id,client_message_id)` index. Empty strings are rejected. Phase
-6 requires a non-empty value from new clients and defines a stable legacy
-compatibility value before persistence.
+6 requires a non-empty value from new clients. Realtime derives
+`legacy:<connectionId>:<sequence>` before persistence for old clients; this is
+stable only within that connection, so reconnect retries may duplicate.
+
+`MessageStoreConsumer` inserts the canonical event directly. Duplicate
+`message_id` or sender/client keys are idempotent only when every stored field
+matches the canonical identity; conflicting reuse is a permanent redacted DLQ
+record. Transient MySQL errors remain uncommitted and retry.
 
 The unique directed friend-application pair is the concurrency barrier. A
 repeat updates or conditionally transitions the existing row rather than
