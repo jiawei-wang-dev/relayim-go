@@ -48,5 +48,9 @@ Consumers decode exactly once into `MessageEvent`.
 - Consumers reject unknown versions; they never silently reinterpret them.
 - Passwords, tokens, verification codes, credentials, and credential-shaped
   extension keys are forbidden.
-- Notification events are not configured until phase 7 has both real
-  producers and persistence/online consumers. This avoids ghost topics.
+- Notification version 1 uses `relayim.notification.created` on
+  `notification-topic`, keyed by authenticated receiver ID. Friend acceptance
+  is a real transactional-Outbox producer and
+  `relayim-notification-store-v1` persists independently. Online delivery keeps
+  the distinct `relayim-notification-route-v1` boundary and never shares Store
+  offsets.

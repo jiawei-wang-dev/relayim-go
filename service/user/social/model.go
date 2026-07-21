@@ -270,6 +270,14 @@ VALUES(?,?,?,?,JSON_OBJECT('sessionId',?,'friendId',?),0,UTC_TIMESTAMP(3),UTC_TI
 ON DUPLICATE KEY UPDATE message_id=message_id`, notificationID, messageID, senderID, 1, sessionID, receiverID); err != nil {
 		return Decision{}, err
 	}
+	if _, err = s.executor(ctx).ExecCtx(ctx, `
+INSERT INTO outbox_event(event_id,aggregate_type,aggregate_id,event_type,event_version,payload,status,retry_count,next_retry_at,created_time,updated_time)
+VALUES(?,'notification',?,'relayim.notification.created',1,
+       JSON_OBJECT('notificationId',?,'messageId',?,'receiverId',?,'type',1,
+                   'content',JSON_OBJECT('sessionId',?,'friendId',?)),0,0,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))
+ON DUPLICATE KEY UPDATE event_id=event_id`, notificationID, messageID, notificationID, messageID, senderID, sessionID, receiverID); err != nil {
+		return Decision{}, err
+	}
 	return decision, nil
 }
 

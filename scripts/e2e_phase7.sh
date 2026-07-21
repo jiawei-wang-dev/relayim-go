@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+run_dir="$(mktemp -d /tmp/relayim-phase7-e2e.XXXXXX)"
+project=relayim-phase7-e2e
+env_file="$run_dir/compose.env"
+delivery_file="$run_dir/verification.delivery"
+user_log="$run_dir/user.log" rpc_log="$run_dir/rpc.log" offline_log="$run_dir/offline.log" gateway_log="$run_dir/gateway.log"
+user_pid="" rpc_pid="" offline_pid="" gateway_pid=""
+cleanup(){ status=$?; if [[ $status -ne 0 ]];then for log in "$user_log" "$rpc_log" "$offline_log" "$gateway_log";do [[ -f "$log" ]]&&tail -60 "$log" >&2||true;done;fi;for pid in "$gateway_pid" "$offline_pid" "$rpc_pid" "$user_pid";do if [[ -n "$pid" ]];then kill -TERM "$pid" 2>/dev/null||true;wait "$pid" 2>/dev/null||true;fi;done;docker compose --project-name "$project" --env-file "$env_file" -f "$repo_dir/deploy/compose/docker-compose.yml" down --volumes --remove-orphans >/dev/null 2>&1||true;rm -rf "$run_dir";return "$status";}
+trap cleanup EXIT INT TERM
+
+mysql_password="$(openssl rand -hex 16)" redis_password="$(openssl rand -hex 16)" minio_access="e2e$(openssl rand -hex 6)" minio_secret="$(openssl rand -hex 20)"
+jwt_secret="$(openssl rand -hex 32)" identity_secret="$(openssl rand -hex 32)" verification_pepper="$(openssl rand -hex 32)"
+printf '%s\n' "RELAYIM_MYSQL_ROOT_PASSWORD=$mysql_password" "RELAYIM_MYSQL_PASSWORD=$mysql_password" RELAYIM_MYSQL_DATABASE=relayim RELAYIM_MYSQL_USER=relayim RELAYIM_MYSQL_PORT=13307 "RELAYIM_REDIS_PASSWORD=$redis_password" RELAYIM_REDIS_PORT=16380 RELAYIM_ETCD_PORT=12380 "RELAYIM_MINIO_ACCESS_KEY=$minio_access" "RELAYIM_MINIO_SECRET_KEY=$minio_secret" RELAYIM_MINIO_PORT=19002 RELAYIM_MINIO_CONSOLE_PORT=19003 RELAYIM_CANAL_PORT=11112 >"$env_file"
+chmod 600 "$env_file"
+docker compose --project-name "$project" --env-file "$env_file" -f "$repo_dir/deploy/compose/docker-compose.yml" up -d --wait mysql redis etcd minio kafka canal >/dev/null
+for topic in message-topic notification-topic;do docker compose --project-name "$project" --env-file "$env_file" -f "$repo_dir/deploy/compose/docker-compose.yml" exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server 127.0.0.1:9092 --create --if-not-exists --topic "$topic" --partitions 3 --replication-factor 1 >/dev/null;done
+
+export GOTOOLCHAIN=local GOCACHE="${GOCACHE:-/tmp/relayim-go-cache}" RELAYIM_ENVIRONMENT=test
+export RELAYIM_MYSQL_DSN="relayim:${mysql_password}@tcp(127.0.0.1:13307)/relayim?parseTime=true&loc=UTC&charset=utf8mb4" RELAYIM_REDIS_ADDR=127.0.0.1:16380 RELAYIM_REDIS_PASSWORD="$redis_password" RELAYIM_REDIS_NAMESPACE=relayim-phase7-e2e RELAYIM_ETCD_ENDPOINTS=127.0.0.1:12380 RELAYIM_KAFKA_BROKERS=127.0.0.1:9092
+export RELAYIM_JWT_SIGNING_KEY="$jwt_secret" RELAYIM_INTERNAL_IDENTITY_SECRET="$identity_secret" RELAYIM_VERIFICATION_PEPPER="$verification_pepper" RELAYIM_TEST_VERIFICATION_FILE="$delivery_file"
+export RELAYIM_SNOWFLAKE_WORKER_ID=0 RELAYIM_SNOWFLAKE_DATACENTER_ID=0 RELAYIM_USER_RPC_SNOWFLAKE_WORKER_ID=1 RELAYIM_USER_RPC_SNOWFLAKE_DATACENTER_ID=0 RELAYIM_OFFLINE_SNOWFLAKE_WORKER_ID=4 RELAYIM_OFFLINE_SNOWFLAKE_DATACENTER_ID=0
+export RELAYIM_MINIO_ENDPOINT=127.0.0.1:19002 RELAYIM_MINIO_ACCESS_KEY="$minio_access" RELAYIM_MINIO_SECRET_KEY="$minio_secret" RELAYIM_MINIO_PUBLIC_URL=http://127.0.0.1:19002
+export RELAYIM_USER_LISTEN_ADDR=127.0.0.1:18181 RELAYIM_USER_ADVERTISE_ADDR=127.0.0.1:18181 RELAYIM_USER_RPC_LISTEN_ADDR=127.0.0.1:18182 RELAYIM_USER_RPC_ADVERTISE_ADDR=127.0.0.1:18182 RELAYIM_GATEWAY_LISTEN_ADDR=127.0.0.1:18180 RELAYIM_OFFLINE_LISTEN_ADDR=127.0.0.1:18185 RELAYIM_OFFLINE_ADVERTISE_ADDR=127.0.0.1:18185 RELAYIM_CORS_ALLOWED_ORIGINS=http://localhost:3000
+export RELAYIM_CANAL_ADDR=127.0.0.1 RELAYIM_CANAL_PORT=11112 RELAYIM_CANAL_DESTINATION=relayim RELAYIM_CANAL_SCHEMA=relayim RELAYIM_CANAL_SOCKET_TIMEOUT=2s RELAYIM_CANAL_IDLE_TIMEOUT=10s RELAYIM_CANAL_MIN_BACKOFF=100ms RELAYIM_CANAL_MAX_BACKOFF=2s
+(cd "$repo_dir"&&go run ./cmd/relayim-migrate -dir migrations >/dev/null)
+(cd "$repo_dir"&&go build -o "$run_dir/user" ./cmd/relayim-user-api&&go build -o "$run_dir/rpc" ./cmd/relayim-user-rpc&&go build -o "$run_dir/offline" ./cmd/relayim-offline&&go build -o "$run_dir/gateway" ./cmd/relayim-gateway)
+"$run_dir/user" >"$user_log" 2>&1&user_pid=$!;"$run_dir/rpc" >"$rpc_log" 2>&1&rpc_pid=$!;"$run_dir/offline" >"$offline_log" 2>&1&offline_pid=$!;"$run_dir/gateway" >"$gateway_log" 2>&1&gateway_pid=$!
+for _ in $(seq 1 90);do if curl -fsS http://127.0.0.1:18185/readyz >/dev/null 2>&1&&curl -fsS http://127.0.0.1:18180/readyz >/dev/null 2>&1;then break;fi;sleep 1;done
+curl -fsS http://127.0.0.1:18185/readyz >/dev/null;curl -fsS http://127.0.0.1:18180/readyz >/dev/null
+register(){ label=$1;account="phase7-${label}-$(date +%s)-$RANDOM@example.com";curl -fsS "http://127.0.0.1:18180/api/user/sendCaptcha?purpose=register&account=$account" >/dev/null;for _ in $(seq 1 30);do code="$(awk -F'|' -v account="$account" '$1==account&&$2=="register"{v=$3}END{print v}' "$delivery_file" 2>/dev/null||true)";[[ ${#code} -eq 6 ]]&&break;sleep .2;done;curl -fsS http://127.0.0.1:18180/api/user/register -H 'Content-Type: application/json' -d "{\"account\":\"$account\",\"password\":\"Relay1234\",\"confirmPassword\":\"Relay1234\",\"code\":\"$code\",\"nickname\":\"Offline $label\"}"|jq -er '[.data.userId,.data.token]|@tsv';}
+IFS=$'\t' read -r user_a token_a <<<"$(register a)";IFS=$'\t' read -r user_b token_b <<<"$(register b)"
+curl -fsS "http://127.0.0.1:18180/api/contact/$user_a/friend/$user_b" -H "Authorization: Bearer $token_a" -H 'Content-Type: application/json' -d '{"msg":"offline"}' >/dev/null
+curl -fsS "http://127.0.0.1:18180/api/contact/$user_b/application/1" -H "Authorization: Bearer $token_b" -H 'Content-Type: application/json' -d "{\"receiveuserIds\":[\"$user_a\"]}" >/dev/null
+session_id="$(curl -fsS "http://127.0.0.1:18180/api/contact/$user_a/friend/$user_b" -H "Authorization: Bearer $token_a"|jq -er '.data.sessionId')"
+now="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)";base=$(( $(date +%s)*1000 ))
+for offset in 1 2 3;do id=$((base+offset));event="{\"eventId\":\"phase7-$id\",\"eventType\":\"relayim.message.accepted\",\"version\":1,\"occurredAt\":\"$now\",\"payload\":{\"messageId\":$id,\"clientMessageId\":\"phase7-$offset\",\"sessionId\":$session_id,\"sessionType\":0,\"senderId\":$user_a,\"receiverId\":$user_b,\"messageType\":1,\"content\":\"phase7-message-$offset\",\"createdTime\":\"$now\"}}";printf '%s|%s\n' "$session_id" "$event"|docker compose --project-name "$project" --env-file "$env_file" -f "$repo_dir/deploy/compose/docker-compose.yml" exec -T kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server 127.0.0.1:9092 --topic message-topic --property parse.key=true --property key.separator='|' >/dev/null;done
+for _ in $(seq 1 60);do count="$(docker compose --project-name "$project" --env-file "$env_file" -f "$repo_dir/deploy/compose/docker-compose.yml" exec -T mysql mysql -urelayim -p"$mysql_password" relayim -Nse "SELECT COUNT(*) FROM message WHERE session_id=$session_id" 2>/dev/null)";[[ "$count" == 3 ]]&&break;sleep .5;done;[[ "$count" == 3 ]]
+pull(){ curl -fsS http://127.0.0.1:18180/api/offline/messages -H "Authorization: Bearer $token_b" -H 'Content-Type: application/json' -d "{\"sessionId\":$session_id}";};first="$(pull)";second="$(pull)";[[ "$(jq '.data.messages|length'<<<"$first")" == 3&&"$(jq '.data.messages|length'<<<"$second")" == 3 ]]
+last_id=$((base+3));curl -fsS http://127.0.0.1:18180/api/offline/messages/ack -H "Authorization: Bearer $token_b" -H 'Content-Type: application/json' -d "{\"sessionId\":$session_id,\"lastAckMessageId\":$last_id}"|jq -e ".data.lastAckMessageId==$last_id" >/dev/null;[[ "$(pull|jq '.data.messages|length')" == 0 ]]
+for _ in $(seq 1 60);do hot="$(docker compose --project-name "$project" --env-file "$env_file" -f "$repo_dir/deploy/compose/docker-compose.yml" exec -T -e REDISCLI_AUTH="$redis_password" redis redis-cli ZCARD "relayim-phase7-e2e:offline:session:$session_id:ids" 2>/dev/null|tr -d '\r')";[[ "$hot" == 0 ]]&&break;sleep .5;done
+# ACK cleanup may remove hot entries; insert hot/cold boundary rows and prove the composite index plan.
+docker compose --project-name "$project" --env-file "$env_file" -f "$repo_dir/deploy/compose/docker-compose.yml" exec -T mysql mysql -urelayim -p"$mysql_password" relayim -e "INSERT INTO message(message_id,sender_id,session_id,type,content,session_type,created_time,updated_time) VALUES($((base-2)),$user_a,$session_id,1,'cold',$((0)),UTC_TIMESTAMP(3)-INTERVAL 8 DAY,UTC_TIMESTAMP(3)),($((base-1)),$user_a,$session_id,1,'boundary-a',0,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3)),($base,$user_a,$session_id,1,'boundary-b',0,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3));" >/dev/null
+plan="$(docker compose --project-name "$project" --env-file "$env_file" -f "$repo_dir/deploy/compose/docker-compose.yml" exec -T mysql mysql -urelayim -p"$mysql_password" relayim -Nse "EXPLAIN SELECT message_id FROM message WHERE session_id=$session_id AND (created_time<UTC_TIMESTAMP(3) OR (created_time=UTC_TIMESTAMP(3) AND message_id<$last_id)) ORDER BY created_time DESC,message_id DESC LIMIT 50" 2>/dev/null)";grep -q 'idx_message_session_cursor'<<<"$plan"
+history="$(curl -fsS http://127.0.0.1:18180/api/offline/historical/messages -H "Authorization: Bearer $token_b" -H 'Content-Type: application/json' -d "{\"sessionId\":$session_id,\"beforeCreatedTime\":\"2099-01-01T00:00:00Z\",\"beforeMessageId\":9223372036854775807,\"limit\":50}")"
+for expected in $((base-2)) $((base-1)) $base;do [[ "$(jq --argjson id "$expected" '[.data[]|select(.messageId==$id)]|length'<<<"$history")" == 1 ]];done
+notifications="$(curl -fsS "http://127.0.0.1:18180/api/offline/notification/$user_a/unread" -H "Authorization: Bearer $token_a")";notification_id="$(jq -er '.data[0].notificationId'<<<"$notifications")";curl -fsS "http://127.0.0.1:18180/api/offline/notification/$user_a/read/$notification_id" -H "Authorization: Bearer $token_a" -X POST|jq -e '.data.updated>=0' >/dev/null
+docker compose --project-name "$project" --env-file "$env_file" -f "$repo_dir/deploy/compose/docker-compose.yml" restart canal >/dev/null;for _ in $(seq 1 60);do curl -fsS http://127.0.0.1:18185/readyz >/dev/null 2>&1&&break;sleep 1;done;curl -fsS http://127.0.0.1:18185/readyz >/dev/null
+if rg -n "$token_a|$token_b|$mysql_password|$redis_password|$minio_secret|$jwt_secret|phase7-message" "$user_log" "$rpc_log" "$offline_log" "$gateway_log" >/dev/null;then echo 'sensitive or message content found in logs' >&2;exit 1;fi
+echo 'phase 7 e2e passed'

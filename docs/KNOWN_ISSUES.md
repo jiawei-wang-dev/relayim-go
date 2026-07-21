@@ -108,6 +108,21 @@ This register records defects confirmed from the reference source, the study doc
 | KI-033 | Phase-6 messaging closed | Only `message-topic` is configured for this phase; friend/notification/RedPacket ghost topics are absent until a real owning flow exists. |
 | KI-038 | In progress | Event, publish failure/idempotency, Store retry/duplicate/DLQ, route batching/failure, Stream Pending/reclaim, ordering, offline, two-node, race, and shutdown coverage is added. |
 
+## Phase-7 status update
+
+| ID | Status after phase 7 | Evidence / remaining work |
+|---|---|---|
+| KI-017 | Closed for notifications | Strict version-1 notification event, transactional-Outbox producer, independent Store group, idempotent key, and poison DLQ are implemented and tested. |
+| KI-018 | Closed | Offline explicitly starts and supervises HTTP, MessageStoreConsumer, NotificationStoreConsumer, Outbox publisher, and CanalRunner; readiness requires every runner. |
+| KI-019 | Closed | Both Store consumers return transient errors before Kafka commit; poison events commit only after safe DLQ persistence. |
+| KI-020 | Closed | Canal uses bounded socket fetches, service context, exponential reconnect, target filtering, explicit ACK after cache write, and Rollback on transient failure. |
+| KI-021 | Closed | Summaries are recomputed from MySQL and reads never delete; only verified ACK advances durable state, so response loss is retry-safe. |
+| KI-022 | Closed | Pull authority is stored `last_ack_message_id`; deprecated unread count is display-only and cannot advance it. |
+| KI-023 | Closed | History uses the exact `(created_time,message_id)` predicate/order, hot/cold merge/dedup, same-millisecond tests, and MySQL EXPLAIN evidence. |
+| KI-024 | Closed for Offline | Canal parsing, Redis scores, SQL parameters, API cursors, and ACK timestamps use UTC. |
+| KI-035 | In progress | Pinned Canal infrastructure and phase-7 E2E are added; complete service Compose and production initialization remain phase 9. |
+| KI-038 | In progress | Offline/Canal/cache/cursor/ACK/notification failure and live E2E coverage is added; RedPacket/deployment/final-audit phases remain. |
+
 ## Resolution rules
 
 1. A row is closed only when its fix and regression test are committed.

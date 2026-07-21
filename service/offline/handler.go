@@ -1,0 +1,256 @@
+package offline
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/jiawei-wang-dev/relayim-go/common/auth"
+	appcommon "github.com/jiawei-wang-dev/relayim-go/common/common"
+	"github.com/jiawei-wang-dev/relayim-go/service/model/generated"
+)
+
+type MessageView struct {
+	MessageID       int64     `json:"messageId"`
+	ClientMessageID string    `json:"clientMessageId,omitempty"`
+	SessionID       int64     `json:"sessionId"`
+	SenderID        int64     `json:"senderId"`
+	Type            int64     `json:"type"`
+	Content         string    `json:"content"`
+	ReplyID         int64     `json:"replyId,omitempty"`
+	SessionType     int64     `json:"sessionType"`
+	CreatedTime     time.Time `json:"createdTime"`
+}
+
+type NotificationView struct {
+	ID          int64           `json:"notificationId"`
+	MessageID   string          `json:"messageId"`
+	Type        int64           `json:"type"`
+	Content     json.RawMessage `json:"content"`
+	CreatedTime time.Time       `json:"createdTime"`
+}
+
+type Handler struct {
+	service *Service
+	signer  *auth.IdentitySigner
+	ready   func() bool
+}
+
+func NewHandler(service *Service, signer *auth.IdentitySigner, ready func() bool) (http.Handler, error) {
+	if service == nil || signer == nil || ready == nil {
+		return nil, errors.New("offline HTTP dependencies are required")
+	}
+	h := &Handler{service: service, signer: signer, ready: ready}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		write(w, http.StatusOK, appcommon.Success(map[string]string{"status": "ok"}))
+	})
+	mux.HandleFunc("GET /readyz", h.readiness)
+	mux.Handle("GET /api/offline/data", h.protected(http.HandlerFunc(h.summaries)))
+	mux.Handle("POST /api/offline/messages", h.protected(http.HandlerFunc(h.pull)))
+	mux.Handle("POST /api/offline/messages/ack", h.protected(http.HandlerFunc(h.ack)))
+	mux.Handle("POST /api/offline/historical/messages", h.protected(http.HandlerFunc(h.history)))
+	mux.Handle("GET /api/offline/notification/{userId}/unread", h.protected(http.HandlerFunc(h.notifications)))
+	mux.Handle("GET /api/offline/notification/{userId}/unread/count", h.protected(http.HandlerFunc(h.notificationCount)))
+	mux.Handle("POST /api/offline/notification/{userId}/read/{notificationId}", h.protected(http.HandlerFunc(h.markOne)))
+	mux.Handle("POST /api/offline/notification/{userId}/read/batch", h.protected(http.HandlerFunc(h.markBatch)))
+	mux.Handle("POST /api/offline/notification/{userId}/read/all", h.protected(http.HandlerFunc(h.markAll)))
+	return mux, nil
+}
+func (h *Handler) protected(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		identity, err := h.signer.Verify(r)
+		if err != nil {
+			fail(w, appcommon.NewError(appcommon.NoAuthError))
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(auth.WithIdentity(r.Context(), identity)))
+	})
+}
+func (h *Handler) readiness(w http.ResponseWriter, _ *http.Request) {
+	if !h.ready() {
+		write(w, http.StatusServiceUnavailable, appcommon.Response[any]{Code: appcommon.DependencyError.Code, Message: "not ready"})
+		return
+	}
+	write(w, http.StatusOK, appcommon.Success(map[string]string{"status": "ready"}))
+}
+func (h *Handler) summaries(w http.ResponseWriter, r *http.Request) {
+	id, _ := auth.GetIdentity(r.Context())
+	value, err := h.service.Summaries(r.Context(), id.UserID)
+	respond(w, value, err)
+}
+func (h *Handler) pull(w http.ResponseWriter, r *http.Request) {
+	id, _ := auth.GetIdentity(r.Context())
+	var body struct {
+		SessionID          int64 `json:"sessionId"`
+		UnreadOfflineCount int32 `json:"unreadOfflineCount"`
+		LastAckMessageID   int64 `json:"lastAckMessageId"`
+		Limit              int   `json:"limit"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	if body.Limit == 0 {
+		body.Limit = 100
+	}
+	rows, ack, err := h.service.Pull(r.Context(), id.UserID, body.SessionID, body.Limit)
+	respond(w, map[string]any{"messages": messageViews(rows), "lastAckMessageId": ack, "unreadOfflineCount": len(rows)}, err)
+}
+func (h *Handler) ack(w http.ResponseWriter, r *http.Request) {
+	id, _ := auth.GetIdentity(r.Context())
+	var body struct {
+		SessionID        int64 `json:"sessionId"`
+		LastAckMessageID int64 `json:"lastAckMessageId"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	current, err := h.service.ACK(r.Context(), id.UserID, body.SessionID, body.LastAckMessageID)
+	respond(w, map[string]int64{"lastAckMessageId": current}, err)
+}
+func (h *Handler) history(w http.ResponseWriter, r *http.Request) {
+	id, _ := auth.GetIdentity(r.Context())
+	var body struct {
+		SessionID         int64  `json:"sessionId"`
+		BeforeCreatedTime string `json:"beforeCreatedTime"`
+		BeforeMessageID   int64  `json:"beforeMessageId"`
+		Limit             int    `json:"limit"`
+		Time              string `json:"time"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	raw := body.BeforeCreatedTime
+	if raw == "" {
+		raw = body.Time
+	}
+	before, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		fail(w, ErrInvalidCursor)
+		return
+	}
+	if body.Limit == 0 {
+		body.Limit = 50
+	}
+	rows, err := h.service.History(r.Context(), id.UserID, body.SessionID, before, body.BeforeMessageID, body.Limit)
+	respond(w, messageViews(rows), err)
+}
+func (h *Handler) pathOwner(r *http.Request) (auth.Identity, bool) {
+	id, _ := auth.GetIdentity(r.Context())
+	path, err := strconv.ParseInt(r.PathValue("userId"), 10, 64)
+	return id, err == nil && path == id.UserID
+}
+func (h *Handler) notifications(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.pathOwner(r)
+	if !ok {
+		fail(w, ErrForbidden)
+		return
+	}
+	page := positiveQuery(r, "pageNum", 1)
+	size := positiveQuery(r, "pageSize", 20)
+	value, err := h.service.Notifications(r.Context(), id.UserID, page, size)
+	views := make([]NotificationView, len(value))
+	for index, row := range value {
+		views[index] = NotificationView{ID: row.Id, MessageID: row.MessageId, Type: row.Type, Content: json.RawMessage(row.Content), CreatedTime: row.CreatedTime.UTC()}
+	}
+	respond(w, views, err)
+}
+func (h *Handler) notificationCount(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.pathOwner(r)
+	if !ok {
+		fail(w, ErrForbidden)
+		return
+	}
+	count, err := h.service.NotificationCount(r.Context(), id.UserID)
+	respond(w, map[string]int64{"count": count}, err)
+}
+func (h *Handler) markOne(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.pathOwner(r)
+	notificationID, err := strconv.ParseInt(r.PathValue("notificationId"), 10, 64)
+	if !ok || err != nil {
+		fail(w, ErrForbidden)
+		return
+	}
+	count, err := h.service.MarkNotifications(r.Context(), id.UserID, []int64{notificationID})
+	respond(w, map[string]int64{"updated": count}, err)
+}
+func (h *Handler) markBatch(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.pathOwner(r)
+	if !ok {
+		fail(w, ErrForbidden)
+		return
+	}
+	var body struct {
+		NotificationIDs []int64 `json:"notificationIds"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	count, err := h.service.MarkNotifications(r.Context(), id.UserID, body.NotificationIDs)
+	respond(w, map[string]int64{"updated": count}, err)
+}
+func (h *Handler) markAll(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.pathOwner(r)
+	if !ok {
+		fail(w, ErrForbidden)
+		return
+	}
+	count, err := h.service.MarkAllNotifications(r.Context(), id.UserID)
+	respond(w, map[string]int64{"updated": count}, err)
+}
+func positiveQuery(r *http.Request, name string, fallback int) int {
+	value, err := strconv.Atoi(r.URL.Query().Get(name))
+	if err != nil || value < 1 {
+		return fallback
+	}
+	return value
+}
+func decode(w http.ResponseWriter, r *http.Request, target any) bool {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		fail(w, ErrInvalidCursor)
+		return false
+	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		fail(w, ErrInvalidCursor)
+		return false
+	}
+	return true
+}
+func respond(w http.ResponseWriter, value any, err error) {
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	write(w, http.StatusOK, appcommon.Success(value))
+}
+func fail(w http.ResponseWriter, err error) {
+	code := appcommon.SystemError
+	status := http.StatusInternalServerError
+	if errors.Is(err, ErrForbidden) {
+		code = appcommon.ForbiddenError
+		status = http.StatusForbidden
+	} else if errors.Is(err, ErrInvalidCursor) || errors.Is(err, ErrACKBeyondKnownMessage) {
+		code = appcommon.InvalidParameter
+		status = http.StatusBadRequest
+	}
+	write(w, status, appcommon.Response[any]{Code: code.Code, Message: code.Message})
+}
+func write(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func messageViews(rows []generated.Message) []MessageView {
+	values := make([]MessageView, len(rows))
+	for index, row := range rows {
+		values[index] = MessageView{MessageID: row.MessageId, ClientMessageID: row.ClientMessageId.String, SessionID: row.SessionId, SenderID: row.SenderId, Type: row.Type, Content: row.Content, ReplyID: row.ReplyId.Int64, SessionType: row.SessionType, CreatedTime: row.CreatedTime.UTC()}
+	}
+	return values
+}

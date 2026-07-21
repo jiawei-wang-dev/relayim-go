@@ -24,7 +24,7 @@ business effects; it does not claim Kafka Exactly Once.
 
 | Consumer group | Responsibility |
 |---|---|
-| `relayim-message-store-v1` | Validate and idempotently insert MySQL `message`; record permanent poison/conflict metadata in `dead_letter_event` |
+| `relayim-message-store-v1` | Offline owns this group: validate and idempotently insert MySQL `message`; record permanent poison/conflict metadata in `dead_letter_event` |
 | `relayim-message-route-v1` | Resolve online targets and append per-node Redis Stream entries |
 
 The groups each receive the same event. A transient MySQL, RPC, Redis, or Kafka
@@ -69,8 +69,8 @@ or continues retrying until it does.
 ## Lifecycle and observability
 
 Realtime readiness requires Redis, User RPC, Kafka topic access, its Stream
-group, and etcd registration. The Message Worker exposes `/healthz` and reports
-ready only while both Store and Route consumers run. Shutdown stops readers,
+group, and etcd registration. The Message Worker now owns only the Route group;
+Offline owns the final Store wiring plus notification and Canal runners. Shutdown stops readers,
 waits in-flight handlers, closes Kafka readers, closes the synchronous producer
 (including flush errors), then closes RPC/Redis dependencies. Expanded SQL
 statement logging is disabled in the Worker because message content is a bind

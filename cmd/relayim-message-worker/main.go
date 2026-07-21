@@ -15,7 +15,6 @@ import (
 	"github.com/jiawei-wang-dev/relayim-go/common/logsafe"
 	"github.com/jiawei-wang-dev/relayim-go/service/message"
 	basemodel "github.com/jiawei-wang-dev/relayim-go/service/model"
-	"github.com/jiawei-wang-dev/relayim-go/service/offline"
 	"github.com/jiawei-wang-dev/relayim-go/service/user/rpc/pb"
 	redis "github.com/redis/go-redis/v9"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
@@ -50,11 +49,8 @@ func run(ctx context.Context) error {
 		return errors.New("message worker Redis dependency initialization failed")
 	}
 	mysqlConn := sqlx.NewMysql(config.MySQLDSN)
-	messageStore, err := message.NewSQLMessageStore(mysqlConn)
-	if err != nil {
-		return err
-	}
-	if err = messageStore.Ping(checkCtx); err != nil {
+	var one int
+	if err = mysqlConn.QueryRowCtx(checkCtx, &one, "SELECT 1"); err != nil {
 		return errors.New("message worker MySQL dependency initialization failed")
 	}
 	if err = commonkafka.CheckTopic(checkCtx, config.KafkaBrokers, event.MessageTopic); err != nil {
@@ -80,10 +76,6 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	storeHandler, err := message.NewStoreHandler(messageStore, dlq)
-	if err != nil {
-		return err
-	}
 	routeResolver, err := message.NewRedisRouteResolver(redisClient, config.RedisNamespace)
 	if err != nil {
 		return err
@@ -100,14 +92,11 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	storeReader := message.NewKafkaReader(config.KafkaBrokers, event.MessageTopic, event.StoreConsumerGroup, config.KafkaMaxBytes)
 	routeReader := message.NewKafkaReader(config.KafkaBrokers, event.MessageTopic, event.RouteConsumerGroup, config.KafkaMaxBytes)
-	storeConsumer, _ := offline.NewMessageStoreConsumer(storeReader, storeHandler, config.ConsumeMinBackoff, config.ConsumeMaxBackoff)
 	routeConsumer, _ := message.NewConsumer(routeReader, routeHandler, config.ConsumeMinBackoff, config.ConsumeMaxBackoff)
 	workerCtx, cancelWorker := context.WithCancel(ctx)
 	defer cancelWorker()
-	errorsChannel := make(chan error, 2)
-	go func() { errorsChannel <- storeConsumer.Run(workerCtx) }()
+	errorsChannel := make(chan error, 1)
 	go func() { errorsChannel <- routeConsumer.Run(workerCtx) }()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(writer http.ResponseWriter, _ *http.Request) {
@@ -115,7 +104,7 @@ func run(ctx context.Context) error {
 		_, _ = writer.Write([]byte(`{"status":"ok"}`))
 	})
 	mux.HandleFunc("GET /readyz", func(writer http.ResponseWriter, _ *http.Request) {
-		if !storeConsumer.Ready() || !routeConsumer.Ready() {
+		if !routeConsumer.Ready() {
 			writer.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = writer.Write([]byte(`{"status":"not_ready"}`))
 			return
@@ -146,17 +135,16 @@ func run(ctx context.Context) error {
 	if err = httpServer.Shutdown(shutdownCtx); err != nil {
 		return err
 	}
-	for completed := 0; completed < 2; completed++ {
+	for completed := 0; completed < 1; completed++ {
 		select {
 		case err = <-errorsChannel:
 			if err != nil {
 				return err
 			}
 		case <-shutdownCtx.Done():
-			_ = storeConsumer.Close()
 			_ = routeConsumer.Close()
 			return errors.New("message consumers shutdown timed out")
 		}
 	}
-	return errors.Join(storeConsumer.Close(), routeConsumer.Close())
+	return routeConsumer.Close()
 }

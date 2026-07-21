@@ -1,0 +1,178 @@
+package offline
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/jiawei-wang-dev/relayim-go/common/event"
+	"github.com/jiawei-wang-dev/relayim-go/service/model/generated"
+	"github.com/zeromicro/go-zero/core/stores/sqlx"
+)
+
+var (
+	ErrForbidden             = errors.New("offline session access forbidden")
+	ErrInvalidCursor         = errors.New("offline cursor is invalid")
+	ErrACKBeyondKnownMessage = errors.New("offline ACK exceeds the verified message boundary")
+)
+
+type Repository interface {
+	Membership(context.Context, int64, int64) (int64, error)
+	MessagesAfter(context.Context, int64, int64, int) ([]generated.Message, error)
+	MessagesBefore(context.Context, int64, time.Time, int64, int) ([]generated.Message, error)
+	MessageExists(context.Context, int64, int64) (bool, error)
+	AdvanceACK(context.Context, int64, int64, int64) (int64, error)
+	Summaries(context.Context, int64, int) ([]Summary, error)
+	InsertNotification(context.Context, event.NotificationPayload) (bool, error)
+	UnreadNotifications(context.Context, int64, int, int) ([]generated.SystemNotification, error)
+	UnreadNotificationCount(context.Context, int64) (int64, error)
+	MarkNotification(context.Context, int64, []int64) (int64, error)
+	MarkAllNotifications(context.Context, int64) (int64, error)
+}
+
+type SQLRepository struct{ conn sqlx.SqlConn }
+
+func NewSQLRepository(conn sqlx.SqlConn) (*SQLRepository, error) {
+	if conn == nil {
+		return nil, errors.New("offline SQL connection is required")
+	}
+	return &SQLRepository{conn: conn}, nil
+}
+
+func (r *SQLRepository) Ping(ctx context.Context) error {
+	var one int
+	return r.conn.QueryRowCtx(ctx, &one, "SELECT 1")
+}
+
+func (r *SQLRepository) Membership(ctx context.Context, userID, sessionID int64) (int64, error) {
+	var ack int64
+	err := r.conn.QueryRowCtx(ctx, &ack, `SELECT last_ack_message_id FROM user_session WHERE user_id=? AND session_id=? AND status=0 LIMIT 1`, userID, sessionID)
+	if errors.Is(err, sqlx.ErrNotFound) {
+		return 0, ErrForbidden
+	}
+	return ack, err
+}
+
+func (r *SQLRepository) MessagesAfter(ctx context.Context, sessionID, messageID int64, limit int) ([]generated.Message, error) {
+	if limit < 1 || limit > 200 {
+		return nil, ErrInvalidCursor
+	}
+	var rows []generated.Message
+	err := r.conn.QueryRowsCtx(ctx, &rows, `SELECT message_id,sender_id,session_id,client_message_id,type,content,reply_id,session_type,created_time,updated_time FROM message WHERE session_id=? AND message_id>? ORDER BY message_id LIMIT ?`, sessionID, messageID, limit)
+	return rows, err
+}
+
+func (r *SQLRepository) MessagesBefore(ctx context.Context, sessionID int64, before time.Time, messageID int64, limit int) ([]generated.Message, error) {
+	if limit < 1 || limit > 200 || before.IsZero() || messageID < 1 {
+		return nil, ErrInvalidCursor
+	}
+	var rows []generated.Message
+	err := r.conn.QueryRowsCtx(ctx, &rows, `SELECT message_id,sender_id,session_id,client_message_id,type,content,reply_id,session_type,created_time,updated_time FROM message WHERE session_id=? AND (created_time<? OR (created_time=? AND message_id<?)) ORDER BY created_time DESC,message_id DESC LIMIT ?`, sessionID, before.UTC(), before.UTC(), messageID, limit)
+	return rows, err
+}
+
+func (r *SQLRepository) MessageExists(ctx context.Context, sessionID, messageID int64) (bool, error) {
+	var one int
+	err := r.conn.QueryRowCtx(ctx, &one, `SELECT 1 FROM message WHERE session_id=? AND message_id=? LIMIT 1`, sessionID, messageID)
+	if errors.Is(err, sqlx.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (r *SQLRepository) AdvanceACK(ctx context.Context, userID, sessionID, messageID int64) (int64, error) {
+	current, err := r.Membership(ctx, userID, sessionID)
+	if err != nil {
+		return 0, err
+	}
+	if messageID <= current {
+		return current, nil
+	}
+	exists, err := r.MessageExists(ctx, sessionID, messageID)
+	if err != nil {
+		return 0, err
+	}
+	if !exists {
+		return current, ErrACKBeyondKnownMessage
+	}
+	_, err = r.conn.ExecCtx(ctx, `UPDATE user_session SET last_ack_message_id=GREATEST(last_ack_message_id,?),last_ack_time=UTC_TIMESTAMP(3),updated_time=UTC_TIMESTAMP(3) WHERE user_id=? AND session_id=? AND status=0`, messageID, userID, sessionID)
+	if err != nil {
+		return 0, err
+	}
+	return r.Membership(ctx, userID, sessionID)
+}
+
+type Summary struct {
+	SessionID, LastMessageID int64
+	Content                  string
+	CreatedTime              time.Time
+	Unread                   int64
+}
+
+func (r *SQLRepository) Summaries(ctx context.Context, userID int64, limit int) ([]Summary, error) {
+	if limit < 1 || limit > 200 {
+		return nil, ErrInvalidCursor
+	}
+	var rows []struct {
+		SessionID, LastMessageID int64
+		Content                  string
+		CreatedTime              time.Time
+		Unread                   int64
+	}
+	err := r.conn.QueryRowsCtx(ctx, &rows, `SELECT us.session_id,m.message_id AS last_message_id,m.content,m.created_time,(SELECT COUNT(*) FROM message u WHERE u.session_id=us.session_id AND u.message_id>us.last_ack_message_id) AS unread FROM user_session us JOIN message m ON m.message_id=(SELECT x.message_id FROM message x WHERE x.session_id=us.session_id ORDER BY x.created_time DESC,x.message_id DESC LIMIT 1) WHERE us.user_id=? AND us.status=0 ORDER BY m.created_time DESC,m.message_id DESC LIMIT ?`, userID, limit)
+	result := make([]Summary, len(rows))
+	for i, row := range rows {
+		result[i] = Summary(row)
+	}
+	return result, err
+}
+
+func (r *SQLRepository) InsertNotification(ctx context.Context, value event.NotificationPayload) (bool, error) {
+	result, err := r.conn.ExecCtx(ctx, `INSERT INTO system_notification(id,message_id,receiver_id,type,content,is_read,created_time,updated_time) VALUES(?,?,?,?,CAST(? AS JSON),0,?,UTC_TIMESTAMP(3)) ON DUPLICATE KEY UPDATE message_id=message_id`, value.NotificationID, value.MessageID, value.ReceiverID, value.Type, value.Content, value.CreatedTime.UTC())
+	if err != nil {
+		return false, err
+	}
+	affected, err := result.RowsAffected()
+	return affected == 1, err
+}
+
+func (r *SQLRepository) UnreadNotifications(ctx context.Context, userID int64, offset, limit int) ([]generated.SystemNotification, error) {
+	if offset < 0 || limit < 1 || limit > 100 {
+		return nil, ErrInvalidCursor
+	}
+	var rows []generated.SystemNotification
+	err := r.conn.QueryRowsCtx(ctx, &rows, `SELECT id,message_id,receiver_id,type,content,is_read,created_time,updated_time FROM system_notification WHERE receiver_id=? AND is_read=0 ORDER BY created_time DESC,id DESC LIMIT ? OFFSET ?`, userID, limit, offset)
+	return rows, err
+}
+func (r *SQLRepository) UnreadNotificationCount(ctx context.Context, userID int64) (int64, error) {
+	var count int64
+	err := r.conn.QueryRowCtx(ctx, &count, `SELECT COUNT(*) FROM system_notification WHERE receiver_id=? AND is_read=0`, userID)
+	return count, err
+}
+func (r *SQLRepository) MarkNotification(ctx context.Context, userID int64, ids []int64) (int64, error) {
+	if len(ids) < 1 || len(ids) > 100 {
+		return 0, ErrInvalidCursor
+	}
+	marks := make([]string, len(ids))
+	args := []any{userID}
+	for i, id := range ids {
+		if id <= 0 {
+			return 0, ErrInvalidCursor
+		}
+		marks[i] = "?"
+		args = append(args, id)
+	}
+	result, err := r.conn.ExecCtx(ctx, `UPDATE system_notification SET is_read=1,updated_time=UTC_TIMESTAMP(3) WHERE receiver_id=? AND is_read=0 AND id IN (`+strings.Join(marks, ",")+`)`, args...)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+func (r *SQLRepository) MarkAllNotifications(ctx context.Context, userID int64) (int64, error) {
+	result, err := r.conn.ExecCtx(ctx, `UPDATE system_notification SET is_read=1,updated_time=UTC_TIMESTAMP(3) WHERE receiver_id=? AND is_read=0`, userID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}

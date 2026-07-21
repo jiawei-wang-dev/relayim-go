@@ -160,3 +160,18 @@ No Redis test server or mock library is added. Redis Stream, publish-dedupe,
 Pending, and XAUTOCLAIM behavior is verified against pinned Redis 7.4.2 in the
 phase-6 E2E. Kafka remains pinned to Apache Kafka 3.9.2. Both pass
 `GOTOOLCHAIN=local` on Go 1.24.10; no version downgrade is required.
+
+## Phase-7 Offline dependencies
+
+`github.com/withlin/canal-go v1.1.2` is now direct, as preselected in the
+baseline. RelayIM uses `GetWithOutAck`, `Ack`, `RollBack`, and bounded socket
+timeouts explicitly; tests exercise those semantics and reconnect rather than
+copying the reference runner's auto-ACK/error swallowing. Its indirect
+Zookeeper client remains library-owned and no Zookeeper service is required by
+the simple connector.
+
+`github.com/alicebob/miniredis/v2 v2.35.0` is test-only for deterministic Redis
+ZSET/HASH/Lua boundary tests. Production remains `go-redis/v9` against pinned
+Redis 7.4.2. Compose adds fixed `canal/canal-server:v1.1.8`, verified available
+for the local architecture and exercised by the fresh phase-7 E2E. All modules
+pass with `GOTOOLCHAIN=local` Go 1.24.10; no downgrade was needed.

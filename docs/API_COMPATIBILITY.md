@@ -29,6 +29,12 @@ asserted by `tests/contracts`.
 | Offline response | `messageId`, optional `clientMessageId` | Server identity authoritative | Supports client deduplication in phases 6–7 |
 | Offline ACK | `sessionId`, `lastAckMessageId` | Both required | Additive endpoint; phase 7 implements ownership and update |
 
+Phase 7 implements all Offline and Notification routes. Pull derives its cursor
+from stored membership even when deprecated client count/cursor hints are
+present, does not advance ACK, and returns the current `lastAckMessageId`.
+History requires the complete composite cursor. Notification path IDs are
+checked against signed identity; forged path/body user IDs are forbidden.
+
 Legacy `userId`, `senderId`, `creatorId`, `inviterId`, and `operatorId` fields
 remain compatibility hints. From phase 3 onward, Gateway-authenticated identity
 is authoritative and conflicting client identity is overwritten or rejected.

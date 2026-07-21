@@ -66,6 +66,7 @@ func TestAcceptedApplicationIsIdempotentAndReusesDatabasePair(t *testing.T) {
 	mock.ExpectExec("INSERT INTO user_session").WithArgs(int64(10), int64(300), RoleMember, StatusActive).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO user_session").WithArgs(int64(20), int64(300), RoleMember, StatusActive).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO system_notification").WithArgs(int64(1000), "social.friend.accepted.10.20", int64(20), 1, int64(300), int64(10)).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec("INSERT INTO outbox_event").WithArgs(int64(1000), "social.friend.accepted.10.20", int64(1000), "social.friend.accepted.10.20", int64(20), int64(300), int64(10)).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectCommit()
 	ids := []int64{999, 1000}
 	decisions, err := store.DecideApplications(context.Background(), 10, []int64{20}, ApplicationAccepted, func() int64 { value := ids[0]; ids = ids[1:]; return value })
@@ -114,6 +115,7 @@ func expectAccept(t *testing.T, mock sqlmock.Sqlmock, receiverID, senderID, sess
 	mock.ExpectExec("INSERT INTO user_session").WithArgs(receiverID, sessionID, RoleMember, StatusActive).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO user_session").WithArgs(senderID, sessionID, RoleMember, StatusActive).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO system_notification").WithArgs(notificationID, "social.friend.accepted.10.20", senderID, 1, sessionID, receiverID).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO outbox_event").WithArgs(notificationID, "social.friend.accepted.10.20", notificationID, "social.friend.accepted.10.20", senderID, sessionID, receiverID).WillReturnResult(sqlmock.NewResult(0, 1))
 }
 
 func newMockStore(t *testing.T) (*Store, sqlmock.Sqlmock, func()) {

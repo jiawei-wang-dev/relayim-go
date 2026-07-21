@@ -52,9 +52,16 @@ The unique directed friend-application pair is the concurrency barrier. A
 repeat updates or conditionally transitions the existing row rather than
 creating a second effective request.
 
-`last_ack_message_id` starts at zero. The custom Model update includes
-`last_ack_message_id < ?`, so stale ACKs affect zero rows and cannot move the
-cursor backward. Reads use `(session_id,created_time,message_id)`.
+`last_ack_message_id` starts at zero. Offline verifies the message boundary in
+the same session and updates with `GREATEST`, so stale ACKs cannot move the
+cursor backward and concurrent ACKs converge on the maximum. Pull uses exact
+`message_id > last_ack_message_id`; history uses the indexed composite
+`(session_id,created_time,message_id)` predicate and order. Phase-7 MySQL E2E
+confirms `idx_message_session_cursor` in `EXPLAIN`.
+
+Friend acceptance inserts its `system_notification` and notification
+`outbox_event` in the same transaction. Outbox retries are at-least-once;
+`system_notification.message_id` is the consumer idempotency barrier.
 
 Dead letters store a digest, classification, static safe message, and routing
 metadata—not raw payload. Model validation rejects credential-like error text.

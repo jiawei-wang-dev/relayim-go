@@ -50,7 +50,12 @@ func run(ctx context.Context) error {
 		return err
 	}
 	defer resolver.Close()
-	handler, err := gateway.New(config.Gateway, tokens, sessions, signer, []gateway.Route{{Prefix: "/api/user", Resolver: resolver}, {Prefix: "/api/contact", Resolver: resolver}, {Prefix: "/api/group", Resolver: resolver}, {Prefix: "/api/offline", Resolver: gateway.UnavailableResolver{}}, {Prefix: "/api/chat/redPacket", Resolver: gateway.UnavailableResolver{}}})
+	offlineResolver, err := discovery.NewResolver(ctx, "/relayim/services/offline-api", source)
+	if err != nil {
+		return err
+	}
+	defer offlineResolver.Close()
+	handler, err := gateway.New(config.Gateway, tokens, sessions, signer, []gateway.Route{{Prefix: "/api/user", Resolver: resolver}, {Prefix: "/api/contact", Resolver: resolver}, {Prefix: "/api/group", Resolver: resolver}, {Prefix: "/api/offline", Resolver: offlineResolver}, {Prefix: "/api/chat/redPacket", Resolver: gateway.UnavailableResolver{}}})
 	if err != nil {
 		return err
 	}

@@ -1,0 +1,145 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/jiawei-wang-dev/relayim-go/common/auth"
+	register "github.com/jiawei-wang-dev/relayim-go/common/etcd"
+	"github.com/jiawei-wang-dev/relayim-go/common/event"
+	"github.com/jiawei-wang-dev/relayim-go/common/idgen"
+	commonkafka "github.com/jiawei-wang-dev/relayim-go/common/kafka"
+	"github.com/jiawei-wang-dev/relayim-go/common/logsafe"
+	"github.com/jiawei-wang-dev/relayim-go/service/message"
+	basemodel "github.com/jiawei-wang-dev/relayim-go/service/model"
+	"github.com/jiawei-wang-dev/relayim-go/service/offline"
+	redis "github.com/redis/go-redis/v9"
+	"github.com/zeromicro/go-zero/core/stores/sqlx"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx); err != nil {
+		logsafe.New(os.Stderr, logsafe.Options{}).Error(context.Background(), "offline service stopped", logsafe.Field{Key: "error_type", Value: logsafe.SafeErrorType(err)})
+		os.Exit(1)
+	}
+}
+func run(ctx context.Context) error {
+	sqlx.DisableLog()
+	config, err := offline.LoadConfig()
+	if err != nil {
+		return err
+	}
+	logger := logsafe.New(os.Stdout, logsafe.Options{Secrets: []string{config.RedisPassword, config.IdentitySecret, config.Canal.Password, config.MySQLDSN}})
+	checkCtx, cancelCheck := context.WithTimeout(ctx, 5*time.Second)
+	defer cancelCheck()
+	redisClient := redis.NewUniversalClient(&redis.UniversalOptions{Addrs: []string{config.RedisAddr}, Password: config.RedisPassword, DB: config.RedisDB})
+	defer redisClient.Close()
+	if err = redisClient.Ping(checkCtx).Err(); err != nil {
+		return errors.New("offline Redis dependency initialization failed")
+	}
+	conn := sqlx.NewMysql(config.MySQLDSN)
+	repository, _ := offline.NewSQLRepository(conn)
+	if err = repository.Ping(checkCtx); err != nil {
+		return errors.New("offline MySQL dependency initialization failed")
+	}
+	if err = commonkafka.CheckTopic(checkCtx, config.KafkaBrokers, event.MessageTopic); err != nil {
+		return errors.New("offline message Kafka dependency initialization failed")
+	}
+	if err = commonkafka.CheckTopic(checkCtx, config.KafkaBrokers, event.NotificationTopic); err != nil {
+		return errors.New("offline notification Kafka dependency initialization failed")
+	}
+	publishers, err := commonkafka.NewPusherManager(commonkafka.Config{Brokers: config.KafkaBrokers, Topics: []string{event.NotificationTopic}})
+	if err != nil {
+		return errors.New("offline notification publisher initialization failed")
+	}
+	defer publishers.Close()
+	cache, _ := offline.NewRedisHotCache(redisClient, config.RedisNamespace, config.HotCacheTTL)
+	service, _ := offline.NewService(repository, cache)
+	signer, err := auth.NewIdentitySigner(config.IdentitySecret, time.Minute)
+	if err != nil {
+		return err
+	}
+	ids, err := idgen.New(config.Snowflake)
+	if err != nil {
+		return err
+	}
+	baseStore, err := basemodel.NewStore(conn)
+	if err != nil {
+		return err
+	}
+	dlq, err := message.NewSQLDeadLetterRecorder(baseStore, ids)
+	if err != nil {
+		return err
+	}
+	messageStore, _ := message.NewSQLMessageStore(conn)
+	messageHandler, _ := message.NewStoreHandler(messageStore, dlq)
+	messageReader := message.NewKafkaReader(config.KafkaBrokers, event.MessageTopic, event.StoreConsumerGroup, config.KafkaMaxBytes)
+	messageConsumer, _ := offline.NewMessageStoreConsumer(messageReader, messageHandler, config.ConsumeMinBackoff, config.ConsumeMaxBackoff)
+	notificationHandler, _ := offline.NewNotificationStoreHandler(repository, dlq)
+	notificationReader := message.NewKafkaReader(config.KafkaBrokers, event.NotificationTopic, event.NotificationStoreGroup, config.KafkaMaxBytes)
+	notificationConsumer, _ := offline.NewNotificationStoreConsumer(notificationReader, notificationHandler, config.ConsumeMinBackoff, config.ConsumeMaxBackoff)
+	canalRecorder, _ := offline.NewSQLCanalErrorRecorder(conn, ids)
+	canalRunner, err := offline.NewCanalRunner(config.Canal, offline.NewCanalFactory(config.Canal), cache, canalRecorder)
+	if err != nil {
+		return err
+	}
+	outboxRunner, err := offline.NewNotificationOutboxRunner(repository, publishers, 200*time.Millisecond)
+	if err != nil {
+		return err
+	}
+	ready := func() bool {
+		return messageConsumer.Ready() && notificationConsumer.Ready() && canalRunner.Ready() && outboxRunner.Ready()
+	}
+	handler, _ := offline.NewHandler(service, signer, ready)
+	server := &http.Server{Addr: config.ListenAddr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
+	registrar, err := register.RegisterService(ctx, register.RegisterOptions{Endpoints: config.EtcdEndpoints, ServiceKey: "/relayim/services/offline-api", AdvertiseAddr: config.AdvertiseAddr, LeaseTTL: 10 * time.Second, DialTimeout: 5 * time.Second, ShutdownTimeout: config.ShutdownTimeout})
+	if err != nil {
+		return err
+	}
+	defer registrar.Close()
+	workerCtx, cancelWorkers := context.WithCancel(ctx)
+	errorsChannel := make(chan error, 5)
+	go func() { errorsChannel <- messageConsumer.Run(workerCtx) }()
+	go func() { errorsChannel <- notificationConsumer.Run(workerCtx) }()
+	go func() { errorsChannel <- canalRunner.Run(workerCtx) }()
+	go func() { errorsChannel <- outboxRunner.Run(workerCtx) }()
+	go func() { errorsChannel <- server.ListenAndServe() }()
+	logger.Info(ctx, "RelayIM Offline service started", logsafe.Field{Key: "address", Value: config.ListenAddr})
+	completed := 0
+	var triggerErr error
+	select {
+	case <-ctx.Done():
+	case err = <-errorsChannel:
+		completed = 1
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			triggerErr = err
+		}
+	case err = <-registrar.Errors():
+		triggerErr = err
+	}
+	cancelWorkers()
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.WithoutCancel(ctx), config.ShutdownTimeout)
+	defer cancelShutdown()
+	shutdownErr := server.Shutdown(shutdownCtx)
+	consumerErr := errors.Join(messageConsumer.Close(), notificationConsumer.Close())
+	runnerErr := triggerErr
+	for completed < 5 {
+		select {
+		case stopped := <-errorsChannel:
+			completed++
+			if stopped != nil && !errors.Is(stopped, http.ErrServerClosed) {
+				runnerErr = errors.Join(runnerErr, stopped)
+			}
+		case <-shutdownCtx.Done():
+			return errors.Join(shutdownErr, consumerErr, runnerErr, errors.New("offline components shutdown timed out"))
+		}
+	}
+	return errors.Join(shutdownErr, consumerErr, runnerErr)
+}

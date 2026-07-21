@@ -10,8 +10,8 @@
 | 3 — User auth and Gateway | Complete | 13 User routes, bcrypt/JWT/rotating sessions, Gateway auth/discovery/proxy, verification provider, and MinIO avatar boundary |
 | 4 — Friends/groups/sessions/User RPC | Complete | 17 social routes, directed friend state, unique single sessions, group roles/batches, six runtime RPCs |
 | 5 — Realtime WS lifecycle | Complete | Authenticated `/ws/chat`, single-writer connections, replacement safety, Ping/Pong, Redis/etcd leases |
-| 6 — Canonical messages/multi-node routing | Not started | — |
-| 7 — Offline/Canal/hot-cold/ACK | Not started | — |
+| 6 — Canonical messages/multi-node routing | Complete | One canonical Kafka event, independent Store/Route groups, per-node Redis Streams, retry/idempotency/DLQ |
+| 7 — Offline/Canal/hot-cold/ACK | Complete | Supervised Offline, Canal projection, seven-day cache, composite history, monotonic ACK, notifications |
 | 8 — Reliable RedPacket | Not started | — |
 | 9 — Deployment/E2E | Not started | — |
 | 10 — Final audit/release docs | Not started | — |
@@ -309,7 +309,49 @@
 - Legacy connection-scoped client IDs cannot deduplicate reconnect retries; new
   clients must send a stable `clientMessageId`.
 
-## Next: phase 7
+## Phase 7 — Offline persistence, hot/cold history, and ACK
 
-Start Offline, NotificationStoreConsumer, and CanalRunner; add seven-day hot
-history, composite cursors, response-loss-safe pull, and monotonic ACK.
+### Implemented
+
+- Added `relayim-offline` with supervised HTTP, final Message Store consumer,
+  Notification Store consumer, notification Outbox publisher, Canal runner,
+  etcd registration, readiness, and bounded signal shutdown. The Message Worker
+  now owns Route only.
+- Added real canal-go `GetWithOutAck` processing, schema/table/INSERT filtering,
+  explicit ACK/Rollback, poison recording, reconnect backoff, and observable
+  projection lag.
+- Added seven-day Redis ZSET/HASH hot projection with stable `messageId`
+  members, replay idempotency, same-millisecond safety, pruning/TTL, ACK cleanup,
+  and MySQL fallback.
+- Implemented membership-bound Pull without implicit ACK, monotonic verified
+  ACK, response-loss-safe MySQL summaries, composite history merge/dedup, and
+  all five authenticated Notification routes.
+- Added the versioned Notification event and a real friend-acceptance
+  transactional-Outbox source; Store and future online Route groups are
+  independent.
+
+### Verification
+
+- Unit tests cover repeated Pull, monotonic/small/unknown ACK, hot/cold merge,
+  cache failure, same-millisecond writes, seven-day pruning, Canal filtering,
+  ACK/Rollback/reconnect, poison recording, notification DLQ, forged path IDs,
+  and readiness.
+- Fresh pinned MySQL/Redis/Kafka/etcd/MinIO/Canal E2E creates two users and a
+  single session, persists three canonical Kafka messages, projects committed
+  rows through Canal, repeats Pull before ACK, verifies empty Pull after ACK,
+  checks `idx_message_session_cursor` with EXPLAIN, reads/marks a durable
+  notification, restarts Canal, and scans logs.
+
+### Risks carried forward
+
+- Redis hot history is rebuildable but a cache restart temporarily increases
+  MySQL reads until Canal/new inserts repopulate it.
+- Online notification fan-out retains a separately named Route group boundary;
+  the current required behavior is durable Offline retrieval.
+- Full service images, topic/bootstrap automation, metrics export, and
+  production resource limits remain phase 9.
+
+## Next: phase 8
+
+Implement RedPacket financial transactions and reliable Outbox/Stream relays;
+do not claim Kafka Exactly Once.

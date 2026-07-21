@@ -155,7 +155,15 @@ The persistence consumer is a different Kafka group, so it receives the same can
 - History pagination uses `(created_time,message_id)`.
 - `last_ack_message_id` is monotonic per user/session. Pull does not advance it; explicit ACK does.
 - Unread counts remain presentation metadata only.
-- Offline summaries are pending until ACK and survive a lost response.
+- Offline summaries are rebuilt from MySQL and never deleted by reads; only the
+  explicit monotonic ACK advances durable state, so a lost response is safe.
+
+Phase 7 gives Offline final ownership of the Message Store group and starts its
+notification Store group, notification Outbox publisher, Canal runner, and
+HTTP server under one lifecycle. Gateway discovers it at
+`/relayim/services/offline-api`. Redis ZSET/HASH keys are a seven-day projection
+only; MySQL serves cache-failure and cold-history fallback. See `OFFLINE.md` and
+`CANAL.md`.
 
 ## RedPacket durability
 

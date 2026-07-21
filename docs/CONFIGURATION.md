@@ -57,11 +57,24 @@ claim idle, batch size, and maximum attempts are bounded at startup.
 `relayim-message-worker` requires MySQL, Redis, Kafka, User RPC, a unique
 Snowflake pair, and its HTTP listen address. Group size, Kafka message bytes,
 consumer retry backoff, and shutdown timeout have validated limits. It reports
-not-ready unless both independent Kafka consumers are running.
+not-ready unless its Route consumer is running; Offline owns Store.
 
 Topic, consumer-group, and Redis key names are code-owned constants rather
 than free-form production configuration. This prevents store/push name drift
 and avoids configuring notification or RedPacket ghost topics early.
+
+## Phase-7 Offline and Canal
+
+Offline requires its listen/advertise address, MySQL/Redis/Kafka/etcd, internal
+identity secret, and a Snowflake pair unique from User, RPC, Realtime, and the
+Route worker. It registers at `/relayim/services/offline-api`. Hot cache TTL
+must be at least seven days; the public example uses eight days so keys do not
+expire at the data boundary.
+
+Canal requires address/port, destination, schema, positive batch/socket/idle
+settings, and valid exponential-backoff bounds. Username/password may be empty
+only when the Canal server permits anonymous client connections. Both
+`message-topic` and `notification-topic` must exist before Offline starts.
 
 ## Secret-safe logging
 
@@ -84,8 +97,8 @@ dependency errors, DSNs, endpoints containing credentials, or tokens.
 
 ## Local foundation Compose
 
-`deploy/compose/docker-compose.yml` is intentionally limited to MySQL, Kafka,
-etcd, Redis, and MinIO through phase 3. Copy `.env.example` to `.env`, replace
+`deploy/compose/docker-compose.yml` contains pinned MySQL, Kafka, Canal, etcd,
+Redis, and MinIO infrastructure through phase 7. Copy `.env.example` to `.env`, replace
 every `CHANGE_ME`, then validate:
 
 ```sh
