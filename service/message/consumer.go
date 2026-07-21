@@ -3,7 +3,6 @@ package message
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync/atomic"
 	"time"
 
@@ -40,14 +39,23 @@ func (c *Consumer) Ready() bool { return c.ready.Load() }
 func (c *Consumer) Run(ctx context.Context) error {
 	c.ready.Store(true)
 	defer c.ready.Store(false)
+	fetchBackoff := c.minBackoff
 	for {
+		if ctx.Err() != nil {
+			return nil
+		}
 		message, err := c.reader.FetchMessage(ctx)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
 			}
-			return fmt.Errorf("fetch Kafka message: %w", err)
+			if !waitContext(ctx, fetchBackoff) {
+				return nil
+			}
+			fetchBackoff = nextBackoff(fetchBackoff, c.maxBackoff)
+			continue
 		}
+		fetchBackoff = c.minBackoff
 		backoff := c.minBackoff
 		for {
 			err = c.handler.Handle(ctx, message.Value)
@@ -62,13 +70,24 @@ func (c *Consumer) Run(ctx context.Context) error {
 				backoff = c.maxBackoff
 			}
 		}
-		if err = c.reader.CommitMessages(ctx, message); err != nil {
-			if ctx.Err() != nil {
+		backoff = c.minBackoff
+		for {
+			if err = c.reader.CommitMessages(ctx, message); err == nil {
+				break
+			}
+			if ctx.Err() != nil || !waitContext(ctx, backoff) {
 				return nil
 			}
-			return fmt.Errorf("commit Kafka message: %w", err)
+			backoff = nextBackoff(backoff, c.maxBackoff)
 		}
 	}
+}
+
+func nextBackoff(current, maximum time.Duration) time.Duration {
+	if current >= maximum/2 {
+		return maximum
+	}
+	return current * 2
 }
 
 func (c *Consumer) Close() error {

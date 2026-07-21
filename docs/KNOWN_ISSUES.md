@@ -123,6 +123,20 @@ This register records defects confirmed from the reference source, the study doc
 | KI-035 | In progress | Pinned Canal infrastructure and phase-7 E2E are added; complete service Compose and production initialization remain phase 9. |
 | KI-038 | In progress | Offline/Canal/cache/cursor/ACK/notification failure and live E2E coverage is added; RedPacket/deployment/final-audit phases remain. |
 
+## Phase-8 status update
+
+| ID | Status after phase 8 | Evidence / remaining work |
+|---|---|---|
+| KI-026 | Closed | Debit, packet, send ledger, and recoverable Outbox are one transaction; Redis/Kafka work begins only after commit and is idempotently replayed. |
+| KI-027 | Closed | RedPacket Outbox emits the same validated canonical message event to `message-topic`; no store/push ghost topics remain. |
+| KI-028 | Closed | One Lua operation records the receiver, pops the server-owned amount, and XADDs the claim; relay publishes before XACK and reclaims Pending work. |
+| KI-029 | Closed | Unique receive, recipient credit, receive ledger, aggregate counters, version, and completion are one transaction with checked row counts. |
+| KI-030 | Closed | Due IDs move atomically to processing; failures remain recoverable and Reaper returns timed-out work. |
+| KI-031 | Closed | Locked/conditional version transitions prevent completion/expiration overwrite; unique refund ledger plus terminal status produces one refund business effect. |
+| KI-032 | Closed | Both allocation algorithms are bounded, preserve at least one cent per share, and have randomized property/boundary tests. |
+| KI-033 | Closed | The only added RedPacket domain topic has a real producer, relay, settlement consumer, owner, schema, and E2E. |
+| KI-038 | In progress | Critical RedPacket outage/restart paths now have unit and live E2E coverage; deployment and final-audit phases remain. |
+
 ## Resolution rules
 
 1. A row is closed only when its fix and regression test are committed.

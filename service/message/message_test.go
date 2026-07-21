@@ -145,6 +145,43 @@ func TestConsumerRetriesBeforeCommitAndStopsCleanly(t *testing.T) {
 	}
 }
 
+type outageReader struct {
+	fetches, commits atomic.Int64
+	cancel           context.CancelFunc
+}
+
+func (r *outageReader) FetchMessage(ctx context.Context) (kafkago.Message, error) {
+	if r.fetches.Add(1) == 1 {
+		return kafkago.Message{}, errors.New("temporary broker outage")
+	}
+	return kafkago.Message{Value: []byte("message")}, nil
+}
+func (r *outageReader) CommitMessages(context.Context, ...kafkago.Message) error {
+	if r.commits.Add(1) == 1 {
+		return errors.New("temporary commit outage")
+	}
+	r.cancel()
+	return nil
+}
+func (*outageReader) Close() error { return nil }
+
+type successHandler struct{ calls atomic.Int64 }
+
+func (h *successHandler) Handle(context.Context, []byte) error { h.calls.Add(1); return nil }
+
+func TestConsumerRecoversFetchAndCommitOutagesWithoutRefetching(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	reader := &outageReader{cancel: cancel}
+	handler := &successHandler{}
+	consumer, _ := NewConsumer(reader, handler, time.Millisecond, 2*time.Millisecond)
+	if err := consumer.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if reader.fetches.Load() != 2 || reader.commits.Load() != 2 || handler.calls.Load() != 1 {
+		t.Fatalf("fetches=%d commits=%d handles=%d", reader.fetches.Load(), reader.commits.Load(), handler.calls.Load())
+	}
+}
+
 type fakeRoutes struct {
 	routes map[int64]OnlineRoute
 	err    error

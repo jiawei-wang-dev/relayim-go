@@ -12,7 +12,7 @@
 | 5 — Realtime WS lifecycle | Complete | Authenticated `/ws/chat`, single-writer connections, replacement safety, Ping/Pong, Redis/etcd leases |
 | 6 — Canonical messages/multi-node routing | Complete | One canonical Kafka event, independent Store/Route groups, per-node Redis Streams, retry/idempotency/DLQ |
 | 7 — Offline/Canal/hot-cold/ACK | Complete | Supervised Offline, Canal projection, seven-day cache, composite history, monotonic ACK, notifications |
-| 8 — Reliable RedPacket | Not started | — |
+| 8 — Reliable RedPacket | Complete | Transactional send/Outbox, atomic claim Stream, idempotent settlement, processing/Reaper refund |
 | 9 — Deployment/E2E | Not started | — |
 | 10 — Final audit/release docs | Not started | — |
 
@@ -351,7 +351,43 @@
 - Full service images, topic/bootstrap automation, metrics export, and
   production resource limits remain phase 9.
 
-## Next: phase 8
+## Phase 8 — Reliable RedPacket lifecycle
 
-Implement RedPacket financial transactions and reliable Outbox/Stream relays;
-do not claim Kafka Exactly Once.
+### Implemented
+
+- Added the authenticated RedPacket service and all four compatibility routes,
+  strict decimal-cent parsing, bounded normal/lucky allocation, session
+  authorization, and batched profile lookup.
+- Added one-transaction debit/packet/ledger/Outbox send with a unique client
+  request barrier and recoverable multi-publisher claims.
+- Added idempotent Redis initialization, atomic Lua claim plus Stream append,
+  consumer-group relay with Pending/XAUTOCLAIM/DLQ, typed Kafka claim events,
+  and one-transaction recipient settlement.
+- Added conditional completion/expiration, owner-token lock, atomic
+  expire-to-processing movement, Reaper recovery, and a unique refund ledger
+  for a single-refund business effect.
+- Disabled expanded SQL argument logging in User API/RPC after the phase E2E
+  audit showed password hashes could otherwise enter process logs.
+
+### Verification
+
+- Allocation property tests, Lua atomicity/idempotency/expiry tests, Outbox
+  retry tests, relay Pending/DLQ tests, settlement duplicate tests, transaction
+  rollback tests, processing/Reaper tests, and lock ownership tests pass.
+- Fresh pinned infrastructure E2E proves Kafka-outage Outbox recovery, duplicate
+  send without another debit, forged identity rejection, process interruption
+  after claim, concurrent full allocation, duplicate receive without another
+  credit, stale-processing Reaper recovery, and exactly one refund ledger.
+- Local-toolchain full test/vet/race, deterministic generation, migration,
+  secret/reference scans, and diff checks are phase-gate requirements.
+
+### Risks carried forward
+
+- Redis Cluster is not supported for the multi-key claim Lua plus shared
+  Stream; phase 9 deploys the documented single-primary Redis topology.
+- Outbox/Stream lag metrics exist as readiness/state boundaries but full
+  scrape-ready metrics and operational dashboards belong to phase 9.
+
+## Next: phase 9
+
+Build the complete pinned runtime deployment and full-system E2E.

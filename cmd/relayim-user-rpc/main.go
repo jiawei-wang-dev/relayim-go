@@ -33,6 +33,7 @@ func main() {
 }
 
 func run(ctx context.Context) error {
+	sqlx.DisableLog()
 	config, err := rpcconfig.Load()
 	if err != nil {
 		return err

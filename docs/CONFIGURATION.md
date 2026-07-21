@@ -84,6 +84,24 @@ or access keys. Known secret values can also be registered so they are removed
 from messages and dependency errors. Log messages must be static descriptions;
 dynamic values belong in structured fields.
 
+## Phase-8 RedPacket
+
+RedPacket registers at `/relayim/services/redpacket-api` and requires MySQL,
+Redis, Kafka, etcd, User RPC, the internal identity secret, a unique node ID,
+and a Snowflake pair distinct from every concurrent ID generator. It requires
+the code-owned `message-topic` and `redpacket-claimed-topic` before startup.
+
+`STATE_TTL` must exceed `VALID_FOR + PROCESSING_TIMEOUT`. Outbox claim TTL must
+exceed its polling interval; Stream claim idle must exceed read block;
+expiration lock TTL must exceed its interval; processing timeout must exceed
+the lock TTL. Batch sizes are bounded to 1..500 and relay deliveries/retries
+must be positive. The full public variable list and safe values are in
+`.env.example`.
+
+The supported phase-8 Redis topology is one primary. Claim Lua intentionally
+fails deployment review for Redis Cluster because packet keys and the shared
+receive Stream do not share a hash slot.
+
 ## Health endpoints
 
 All future HTTP services use these paths and semantics:
@@ -98,7 +116,7 @@ dependency errors, DSNs, endpoints containing credentials, or tokens.
 ## Local foundation Compose
 
 `deploy/compose/docker-compose.yml` contains pinned MySQL, Kafka, Canal, etcd,
-Redis, and MinIO infrastructure through phase 7. Copy `.env.example` to `.env`, replace
+Redis, and MinIO infrastructure through phase 8. Copy `.env.example` to `.env`, replace
 every `CHANGE_ME`, then validate:
 
 ```sh

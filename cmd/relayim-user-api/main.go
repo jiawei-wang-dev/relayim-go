@@ -35,6 +35,7 @@ func main() {
 	}
 }
 func run(ctx context.Context) error {
+	sqlx.DisableLog()
 	config, err := userconfig.Load()
 	if err != nil {
 		return err

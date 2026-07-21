@@ -40,6 +40,21 @@ Encoding occurs once before publication. `KPushBytes` exists specifically to
 publish those validated bytes without Base64 or a second JSON string layer.
 Consumers decode exactly once into `MessageEvent`.
 
+## RedPacket claim event
+
+Relay publishes `RedPacketClaimedEvent` version 1 to
+`redpacket-claimed-topic`, keyed by decimal `redPacketId`. Its type is
+`relayim.redpacket.claimed`; payload fields are server-owned `claimId`,
+`redPacketId`, authenticated `receiverId`, cent `amount`, and UTC
+`receivedAt`. The source Redis Stream is ACKed only after Kafka accepts the
+validated encoded event.
+
+Settlement uses consumer group `relayim-redpacket-settlement-v1`. The unique
+`(red_packet_id,receiver_id)` record and balance-ledger business key absorb
+at-least-once duplicates. Unsupported/malformed events and permanent state
+conflicts are recorded by safe classification and payload digest; transient
+database failures remain uncommitted for retry.
+
 ## Evolution rules
 
 - Additive compatible fields remain optional within version 1.
@@ -54,3 +69,4 @@ Consumers decode exactly once into `MessageEvent`.
   `relayim-notification-store-v1` persists independently. Online delivery keeps
   the distinct `relayim-notification-route-v1` boundary and never shares Store
   offsets.
+- RedPacket delivery is at-least-once and does not claim Exactly Once.

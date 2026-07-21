@@ -3,8 +3,10 @@
 ## Source and execution
 
 Ordered immutable migrations are the domain-schema source. Migration 2 creates
-the baseline domain tables and migration 3 adds the phase-4 single-session
-invariant. The runner splits ordinary MySQL DDL without enabling the driver's
+the baseline domain tables, migration 3 adds the phase-4 single-session
+invariant, and migration 4 adds RedPacket request/message uniqueness,
+recoverable Outbox claims, and balance-ledger business-effect uniqueness. The
+runner splits ordinary MySQL DDL without enabling the driver's
 `multiStatements` option, serializes runners with an advisory lock, and records
 checksums. Applied migration files must never be edited.
 
@@ -17,16 +19,16 @@ UTC. JSON is used only for typed event/notification payloads, never for money.
 |---|---|---|
 | `user` | Account and profile | PK `user_id`; unique nullable `email` and `phone`; state/role/creation indexes |
 | `user_balance` | Current balance in cents | PK `user_id`; non-negative check |
-| `balance_log` | Immutable balance ledger | `(user_id,created_time,balance_log_id)`, `related_id`, `(type,related_id)` |
+| `balance_log` | Immutable balance ledger | `(user_id,created_time,balance_log_id)` and unique `(user_id,type,related_id)` business effect |
 | `apply_friend` | One reusable application state per directed pair | unique `(sender_id,receiver_id)`; sender/receiver status indexes |
 | `friend` | Directed friendship state | unique `(user_id,friend_id)`; reverse and user/status indexes |
 | `session` | Single/group/robot-compatible metadata | PK `session_id`; type/status index |
 | `user_session` | Membership, role, and offline ACK | PK `(user_id,session_id)`; session/status/member and ACK indexes |
 | `message` | Canonical persisted messages | PK `message_id`; unique sender/client key; composite history cursor |
 | `system_notification` | Durable notifications | unique `message_id`; receiver/read/time index |
-| `red_packet` | Monetary aggregate and conditional state | version, refund/complete/expire fields; status/expiry index |
+| `red_packet` | Monetary aggregate and conditional state | unique sender/request and message IDs; version, refund/complete/expire fields; status/expiry index |
 | `red_packet_receive` | Settled claims | unique `(red_packet_id,receiver_id)`; packet/time and receiver/time indexes |
-| `outbox_event` | Transactional cross-system work | schedule, aggregate, and event/time indexes |
+| `outbox_event` | Transactional cross-system work | schedule, aggregate, event/time, and timeout-recoverable claim indexes |
 | `dead_letter_event` | Redacted permanent-failure metadata | payload SHA-256 digest only; event/source/type indexes |
 | `single_session_pair` | One single-chat session per unordered user pair | PK ordered `(user_low_id,user_high_id)`; unique `session_id` |
 
@@ -69,6 +71,12 @@ metadata—not raw payload. Model validation rejects credential-like error text.
 The single-session pair stores users in ascending order and rejects equal or
 reversed IDs. Concurrent friend acceptance relies on this database key and
 reuses the winning session instead of racing on an application pre-check.
+
+RedPacket send retries use unique `(sender_id,client_request_id)` and return the
+winning aggregate/message IDs. Settlement uses unique
+`(red_packet_id,receiver_id)`; send, receive, and refund ledgers use distinct
+type values under unique `(user_id,type,related_id)`. These are idempotency
+barriers for at-least-once recovery, not an Exactly Once claim.
 
 ## Rollback policy
 

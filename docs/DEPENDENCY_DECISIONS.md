@@ -25,6 +25,11 @@
 
 All direct and Docker dependencies will be explicitly pinned. No image may use `latest`.
 
+Phase 8 adds no third-party module. RedPacket reuses the pinned go-zero/sqlx,
+go-redis, Kafka, MySQL driver, Snowflake, and test dependencies already in the
+Go 1.24.10-verified graph; amount allocation uses the standard library and
+does not add a decimal or random-distribution package.
+
 ## Go 1.24.10 compatibility audit
 
 The reference cannot compile unchanged under Go 1.24.10:

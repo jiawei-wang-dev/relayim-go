@@ -179,6 +179,13 @@ One Lua script verifies duplicate state, removes one amount, records the claiman
 
 Due IDs move atomically from the expiry ZSet to a processing ZSet. Settlement conditionally expires the packet and refunds remaining value in one transaction. Completion removes processing state; a reaper returns timed-out work for retry. Completion and expiration state transitions cannot overwrite each other.
 
+The scheduler lock uses a unique owner token with compare-and-renew/delete;
+business uniqueness and conditional MySQL transitions remain authoritative if
+the lock expires. The current deployment supports a single Redis primary, not
+Redis Cluster: claim Lua touches packet-local keys and the shared receive
+Stream, which cannot share one cluster hash slot without redesigning Stream
+partitioning.
+
 ## Data ownership
 
 | State | Owner/source of truth | Cache/transport |
