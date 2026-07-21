@@ -113,17 +113,32 @@ All future HTTP services use these paths and semantics:
 Responses expose component names and `ready`/`not_ready` state, never raw
 dependency errors, DSNs, endpoints containing credentials, or tokens.
 
-## Local foundation Compose
+## Complete local Compose
 
-`deploy/compose/docker-compose.yml` contains pinned MySQL, Kafka, Canal, etcd,
-Redis, and MinIO infrastructure through phase 8. Copy `.env.example` to `.env`, replace
-every `CHANGE_ME`, then validate:
+`deploy/compose/docker-compose.yml` contains the pinned infrastructure,
+idempotent initialization jobs, migration job, and all RelayIM runtime
+processes. Copy `.env.example` to `.env`, replace every `CHANGE_ME`, then run:
 
 ```sh
 make compose-config
+make compose-up
+make health
+make e2e
 ```
 
-The full runtime stack belongs to phase 9.
+`make compose-reset` removes only the selected RelayIM Compose project's
+containers and volumes and prints a destructive-action warning. The E2E runner
+uses its own project name, temporary mode-0600 environment, temporary runtime
+directory, and high host ports so it neither reuses developer data nor stops
+unrelated local services. Kafka exposes separate internal and external
+listeners; service-to-service clients use `kafka:9092` while host tests use the
+configured `RELAYIM_KAFKA_PORT`.
+
+Compose health checks combine each process `/readyz` (or the RPC TCP endpoint)
+with direct probes for required dependencies. This makes Redis/MySQL/Kafka/
+Canal outages visible at the deployment boundary even where an individual
+service's in-process readiness model cannot yet observe every established
+client failure immediately.
 
 ## Phase-3 service configuration
 

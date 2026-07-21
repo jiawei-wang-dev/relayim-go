@@ -2,9 +2,11 @@ GO ?= go
 GOTOOLCHAIN ?= local
 GOCACHE ?= /tmp/relayim-go-cache
 COMPOSE_FILE ?= deploy/compose/docker-compose.yml
+COMPOSE_ENV_FILE ?= .env
+COMPOSE_PROJECT_NAME ?= relayim
 GO_FILES := $(shell find . -type f -name '*.go' -not -path './.git/*')
 
-.PHONY: fmt tidy verify test test-race vet check compose-config migrate run-gateway run-user run-user-rpc run-realtime run-message-worker run-offline run-redpacket e2e-phase4 e2e-phase5 e2e-phase6 e2e-phase7 e2e-phase8 tools generate generate-api generate-rpc generate-model
+.PHONY: bootstrap fmt tidy verify test test-race vet check compose-config compose-up compose-down compose-reset logs health clean migrate run-gateway run-user run-user-rpc run-realtime run-message-worker run-offline run-redpacket e2e e2e-phase4 e2e-phase5 e2e-phase6 e2e-phase7 e2e-phase8 tools generate generate-api generate-rpc generate-model
 
 TOOLS_DIR ?= $(CURDIR)/.tools
 
@@ -27,7 +29,32 @@ vet:
 	GOTOOLCHAIN=$(GOTOOLCHAIN) GOCACHE=$(GOCACHE) $(GO) vet ./...
 
 compose-config:
-	docker compose --env-file .env -f $(COMPOSE_FILE) config --quiet
+	docker compose --project-name $(COMPOSE_PROJECT_NAME) --env-file $(COMPOSE_ENV_FILE) -f $(COMPOSE_FILE) config --quiet
+
+bootstrap:
+	./scripts/compose.sh bootstrap $(COMPOSE_ENV_FILE) $(COMPOSE_PROJECT_NAME)
+
+compose-up:
+	./scripts/compose.sh up $(COMPOSE_ENV_FILE) $(COMPOSE_PROJECT_NAME)
+
+compose-down:
+	./scripts/compose.sh down $(COMPOSE_ENV_FILE) $(COMPOSE_PROJECT_NAME)
+
+compose-reset:
+	./scripts/compose.sh reset $(COMPOSE_ENV_FILE) $(COMPOSE_PROJECT_NAME)
+
+logs:
+	./scripts/compose.sh logs $(COMPOSE_ENV_FILE) $(COMPOSE_PROJECT_NAME)
+
+health:
+	./scripts/compose.sh health $(COMPOSE_ENV_FILE) $(COMPOSE_PROJECT_NAME)
+
+e2e:
+	./scripts/e2e_full.sh
+
+clean:
+	GOTOOLCHAIN=$(GOTOOLCHAIN) GOCACHE=$(GOCACHE) $(GO) clean -testcache
+	rm -f coverage.out
 
 migrate:
 	GOTOOLCHAIN=$(GOTOOLCHAIN) GOCACHE=$(GOCACHE) $(GO) run ./cmd/relayim-migrate -dir migrations

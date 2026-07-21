@@ -93,7 +93,7 @@ func (p *KafkaMessagePublisher) Publish(ctx context.Context, proposed CanonicalM
 	err = p.pusher.KPushBytes(publishCtx, event.MessageTopic, canonicalEvent.KafkaKey(), proposalBytes)
 	cancel()
 	if err != nil {
-		return CanonicalMessage{}, false, err
+		return CanonicalMessage{}, false, fmt.Errorf("%w: publish canonical message: %w", ErrPublisherUnavailable, err)
 	}
 	if err = p.redis.Set(ctx, acceptedKey, proposalBytes, p.dedupeTTL).Err(); err != nil {
 		return CanonicalMessage{}, false, fmt.Errorf("record canonical message acceptance: %w", err)

@@ -14,6 +14,10 @@ migrate`; start the User API, User RPC, and Gateway with `make run-user`, `make
 run-user-rpc`, `make run-realtime`, `make run-message-worker`, `make
 run-offline`, `make run-redpacket`, and `make run-gateway`.
 
+For the complete pinned local topology, use `make bootstrap`, `make
+compose-up`, and `make health`; stop it with `make compose-down`. `make
+compose-reset` deletes only this project's local volumes after a warning.
+
 Authentication uses bcrypt, short-lived signed Access Tokens, one-time random
 Refresh Tokens backed by Redis, and a configured HTTPS verification provider.
 Clients call the Gateway only. The Gateway strips client identity headers and
@@ -26,4 +30,6 @@ Useful checks are `make test`, `make test-race`, `make vet`, `make verify`, and
 [RedPacket](docs/REDPACKET.md), [offline](docs/OFFLINE.md), [Canal](docs/CANAL.md),
 [configuration](docs/CONFIGURATION.md), [events](docs/EVENTS.md),
 [messaging](docs/MESSAGING.md), [architecture](docs/ARCHITECTURE.md), and
-[progress](docs/PROGRESS.md).
+[progress](docs/PROGRESS.md). Full-system setup and recovery are documented in
+[deployment](docs/DEPLOYMENT.md), [operations](docs/OPERATIONS.md), and
+[troubleshooting](docs/TROUBLESHOOTING.md).

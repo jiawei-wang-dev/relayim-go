@@ -15,4 +15,5 @@ references/
 coverage.out
 bin/
 data/
+.runtime/
 .tools/

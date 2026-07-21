@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+run_dir="$(mktemp -d /tmp/relayim-full-e2e.XXXXXX)"
+runtime_dir="$run_dir/runtime"
+env_file="$run_dir/compose.env"
+project=relayim-full-e2e
+mysql_port=13306 redis_port=16379 kafka_port=19092 etcd_port=12379 minio_port=19000 minio_console_port=19001
+gateway_port=18080 user_api_port=18081 user_rpc_port=18082 realtime_a_port=18083 message_port=18084 offline_port=18085 redpacket_port=18086 realtime_b_port=18087
+gateway_url="http://127.0.0.1:$gateway_port"
+mkdir -p "$runtime_dir"; chmod 777 "$runtime_dir"
+
+cleanup() {
+  status=$?
+  if [[ $status -ne 0 ]]; then
+    docker compose --project-name "$project" --env-file "$env_file" -f "$repo_dir/deploy/compose/docker-compose.yml" ps >&2 2>/dev/null || true
+    docker compose --project-name "$project" --env-file "$env_file" -f "$repo_dir/deploy/compose/docker-compose.yml" logs --tail=80 >&2 2>/dev/null || true
+  fi
+  docker compose --project-name "$project" --env-file "$env_file" -f "$repo_dir/deploy/compose/docker-compose.yml" down --volumes --remove-orphans >/dev/null 2>&1 || true
+  rm -rf "$run_dir"
+  return "$status"
+}
+trap cleanup EXIT INT TERM
+
+mysql_password="$(openssl rand -hex 16)" redis_password="$(openssl rand -hex 16)" canal_password="$(openssl rand -hex 16)"
+minio_access="e2e$(openssl rand -hex 6)" minio_secret="$(openssl rand -hex 20)" jwt_secret="$(openssl rand -hex 32)" identity_secret="$(openssl rand -hex 32)" verification_pepper="$(openssl rand -hex 32)"
+printf '%s\n' \
+  RELAYIM_ENVIRONMENT=test \
+  "RELAYIM_RUNTIME_DIR=$runtime_dir" \
+  RELAYIM_MYSQL_DATABASE=relayim RELAYIM_MYSQL_USER=relayim \
+  "RELAYIM_MYSQL_PASSWORD=$mysql_password" "RELAYIM_MYSQL_ROOT_PASSWORD=$mysql_password" "RELAYIM_CANAL_PASSWORD=$canal_password" \
+  "RELAYIM_MYSQL_PORT=$mysql_port" "RELAYIM_REDIS_PORT=$redis_port" "RELAYIM_KAFKA_PORT=$kafka_port" "RELAYIM_ETCD_PORT=$etcd_port" \
+  "RELAYIM_REDIS_PASSWORD=$redis_password" RELAYIM_REDIS_NAMESPACE=relayim-full-e2e \
+  "RELAYIM_MINIO_PORT=$minio_port" "RELAYIM_MINIO_CONSOLE_PORT=$minio_console_port" \
+  "RELAYIM_MINIO_ACCESS_KEY=$minio_access" "RELAYIM_MINIO_SECRET_KEY=$minio_secret" RELAYIM_MINIO_BUCKET=relayim "RELAYIM_MINIO_PUBLIC_URL=http://localhost:$minio_port" \
+  "RELAYIM_JWT_SIGNING_KEY=$jwt_secret" "RELAYIM_INTERNAL_IDENTITY_SECRET=$identity_secret" "RELAYIM_VERIFICATION_PEPPER=$verification_pepper" \
+  RELAYIM_CORS_ALLOWED_ORIGINS=http://localhost:3000 RELAYIM_REALTIME_ALLOWED_ORIGINS=http://localhost:3000 \
+  "RELAYIM_GATEWAY_PORT=$gateway_port" "RELAYIM_USER_PORT=$user_api_port" "RELAYIM_USER_RPC_PORT=$user_rpc_port" \
+  "RELAYIM_REALTIME_A_PORT=$realtime_a_port" "RELAYIM_MESSAGE_WORKER_PORT=$message_port" "RELAYIM_OFFLINE_PORT=$offline_port" "RELAYIM_REDPACKET_PORT=$redpacket_port" "RELAYIM_REALTIME_B_PORT=$realtime_b_port" \
+  "RELAYIM_REALTIME_A_PUBLIC_WS_URL=ws://localhost:$realtime_a_port/ws/chat" "RELAYIM_REALTIME_B_PUBLIC_WS_URL=ws://localhost:$realtime_b_port/ws/chat" \
+  RELAYIM_REDPACKET_VALID_FOR=6s RELAYIM_REDPACKET_STATE_TTL=90s RELAYIM_REDPACKET_CLAIM_RETENTION=30s RELAYIM_REDPACKET_PROCESSING_TIMEOUT=10s RELAYIM_REDPACKET_EXPIRATION_LOCK_TTL=5s RELAYIM_REDPACKET_EXPIRATION_INTERVAL=500ms >"$env_file"
+chmod 600 "$env_file"
+compose=(docker compose --project-name "$project" --env-file "$env_file" -f "$repo_dir/deploy/compose/docker-compose.yml")
+export COMPOSE_PARALLEL_LIMIT="${COMPOSE_PARALLEL_LIMIT:-1}"
+
+for build_service in migration relayim-user-rpc relayim-user-api relayim-offline relayim-redpacket relayim-message-worker relayim-realtime-a relayim-gateway; do
+  "${compose[@]}" build "$build_service"
+done
+"${compose[@]}" up -d --no-build --wait
+wait_http() {
+  endpoint=$1
+  for _ in $(seq 1 30); do
+    curl -fsS --max-time 3 "$endpoint" >/dev/null 2>&1 && return 0
+    sleep .5
+  done
+  echo "HTTP readiness failed: $endpoint" >&2
+  return 1
+}
+for endpoint in "$gateway_port" "$user_api_port" "$realtime_a_port" "$message_port" "$offline_port" "$redpacket_port" "$realtime_b_port"; do wait_http "http://127.0.0.1:$endpoint/readyz"; done
+echo 'e2e: runtime ready'
+[[ "$("${compose[@]}" ps --services --filter status=running | wc -l | tr -d ' ')" -ge 13 ]]
+topics="$("${compose[@]}" exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list | sort)"
+[[ "$topics" == $'message-topic\nnotification-topic\nredpacket-claimed-topic' ]]
+for init_service in mysql-init migration kafka-init minio-init; do
+  init_id="$("${compose[@]}" ps -q -a "$init_service")"
+  [[ -n "$init_id" && "$(docker inspect -f '{{.State.ExitCode}}' "$init_id")" == 0 ]]
+done
+echo 'e2e: initialization verified'
+
+register() {
+  label=$1 account="full-${label}-$(date +%s)-$RANDOM@example.com"
+  curl -fsS "$gateway_url/api/user/sendCaptcha?purpose=register&account=$account" >/dev/null
+  for _ in $(seq 1 40); do code="$(awk -F'|' -v account="$account" '$1==account&&$2=="register"{v=$3}END{print v}' "$runtime_dir/verification.delivery" 2>/dev/null || true)"; [[ ${#code} -eq 6 ]] && break; sleep .2; done
+  curl -fsS "$gateway_url/api/user/register" -H 'Content-Type: application/json' -d "{\"account\":\"$account\",\"password\":\"Relay1234\",\"confirmPassword\":\"Relay1234\",\"code\":\"$code\",\"nickname\":\"Full $label\"}" | jq -er --arg account "$account" '[.data.userId,.data.token,.data.refreshToken,$account]|@tsv'
+}
+IFS=$'\t' read -r user_a token_a refresh_a account_a <<<"$(register a)"; IFS=$'\t' read -r user_b token_b refresh_b account_b <<<"$(register b)"; IFS=$'\t' read -r user_c token_c refresh_c account_c <<<"$(register c)"
+echo 'e2e: users registered'
+login="$(curl -fsS "$gateway_url/api/user/loginPassword" -H 'Content-Type: application/json' -d "{\"account\":\"$account_a\",\"password\":\"Relay1234\"}")"
+[[ "$(jq -er '.data.userId' <<<"$login")" == "$user_a" ]]; token_a="$(jq -er '.data.token' <<<"$login")"; refresh_a="$(jq -er '.data.refreshToken' <<<"$login")"
+echo 'e2e: password login verified'
+rotated="$(curl -fsS "$gateway_url/api/user/auth/refresh" -H 'Content-Type: application/json' -d "{\"refreshToken\":\"$refresh_a\"}")"; token_a="$(jq -er '.data.token' <<<"$rotated")"; refresh_a="$(jq -er '.data.refreshToken' <<<"$rotated")"
+[[ "$(curl -sS -o /dev/null -w '%{http_code}' "$gateway_url/api/user/balance/$user_b" -H "Authorization: Bearer $token_a")" == 403 ]]
+echo 'e2e: refresh and identity enforcement verified'
+avatar="$(curl -fsS "$gateway_url/api/user/uploadUrl?fileName=avatar.png&fileSize=8" -H "Authorization: Bearer $token_a")"
+upload_url="$(jq -er '.data.uploadUrl' <<<"$avatar")"; download_url="$(jq -er '.data.downloadUrl' <<<"$avatar")"
+echo 'e2e: avatar presign verified'
+printf '\211PNG\r\n\032\n' | curl -fsS --connect-to "minio:9000:127.0.0.1:$minio_port" -X PUT --data-binary @- "$upload_url" >/dev/null
+echo 'e2e: avatar upload verified'
+[[ "$(curl -sS -o /dev/null -w '%{http_code}' -I "$download_url")" == 403 ]]
+echo 'e2e: authentication and object storage verified'
+
+curl -fsS "$gateway_url/api/contact/$user_a/friend/$user_b" -H "Authorization: Bearer $token_a" -H 'Content-Type: application/json' -d '{"msg":"full e2e"}' >/dev/null
+curl -fsS "$gateway_url/api/contact/$user_b/application/1" -H "Authorization: Bearer $token_b" -H 'Content-Type: application/json' -d "{\"receiveuserIds\":[\"$user_a\"]}" >/dev/null
+single_session="$(curl -fsS "$gateway_url/api/contact/$user_a/friend/$user_b" -H "Authorization: Bearer $token_a" | jq -er '.data.sessionId')"
+echo 'e2e: friendship verified'
+curl -fsS "$gateway_url/api/contact/$user_a/block/$user_b" -H "Authorization: Bearer $token_a" -H 'Content-Type: application/json' -d '{}' >/dev/null
+curl -fsS -X DELETE "$gateway_url/api/contact/$user_a/block/$user_b" -H "Authorization: Bearer $token_a" >/dev/null
+echo 'e2e: block lifecycle verified'
+group_session="$(curl -fsS "$gateway_url/api/group" -H "Authorization: Bearer $token_a" -H 'Content-Type: application/json' -d "{\"creatorId\":$user_a,\"memberIds\":[$user_b]}" | jq -er '.data.sessionId')"
+echo 'e2e: group created'
+curl -fsS "$gateway_url/api/group/invite" -H "Authorization: Bearer $token_a" -H 'Content-Type: application/json' -d "{\"sessionId\":$group_session,\"inviterId\":$user_a,\"inviteeIds\":[$user_c]}" | jq -e --argjson id "$user_c" '.data.successIds == [$id]' >/dev/null
+echo 'e2e: group invite verified'
+curl -fsS "$gateway_url/api/group/kick" -H "Authorization: Bearer $token_a" -H 'Content-Type: application/json' -d "{\"sessionId\":\"$group_session\",\"operatorId\":$user_a,\"memberIds\":[$user_c]}" | jq -e --arg id "$user_c" '.data.successIds == [$id]' >/dev/null
+echo 'e2e: group kick verified'
+curl -fsS "$gateway_url/api/group/invite" -H "Authorization: Bearer $token_a" -H 'Content-Type: application/json' -d "{\"sessionId\":$group_session,\"inviterId\":$user_a,\"inviteeIds\":[$user_c]}" | jq -e --argjson id "$user_c" '.data.successIds == [$id]' >/dev/null
+curl -fsS "$gateway_url/api/group/$group_session/members" -H "Authorization: Bearer $token_c" | jq -e '.data.items|length == 3' >/dev/null
+echo 'e2e: social flows verified'
+
+export GOTOOLCHAIN=local RELAYIM_TEST_PHASE6=1 RELAYIM_TEST_WS_ORIGIN=http://localhost:3000 RELAYIM_TEST_WS_A="ws://127.0.0.1:$realtime_a_port/ws/chat" RELAYIM_TEST_WS_B="ws://127.0.0.1:$realtime_b_port/ws/chat"
+export RELAYIM_TEST_TOKEN_A="$token_a" RELAYIM_TEST_TOKEN_B="$token_b" RELAYIM_TEST_TOKEN_C="$token_c" RELAYIM_TEST_USER_A="$user_a" RELAYIM_TEST_USER_B="$user_b" RELAYIM_TEST_SINGLE_SESSION="$single_session" RELAYIM_TEST_GROUP_SESSION="$group_session" RELAYIM_TEST_KAFKA_BROKER="127.0.0.1:$kafka_port"
+export RELAYIM_REDIS_ADDR="127.0.0.1:$redis_port" RELAYIM_REDIS_PASSWORD="$redis_password" RELAYIM_REDIS_NAMESPACE=relayim-full-e2e RELAYIM_MYSQL_DSN="relayim:${mysql_password}@tcp(127.0.0.1:$mysql_port)/relayim?parseTime=true&loc=UTC"
+(cd "$repo_dir" && go test ./tests/messaging -run Phase6 -count=1 -timeout=90s)
+
+mysql_scalar() { "${compose[@]}" exec -T mysql mysql -urelayim -p"$mysql_password" relayim -Nse "$1" 2>/dev/null; }
+wait_sql() { query=$1 expected=$2; for _ in $(seq 1 100); do value="$(mysql_scalar "$query")"; [[ "$value" == "$expected" ]] && return; sleep .2; done; echo "SQL wait failed: $query => $value" >&2; return 1; }
+offline_id="$(mysql_scalar "SELECT message_id FROM message WHERE sender_id=$user_a AND client_message_id='single-offline'")"
+pull="$(curl -fsS "$gateway_url/api/offline/messages" -H "Authorization: Bearer $token_b" -H 'Content-Type: application/json' -d "{\"sessionId\":$single_session}")"; [[ "$(jq --argjson id "$offline_id" '[.data.messages[]|select(.messageId==$id)]|length' <<<"$pull")" == 1 ]]
+pull_again="$(curl -fsS "$gateway_url/api/offline/messages" -H "Authorization: Bearer $token_b" -H 'Content-Type: application/json' -d "{\"sessionId\":$single_session}")"; [[ "$(jq '.data.messages|length' <<<"$pull_again")" -ge 1 ]]
+curl -fsS "$gateway_url/api/offline/messages/ack" -H "Authorization: Bearer $token_b" -H 'Content-Type: application/json' -d "{\"sessionId\":$single_session,\"lastAckMessageId\":$offline_id}" >/dev/null
+cold_id=$((offline_id-1000000)); "${compose[@]}" exec -T mysql mysql -urelayim -p"$mysql_password" relayim -e "INSERT INTO message(message_id,sender_id,session_id,type,content,session_type,created_time,updated_time) VALUES($cold_id,$user_a,$single_session,1,'cold-boundary',0,UTC_TIMESTAMP(3)-INTERVAL 8 DAY,UTC_TIMESTAMP(3))" >/dev/null 2>&1
+history="$(curl -fsS "$gateway_url/api/offline/historical/messages" -H "Authorization: Bearer $token_b" -H 'Content-Type: application/json' -d "{\"sessionId\":$single_session,\"beforeCreatedTime\":\"2099-01-01T00:00:00Z\",\"beforeMessageId\":9223372036854775807,\"limit\":100}")"; [[ "$(jq --argjson id "$cold_id" '[.data[]|select(.messageId==$id)]|length' <<<"$history")" == 1 ]]
+notification_id="$(curl -fsS "$gateway_url/api/offline/notification/$user_a/unread" -H "Authorization: Bearer $token_a" | jq -er '.data[0].notificationId')"; curl -fsS -X POST "$gateway_url/api/offline/notification/$user_a/read/$notification_id" -H "Authorization: Bearer $token_a" >/dev/null
+for _ in $(seq 1 60); do hot="$("${compose[@]}" exec -T -e REDISCLI_AUTH="$redis_password" redis redis-cli ZCARD "relayim-full-e2e:offline:session:$single_session:ids" 2>/dev/null | tr -d '\r')"; [[ "$hot" -ge 1 ]] && break; sleep .5; done; [[ "$hot" -ge 1 ]]
+
+"${compose[@]}" exec -T mysql mysql -urelayim -p"$mysql_password" relayim -e "UPDATE user_balance SET balance=1000 WHERE user_id=$user_a" >/dev/null 2>&1
+send_packet() { id=$1 kind=$2 amount=$3 count=$4; curl -fsS "$gateway_url/api/chat/redPacket/send" -H "Authorization: Bearer $token_a" -H 'Content-Type: application/json' -d "{\"sessionId\":$group_session,\"sessionType\":1,\"clientMessageId\":\"$id\",\"body\":{\"redPacketType\":$kind,\"totalAmount\":\"$amount\",\"totalCount\":$count}}" | jq -er '.data.redPacketId'; }
+receive_packet() { token=$1 packet=$2; curl -fsS "$gateway_url/api/chat/redPacket/receive" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d "{\"redPacketId\":$packet}" | jq -e '.code == 0' >/dev/null; }
+wait_packet_pool() { packet=$1 expected=$2; for _ in $(seq 1 100); do pool="$("${compose[@]}" exec -T -e REDISCLI_AUTH="$redis_password" redis redis-cli LLEN "relayim-full-e2e:redpacket:$packet:pool" 2>/dev/null | tr -d '\r')"; [[ "$pool" == "$expected" ]] && return; sleep .2; done; echo "red packet pool wait failed: $packet => $pool" >&2; return 1; }
+normal="$(send_packet full-normal 0 0.06 2)"; wait_packet_pool "$normal" 2; receive_packet "$token_b" "$normal" & normal_b=$!; receive_packet "$token_c" "$normal" & normal_c=$!; wait "$normal_b"; wait "$normal_c"; wait_sql "SELECT CONCAT(status,':',received_amount) FROM red_packet WHERE red_packet_id=$normal" "1:6"
+lucky="$(send_packet full-lucky 1 0.05 2)"; wait_packet_pool "$lucky" 2; receive_packet "$token_b" "$lucky" & lucky_b=$!; receive_packet "$token_c" "$lucky" & lucky_c=$!; wait "$lucky_b"; wait "$lucky_c"; wait_sql "SELECT CONCAT(status,':',received_amount) FROM red_packet WHERE red_packet_id=$lucky" "1:5"
+expired="$(send_packet full-expire 0 0.04 2)"; wait_sql "SELECT CONCAT(status,':',refunded_amount) FROM red_packet WHERE red_packet_id=$expired" "2:4"; [[ "$(mysql_scalar "SELECT COUNT(*) FROM balance_log WHERE user_id=$user_a AND type=12 AND related_id=$expired")" == 1 ]]
+
+# Failure recovery: no false WS success while Kafka is down; a financial Outbox
+# remains pending and publishes after broker recovery.
+"${compose[@]}" stop kafka >/dev/null
+outage_packet="$(send_packet full-outage 0 0.03 1)"; [[ "$(mysql_scalar "SELECT status FROM outbox_event WHERE aggregate_id='$outage_packet'")" == 0 ]]
+export RELAYIM_TEST_PHASE9_KAFKA_OUTAGE=1
+(cd "$repo_dir" && go test ./tests/messaging -run Phase9KafkaOutage -count=1 -timeout=30s)
+unset RELAYIM_TEST_PHASE9_KAFKA_OUTAGE
+"${compose[@]}" start kafka >/dev/null
+for _ in $(seq 1 90); do [[ "$(docker inspect -f '{{.State.Health.Status}}' "$("${compose[@]}" ps -q kafka)")" == healthy ]] && break; sleep 1; done
+wait_sql "SELECT status FROM outbox_event WHERE aggregate_id='$outage_packet'" 1
+
+"${compose[@]}" restart canal >/dev/null; canal_id="$("${compose[@]}" ps -q canal)"; for _ in $(seq 1 60); do [[ "$(docker inspect -f '{{.State.Health.Status}}' "$canal_id")" == healthy ]] && break; sleep 1; done
+canal_message_id=$((offline_id+1000000)); "${compose[@]}" exec -T mysql mysql -urelayim -p"$mysql_password" relayim -e "INSERT INTO message(message_id,sender_id,session_id,type,content,session_type,created_time,updated_time) VALUES($canal_message_id,$user_a,$single_session,1,'canal-restart-catchup',0,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))" >/dev/null 2>&1
+for _ in $(seq 1 60); do cached="$("${compose[@]}" exec -T -e REDISCLI_AUTH="$redis_password" redis redis-cli ZSCORE "relayim-full-e2e:offline:session:$single_session:ids" "$canal_message_id" 2>/dev/null | tr -d '\r')"; [[ -n "$cached" ]] && break; sleep .5; done; [[ -n "$cached" ]]
+"${compose[@]}" restart relayim-offline relayim-realtime-b relayim-redpacket >/dev/null
+for endpoint in "$offline_port" "$redpacket_port" "$realtime_b_port"; do for _ in $(seq 1 60); do curl -fsS --max-time 2 "http://127.0.0.1:$endpoint/readyz" >/dev/null 2>&1 && break; sleep 1; done; curl -fsS "http://127.0.0.1:$endpoint/readyz" >/dev/null; done
+
+# Dependency outages must surface through Compose health and recover without
+# duplicate money/message effects.
+"${compose[@]}" stop redis >/dev/null; sleep 6
+[[ "$(docker inspect -f '{{.State.Health.Status}}' "$("${compose[@]}" ps -q relayim-gateway)")" != healthy ]]
+"${compose[@]}" start redis >/dev/null
+"${compose[@]}" up -d --wait relayim-user-rpc relayim-user-api relayim-offline relayim-redpacket relayim-message-worker relayim-realtime-a relayim-realtime-b relayim-gateway >/dev/null
+"${compose[@]}" stop mysql >/dev/null; sleep 6
+[[ "$(docker inspect -f '{{.State.Health.Status}}' "$("${compose[@]}" ps -q relayim-user-api)")" != healthy ]]
+"${compose[@]}" start mysql >/dev/null
+"${compose[@]}" up -d --wait mysql canal relayim-user-rpc relayim-user-api relayim-offline relayim-redpacket relayim-message-worker relayim-realtime-a relayim-realtime-b relayim-gateway >/dev/null
+[[ "$(mysql_scalar "SELECT COUNT(*) FROM message WHERE sender_id=$user_a AND client_message_id='single-once'")" == 1 ]]
+[[ "$(mysql_scalar "SELECT COUNT(*) FROM balance_log WHERE user_id=$user_a AND type=12 AND related_id=$expired")" == 1 ]]
+
+curl -fsS "$gateway_url/api/user/logout" -H "Authorization: Bearer $token_a" -H 'Content-Type: application/json' -d '{}' >/dev/null
+[[ "$(curl -sS -o /dev/null -w '%{http_code}' "$gateway_url/api/user/balance/$user_a" -H "Authorization: Bearer $token_a")" == 401 ]]
+if "${compose[@]}" logs --no-color | rg -n "$token_a|$token_b|$token_c|$refresh_a|$mysql_password|$redis_password|$minio_secret|$jwt_secret" >/dev/null; then echo 'secret found in Compose logs' >&2; exit 1; fi
+"${compose[@]}" stop --timeout 15 relayim-gateway relayim-realtime-a relayim-realtime-b relayim-message-worker relayim-offline relayim-redpacket relayim-user-api relayim-user-rpc >/dev/null
+echo 'full-system e2e passed'

@@ -100,9 +100,23 @@ The reference's indirect Kubernetes modules appear through dependencies; RelayIM
 
 ## Docker image policy for phase 9
 
-The phase-1 images above will be revalidated alongside the remaining runtime
-images in the deployment phase. Redis, MinIO, Canal, and RelayIM service images
-are intentionally absent today. Each phase-9 selection must include:
+Phase 9 validates the complete local runtime with these fixed tags:
+
+| Component | Fixed image/tag | Validation |
+|---|---|---|
+| RelayIM builder | `golang:1.24.10-alpine3.22` | Local target toolchain; arm64 image built successfully |
+| RelayIM runtime | `alpine:3.22.1` | Non-root static service images; arm64 image built successfully |
+| MySQL | `mysql:8.0.45` | Migration, UTC, row binlog, outage/recovery E2E |
+| Kafka | `apache/kafka:3.9.2` | KRaft dual internal/external listeners, fixed topics, outage/recovery E2E |
+| Canal | `canal/canal-server:v1.1.8` | Least-privilege replication user and restart/catch-up E2E |
+| etcd | `gcr.io/etcd-development/etcd:v3.5.30` | Lease-backed discovery and health checks |
+| Redis | `redis:7.4.2-alpine` | Authenticated single-primary topology and outage/recovery E2E |
+| MinIO | `minio/minio:RELEASE.2025-04-22T22-12-26Z` | Private bucket, presign/upload E2E |
+| MinIO client | `minio/mc:RELEASE.2025-04-16T18-13-26Z` | Idempotent private-bucket initialization |
+
+The RelayIM service images use the local fixed `phase9` tag because Compose
+builds them from the checked-out commit; they are not pulled mutable artifacts.
+The deployment records:
 
 - immutable version tag (digest where practical);
 - architecture compatibility;
@@ -110,7 +124,8 @@ are intentionally absent today. Each phase-9 selection must include:
 - configuration/migration impact;
 - local Compose verification result.
 
-No performance or security claim follows merely from pinning a tag.
+No performance or security claim follows merely from pinning a tag. Phase 9
+adds no Go module; `go.mod` remains the Go-1.24-compatible phase-8 graph.
 
 ## Phase-2 generation tools
 

@@ -388,6 +388,52 @@
 - Outbox/Stream lag metrics exist as readiness/state boundaries but full
   scrape-ready metrics and operational dashboards belong to phase 9.
 
-## Next: phase 9
+## Phase 9 — Reproducible full-system deployment and E2E
 
-Build the complete pinned runtime deployment and full-system E2E.
+### Implemented
+
+- Added one reusable Go-1.24.10 multi-stage Dockerfile with static binaries,
+  fixed Alpine runtime, non-root execution, CA/time-zone/health tooling, and a
+  restricted build context.
+- Completed the pinned Compose topology with least-privilege Canal bootstrap,
+  automatic checksummed migrations, exact Kafka topic creation, private MinIO
+  bucket initialization, all runtime services, two Realtime nodes, and
+  dependency-aware health checks.
+- Added isolated `compose-up`, `compose-reset`, `health`, and full E2E workflows;
+  the E2E uses fresh project volumes, private generated credentials, high host
+  ports, and sequential image builds to remain reproducible on constrained
+  developer hosts without touching unrelated containers.
+- Mapped canonical Kafka publish failures to the documented
+  `PUBLISHER_UNAVAILABLE` boundary while preserving the underlying error chain.
+- Added deployment, operations, and troubleshooting runbooks plus Docker,
+  archive/reference, credential, legacy-brand, and mutable-tag safety checks.
+
+### Verification
+
+- Fresh full-system E2E validates registration, password login, refresh,
+  identity enforcement, MinIO presign/upload/private access, friendship/block,
+  group create/invite/kick, two-node WS delivery/order/Pending recovery,
+  repeatable Pull and explicit ACK, cold history, notification reads, normal
+  and lucky RedPacket claims, expiration refund, and logout.
+- Fault injection stops Kafka, Redis, and MySQL; restarts Canal, Offline,
+  Realtime B, and RedPacket; verifies Outbox recovery, no false WS success,
+  Canal cache catch-up, deployment health degradation/recovery, no duplicate
+  messages, and one refund ledger effect.
+- Compose logs are scanned for generated tokens and infrastructure credentials,
+  initialization jobs must exit zero, exact topics are asserted, and runtime
+  services stop within their graceful-shutdown budget.
+
+### Risks carried forward
+
+- This local topology is deliberately single-node infrastructure and is not an
+  HA, backup, TLS, capacity, or disaster-recovery design.
+- Compose readiness adds direct dependency probes because some process-local
+  readiness implementations do not yet reflect every established-client
+  failure immediately; this is documented rather than presented as a full
+  observability solution.
+- Phase 10 owns the final security/compatibility/performance audit and release
+  recommendation. No tag, release, push, or production deployment has occurred.
+
+## Next: phase 10
+
+Run the final audit and produce the autonomous execution report.

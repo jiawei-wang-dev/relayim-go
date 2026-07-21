@@ -207,6 +207,27 @@ partitioning.
 - Readiness fails when required dependencies or background components are unavailable.
 - Shutdown order: stop accepting requests/connections, stop consumers/runners, flush/close producers, then close dependencies.
 
+## Phase-9 local deployment topology
+
+The checked-in Compose stack starts MySQL, Redis, Kafka, etcd, MinIO, and Canal;
+then runs least-privilege MySQL initialization, versioned migrations, exact
+Kafka topic creation, and private MinIO bucket initialization before starting
+User RPC, User API, Offline, RedPacket, Message Worker, two Realtime nodes, and
+Gateway. Runtime images share one multi-stage Dockerfile, contain only the
+selected static binary plus CA/time-zone/health tooling, and run as the
+unprivileged `relayim` user.
+
+Kafka has an internal listener advertised as `kafka:9092` and a separately
+mapped host listener. This avoids advertising host-only addresses to service
+containers while retaining host-driven integration tests. Canal authenticates
+as `relayim_canal` with only SELECT and replication privileges; applications
+continue to use the schema-scoped `relayim` account.
+
+The deployment is a reproducible local verification topology, not a production
+HA claim. Redis and each infrastructure component are intentionally single
+node, Kafka replication factor is one, TLS termination is external, and
+resource sizing/monitoring policy remains an operations concern.
+
 ## Planned repository shape
 
 ```text

@@ -137,6 +137,14 @@ This register records defects confirmed from the reference source, the study doc
 | KI-033 | Closed | The only added RedPacket domain topic has a real producer, relay, settlement consumer, owner, schema, and E2E. |
 | KI-038 | In progress | Critical RedPacket outage/restart paths now have unit and live E2E coverage; deployment and final-audit phases remain. |
 
+## Phase-9 status update
+
+| ID | Status after phase 9 | Evidence / remaining work |
+|---|---|---|
+| KI-001 | Closed in repository/deployment scope | Public examples contain placeholders only; runtime secrets are generated or environment-backed, `.env*` is ignored, Docker build context excludes local material, and source/image/log/reference scans pass. Any credential once exposed outside this repository still requires owner-side rotation. |
+| KI-035 | Closed | Pinned Canal runs in the complete Compose stack with a least-privilege replication account, health checks, restart, and post-restart cache catch-up verification. |
+| KI-038 | Closed for phases 1–9 | Full-system fresh-start and injected Kafka/Redis/MySQL/Canal/service restart tests cover the required critical paths; phase 10 still performs the independent final audit and release recommendation. |
+
 ## Resolution rules
 
 1. A row is closed only when its fix and regression test are committed.

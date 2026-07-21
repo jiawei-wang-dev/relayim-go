@@ -1,0 +1,50 @@
+# Operations runbook
+
+## Normal commands
+
+- `make bootstrap`: validate tools, local runtime directory, secrets file, and
+  Compose model.
+- `make compose-up`: build and start the complete topology, then wait for
+  healthchecks.
+- `make health`: verify all public service readiness endpoints and list running
+  containers.
+- `make logs`: show the latest 200 lines per component.
+- `make compose-down`: graceful stop without deleting durable local volumes.
+- `make compose-reset`: warned, project-scoped deletion of local volumes.
+- `make e2e`: isolated empty-state full-system and recovery workflow.
+
+All scripts use `set -euo pipefail`, bounded waits, and non-zero failure exits.
+They never print generated passwords or tokens. E2E credentials live in a
+mode-0600 temporary env file and are removed on exit.
+
+## Health and shutdown
+
+Liveness means the HTTP process can respond. Readiness also requires service
+discovery/background workers; Compose health adds direct probes for each
+required MySQL, Redis, Kafka, etcd, MinIO, Canal, or User RPC dependency.
+Gateway returns 503 when a required discovered upstream is absent.
+
+During planned shutdown, stop Gateway first, then Realtime, workers, and APIs;
+Compose sends SIGTERM and each RelayIM process drains within its configured
+timeout. Infrastructure stops last. `compose-down` performs this ordering and
+preserves named volumes.
+
+## Recovery expectations
+
+- Kafka: canonical message clients receive explicit publish failure; financial
+  Outbox and Redis Stream entries remain retryable.
+- Realtime: node Stream Pending entries are reclaimed by the restarted owner;
+  connection leases expire or compare-delete safely.
+- Redis: MySQL remains message/money truth; services retry or restart and hot
+  cache rebuilds from Canal/new reads.
+- Offline: Kafka offsets commit only after durable writes or safe poison DLQ.
+- Canal: explicit ACK/Rollback and persistent server position resume projection.
+- RedPacket: Pending claims, unique settlement keys, expiration processing, and
+  Reaper prevent dropped money work.
+- MySQL: dependent container health becomes unhealthy; pools and restarted
+  workers reconnect after the pinned server is healthy.
+
+No local single-node component provides production redundancy. Production
+planning still needs multi-broker Kafka, replicated MySQL/Redis/etcd/object
+storage, secret management, TLS, backups, resource limits, alerting, and tested
+restore procedures.

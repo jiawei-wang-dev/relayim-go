@@ -1,0 +1,17 @@
+.git
+.gitignore
+.reference
+.runtime
+.env
+.env.*
+!.env.example
+.tools
+*.zip
+*.docx
+*.pdf
+docs
+deploy
+scripts
+tests
+coverage*
+tmp
