@@ -78,6 +78,12 @@ type Runner struct {
 	LockTimeout time.Duration
 }
 
+type migrationConnection interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
 func (r Runner) Up(ctx context.Context, migrations []Migration) (runErr error) {
 	if ctx == nil {
 		return errors.New("run migrations: context is nil")
@@ -88,10 +94,15 @@ func (r Runner) Up(ctx context.Context, migrations []Migration) (runErr error) {
 	if r.LockTimeout <= 0 {
 		return errors.New("run migrations: lock timeout must be positive")
 	}
-	if err := r.DB.PingContext(ctx); err != nil {
+	conn, err := r.DB.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("reserve migration database connection: %w", err)
+	}
+	defer conn.Close()
+	if err := conn.PingContext(ctx); err != nil {
 		return fmt.Errorf("initialize migration database connection: %w", err)
 	}
-	locked, err := acquireLock(ctx, r.DB, r.LockTimeout)
+	locked, err := acquireLock(ctx, conn, r.LockTimeout)
 	if err != nil {
 		return err
 	}
@@ -101,11 +112,11 @@ func (r Runner) Up(ctx context.Context, migrations []Migration) (runErr error) {
 	defer func() {
 		releaseContext, cancel := context.WithTimeout(context.Background(), r.LockTimeout)
 		defer cancel()
-		releaseErr := releaseLock(releaseContext, r.DB)
+		releaseErr := releaseLock(releaseContext, conn)
 		runErr = errors.Join(runErr, releaseErr)
 	}()
 
-	if _, err := r.DB.ExecContext(ctx, `
+	if _, err := conn.ExecContext(ctx, `
 CREATE TABLE IF NOT EXISTS relayim_schema_migrations (
     version BIGINT NOT NULL,
     name VARCHAR(128) NOT NULL,
@@ -116,7 +127,7 @@ CREATE TABLE IF NOT EXISTS relayim_schema_migrations (
 		return fmt.Errorf("create migration ledger: %w", err)
 	}
 
-	applied, err := loadApplied(ctx, r.DB)
+	applied, err := loadApplied(ctx, conn)
 	if err != nil {
 		return err
 	}
@@ -127,10 +138,16 @@ CREATE TABLE IF NOT EXISTS relayim_schema_migrations (
 			}
 			continue
 		}
-		if _, err := r.DB.ExecContext(ctx, migration.SQL); err != nil {
-			return fmt.Errorf("apply migration %06d_%s: %w", migration.Version, migration.Name, err)
+		statements, err := SplitStatements(migration.SQL)
+		if err != nil {
+			return fmt.Errorf("parse migration %06d_%s: %w", migration.Version, migration.Name, err)
 		}
-		if _, err := r.DB.ExecContext(ctx,
+		for index, statement := range statements {
+			if _, err := conn.ExecContext(ctx, statement); err != nil {
+				return fmt.Errorf("apply migration %06d_%s statement %d: %w", migration.Version, migration.Name, index+1, err)
+			}
+		}
+		if _, err := conn.ExecContext(ctx,
 			"INSERT INTO relayim_schema_migrations(version, name, checksum) VALUES (?, ?, ?)",
 			migration.Version, migration.Name, migration.Checksum,
 		); err != nil {
@@ -140,7 +157,61 @@ CREATE TABLE IF NOT EXISTS relayim_schema_migrations (
 	return nil
 }
 
-func acquireLock(ctx context.Context, db *sql.DB, timeout time.Duration) (bool, error) {
+// SplitStatements separates ordinary MySQL DDL without enabling the driver's
+// multiStatements option. Stored routines and DELIMITER directives are outside
+// the RelayIM migration contract.
+func SplitStatements(source string) ([]string, error) {
+	var statements []string
+	var current strings.Builder
+	var quote rune
+	escaped := false
+
+	flush := func() {
+		statement := strings.TrimSpace(current.String())
+		if statement != "" {
+			statements = append(statements, statement)
+		}
+		current.Reset()
+	}
+
+	for _, char := range source {
+		if escaped {
+			current.WriteRune(char)
+			escaped = false
+			continue
+		}
+		if quote != 0 {
+			current.WriteRune(char)
+			if char == '\\' && quote != '`' {
+				escaped = true
+				continue
+			}
+			if char == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch char {
+		case '\'', '"', '`':
+			quote = char
+			current.WriteRune(char)
+		case ';':
+			flush()
+		default:
+			current.WriteRune(char)
+		}
+	}
+	if quote != 0 || escaped {
+		return nil, errors.New("unterminated quoted value")
+	}
+	flush()
+	if len(statements) == 0 {
+		return nil, errors.New("migration contains no statements")
+	}
+	return statements, nil
+}
+
+func acquireLock(ctx context.Context, db migrationConnection, timeout time.Duration) (bool, error) {
 	var locked sql.NullInt64
 	seconds := int64(timeout.Round(time.Second) / time.Second)
 	if seconds < 1 {
@@ -152,7 +223,7 @@ func acquireLock(ctx context.Context, db *sql.DB, timeout time.Duration) (bool, 
 	return locked.Valid && locked.Int64 == 1, nil
 }
 
-func releaseLock(ctx context.Context, db *sql.DB) error {
+func releaseLock(ctx context.Context, db migrationConnection) error {
 	var released sql.NullInt64
 	if err := db.QueryRowContext(ctx, "SELECT RELEASE_LOCK(?)", advisoryLockName).Scan(&released); err != nil {
 		return fmt.Errorf("release migration lock %q: %w", advisoryLockName, err)
@@ -163,7 +234,7 @@ func releaseLock(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-func loadApplied(ctx context.Context, db *sql.DB) (map[int64]string, error) {
+func loadApplied(ctx context.Context, db migrationConnection) (map[int64]string, error) {
 	rows, err := db.QueryContext(ctx, "SELECT version, checksum FROM relayim_schema_migrations ORDER BY version")
 	if err != nil {
 		return nil, fmt.Errorf("load applied migrations: %w", err)

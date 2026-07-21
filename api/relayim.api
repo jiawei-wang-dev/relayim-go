@@ -1,0 +1,556 @@
+syntax = "v1"
+
+info (
+	title:   "RelayIM HTTP contract"
+	desc:    "Compatibility contract only; business logic is implemented in later phases"
+	version: "2.0"
+)
+
+type SendCaptchaReq {
+	Account string `form:"account"`
+}
+
+type LoginPasswordRequest {
+	Account  string `json:"account"`
+	Password string `json:"password"`
+}
+
+type LoginCodeRequest {
+	Account string `json:"account"`
+	Code    string `json:"code"`
+}
+
+type UserRegisterRequest {
+	Account         string `json:"account"`
+	Password        string `json:"password"`
+	ConfirmPassword string `json:"confirmPassword"`
+	Code            string `json:"code"`
+	Nickname        string `json:"nickname"`
+}
+
+type LoginResponse {
+	UserId       int64  `json:"userId"`
+	Account      string `json:"account"`
+	Nickname     string `json:"nickname"`
+	Avatar       string `json:"avatar"`
+	Gender       int32  `json:"gender"`
+	Description  string `json:"description"`
+	Token        string `json:"token"`
+	RefreshToken string `json:"refreshToken"`
+	WsServerUri  string `json:"wsServerUri"`
+}
+
+type UserIdRequest {
+	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
+	UserId int64 `json:"userId" form:"userId"`
+}
+
+type UserIdPathRequest {
+	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
+	UserId int64 `path:"userId"`
+}
+
+type UserInfoResponse {
+	UserId      int64  `json:"userId"`
+	Nickname    string `json:"nickname"`
+	Avatar      string `json:"avatar"`
+	Description string `json:"description"`
+	Account     string `json:"account"`
+	Gender      int64  `json:"gender"`
+}
+
+type UserUpdateRequest {
+	Account         string `json:"account"`
+	Password        string `json:"password"`
+	ConfirmPassword string `json:"confirmPassword"`
+	Code            string `json:"code"`
+}
+
+type GetUploadUrlRequest {
+	FileName string `form:"fileName"`
+}
+
+type UploadUrlResponse {
+	UploadUrl   string `json:"uploadUrl"`
+	DownloadUrl string `json:"downloadUrl"`
+}
+
+type UpdateAvatarRequest {
+	Uri string `json:"uri"`
+	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
+	UserId int64 `json:"userId"`
+}
+
+type GetBalanceDetailRequest {
+	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
+	UserId   int64 `path:"userId"`
+	PageNum  int32 `form:"pageNum,default=1"`
+	PageSize int32 `form:"pageSize,default=20,range=[1:100]"`
+}
+
+type RefreshTokenRequest {
+	RefreshToken string `json:"refreshToken"`
+}
+
+type TokenResponse {
+	Token string `json:"token"`
+}
+
+type SearchUserReq {
+	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
+	UserId  string `path:"userId"`
+	Keyword string `form:"keyword"`
+}
+
+type FriendDetailVO {
+	UserId    string `json:"userId"`
+	Nickname  string `json:"nickname"`
+	Avatar    string `json:"avatar"`
+	Email     string `json:"email"`
+	Phone     string `json:"phone"`
+	Signature string `json:"signature"`
+	Gender    int32  `json:"gender"`
+	SessionId string `json:"sessionId"`
+	Status    int32  `json:"status"`
+}
+
+type GetFriendsReq {
+	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
+	UserId   string `path:"userId"`
+	PageNum  int32  `form:"pageNum,default=1"`
+	PageSize int32  `form:"pageSize,default=20,range=[1:100]"`
+	Key      string `form:"key,optional"`
+}
+
+type SendFriendRequestReq {
+	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
+	UserId        string `path:"userId"`
+	ReceiveuserId string `path:"receiveuserId"`
+	Msg           string `json:"msg"`
+}
+
+type GetApplyListReq {
+	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
+	UserId   int64 `path:"userId"`
+	PageNum  int32 `form:"pageNum,default=1"`
+	PageSize int32 `form:"pageSize,default=20,range=[1:100]"`
+}
+
+type UserIdAndReceiveuserIdReq {
+	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
+	UserId        string `path:"userId"`
+	ReceiveuserId string `path:"receiveuserId"`
+}
+
+type ModifyFriendApplicationStatusReq {
+	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
+	UserId         string   `path:"userId"`
+	Status         string   `path:"status"`
+	ReceiveuserIds []string `json:"receiveuserIds"`
+}
+
+type GetFriendDetailReq {
+	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
+	UserId   string `path:"userId"`
+	FriendId string `path:"friendId"`
+}
+
+type BooleanResponse {
+	Success bool `json:"success"`
+}
+
+type CreateGroupRequest {
+	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
+	CreatorId int64   `json:"creatorId"`
+	MemberIds []int64 `json:"memberIds"`
+}
+
+type InviteGroupRequest {
+	SessionId int64 `json:"sessionId"`
+	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
+	InviterId  int64   `json:"inviterId"`
+	InviteeIds []int64 `json:"inviteeIds"`
+}
+
+type InviteGroupResponse {
+	SuccessIds []int64 `json:"successIds"`
+	FailedIds  []int64 `json:"failedIds"`
+}
+
+type KickGroupMembersRequest {
+	SessionId string `json:"sessionId"`
+	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
+	OperatorId int64   `json:"operatorId"`
+	MemberIds  []int64 `json:"memberIds"`
+}
+
+type KickGroupMembersResponse {
+	SuccessIds []string `json:"successIds"`
+}
+
+type GroupExitRequest {
+	SessionId int64 `json:"sessionId"`
+	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
+	UserId int64 `json:"userId"`
+}
+
+type GetGroupMembersReq {
+	SessionId int64 `path:"sessionId"`
+	PageNum   int32 `form:"pageNum,default=1"`
+	PageSize  int32 `form:"pageSize,default=20,range=[1:100]"`
+}
+
+type GetUserGroupsReq {
+	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
+	UserId   int64 `path:"userId"`
+	PageNum  int32 `form:"pageNum,default=1"`
+	PageSize int32 `form:"pageSize,default=20,range=[1:100]"`
+}
+
+type SessionIdPathReq {
+	SessionId int64 `path:"sessionId"`
+}
+
+type OfflineDataReq {
+	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
+	UserId int64 `form:"userId"`
+}
+
+type OfflineMessageRequest {
+	SessionId int64 `json:"sessionId"`
+	// Deprecated compatibility hint; it is not an authoritative message cursor.
+	UnreadOfflineCount int32 `json:"unreadOfflineCount,optional"`
+	// Optional in phase 2. Phase 7 uses the stored cursor when omitted.
+	LastAckMessageId int64 `json:"lastAckMessageId,optional"`
+}
+
+type HistoryMessageRequest {
+	SessionId int64 `json:"sessionId"`
+	// Deprecated time-only cursor retained for old clients.
+	Time string `json:"time,optional"`
+	// Stable composite cursor; both values are used together when present.
+	BeforeCreatedTime string `json:"beforeCreatedTime,optional"`
+	BeforeMessageId   int64  `json:"beforeMessageId,optional"`
+}
+
+type OfflineAckRequest {
+	SessionId        int64 `json:"sessionId"`
+	LastAckMessageId int64 `json:"lastAckMessageId"`
+}
+
+type OfflineDataResponse {
+	Type           int32  `json:"type"`
+	SessionType    int32  `json:"sessionType"`
+	SessionId      int64  `json:"sessionId"`
+	SenderId       int64  `json:"senderId"`
+	Avatar         string `json:"avatar"`
+	Name           string `json:"name"`
+	LastMsgContent string `json:"lastMsgContent"`
+	LastMsgTime    string `json:"lastMsgTime"`
+	Count          int32  `json:"count"`
+}
+
+type MessageBody {
+	Content              string `json:"content"`
+	ReplyId              int64  `json:"replyId"`
+	RedPacketId          string `json:"redPacketId"`
+	RedPacketWrapperText string `json:"redPacketWrapperText"`
+}
+
+type OfflineHistoryMessageResponse {
+	MessageId       int64       `json:"messageId"`
+	ClientMessageId string      `json:"clientMessageId,optional"`
+	Type            int32       `json:"type"`
+	SenderId        int64       `json:"senderId"`
+	Avatar          string      `json:"avatar"`
+	Name            string      `json:"name"`
+	CreatedTime     string      `json:"createdTime"`
+	Body            MessageBody `json:"body"`
+}
+
+type GetUnreadNotificationsReq {
+	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
+	UserId   int64 `path:"userId"`
+	PageNum  int32 `form:"pageNum,default=1"`
+	PageSize int32 `form:"pageSize,default=20,range=[1:100]"`
+}
+
+type GetUnreadCountReq {
+	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
+	UserId int64 `path:"userId"`
+}
+
+type MarkAsReadReq {
+	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
+	UserId         int64 `path:"userId"`
+	NotificationId int64 `path:"notificationId"`
+}
+
+type MarkAsReadBatchReq {
+	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
+	UserId          int64   `path:"userId"`
+	NotificationIds []int64 `json:"notificationIds"`
+}
+
+type MarkAllAsReadReq {
+	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
+	UserId int64 `path:"userId"`
+}
+
+type CountResponse {
+	Count int64 `json:"count"`
+}
+
+type RedPacketSendRequestBody {
+	RedPacketType        int32  `json:"redPacketType"`
+	TotalAmount          string `json:"totalAmount"`
+	TotalCount           int32  `json:"totalCount"`
+	RedPacketWrapperText string `json:"redPacketWrapperText,optional"`
+}
+
+type RedPacketSendRequest {
+	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
+	SenderId    int64  `json:"senderId"`
+	SessionId   int64  `json:"sessionId"`
+	SessionType int32  `json:"sessionType"`
+	ReceiverId  *int64 `json:"receiverId,optional"`
+	Type        int32  `json:"type,optional"`
+	// Optional for old clients in phase 2; phase 6 supplies a stable compatibility value when absent.
+	ClientMessageId string                   `json:"clientMessageId,optional"`
+	Body            RedPacketSendRequestBody `json:"body"`
+}
+
+type RedPacketSendVO {
+	RedPacketId int64 `json:"redPacketId"`
+	MessageId   int64 `json:"messageId"`
+}
+
+type RedPacketReceiveRequest {
+	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
+	UserId      int64 `json:"userId"`
+	RedPacketId int64 `json:"redPacketId"`
+}
+
+type ReceiveResultVO {
+	Status  int    `json:"status"`
+	Message string `json:"message"`
+	Amount  string `json:"amount,optional"`
+}
+
+type RedPacketDetailRequest {
+	RedPacketId int64 `form:"redPacketId"`
+	PageNum     int   `form:"pageNum,default=1"`
+	PageSize    int   `form:"pageSize,default=10"`
+}
+
+type RedPacketBasicRequest {
+	RedPacketId int64 `form:"redPacketId"`
+}
+
+type RedPacketReceiveVO {
+	ReceiverId       int64  `json:"receiverId"`
+	ReceiverNickname string `json:"receiverNickname"`
+	ReceiverAvatar   string `json:"receiverAvatar"`
+	Amount           string `json:"amount"`
+	ReceivedAt       string `json:"receivedAt"`
+}
+
+type RedPacketDetailVO {
+	RedPacketId          int64                `json:"redPacketId"`
+	SenderId             int64                `json:"senderId"`
+	SenderNickname       string               `json:"senderNickname"`
+	SenderAvatar         string               `json:"senderAvatar"`
+	SessionId            int64                `json:"sessionId"`
+	SessionType          int                  `json:"sessionType"`
+	RedPacketWrapperText string               `json:"redPacketWrapperText"`
+	RedPacketType        int                  `json:"redPacketType"`
+	TotalAmount          string               `json:"totalAmount"`
+	TotalCount           int                  `json:"totalCount"`
+	ReceivedCount        int                  `json:"receivedCount"`
+	ReceivedAmount       string               `json:"receivedAmount"`
+	Status               int                  `json:"status"`
+	CreatedTime          string               `json:"createdTime"`
+	ReceiveRecords       []RedPacketReceiveVO `json:"receiveRecords"`
+}
+
+type RedPacketBasicVO {
+	RedPacketId    int64  `json:"redPacketId"`
+	RedPacketType  int    `json:"redPacketType"`
+	TotalAmount    string `json:"totalAmount"`
+	TotalCount     int    `json:"totalCount"`
+	ReceivedCount  int    `json:"receivedCount"`
+	ReceivedAmount string `json:"receivedAmount"`
+	Status         int    `json:"status"`
+	CreatedTime    string `json:"createdTime"`
+}
+
+@server (
+	prefix:  /api/user
+	group:   user
+	timeout: 10s
+)
+service relayim-api {
+	@handler sendCaptcha
+	get /sendCaptcha (SendCaptchaReq) returns (string)
+
+	@handler loginPassword
+	post /loginPassword (LoginPasswordRequest) returns (LoginResponse)
+
+	@handler loginCode
+	post /loginCode (LoginCodeRequest) returns (LoginResponse)
+
+	@handler register
+	post /register (UserRegisterRequest) returns (LoginResponse)
+
+	@handler logout
+	post /logout (UserIdRequest)
+
+	@handler getUserInfo
+	get /getUserInfo (UserIdRequest) returns (UserInfoResponse)
+
+	@handler updatePassword
+	post /updatePassword (UserUpdateRequest)
+
+	@handler refreshUri
+	get /refresh/uri (UserIdRequest)
+
+	@handler getUploadUrl
+	get /uploadUrl (GetUploadUrlRequest) returns (UploadUrlResponse)
+
+	@handler updateAvatar
+	post /update/avatar (UpdateAvatarRequest)
+
+	@handler getUserBalance
+	get /balance/:userId (UserIdPathRequest)
+
+	@handler getBalanceDetail
+	get /balanceDetail/:userId (GetBalanceDetailRequest)
+
+	@handler refreshToken
+	post /auth/refresh (RefreshTokenRequest) returns (string)
+}
+
+@server (
+	prefix:  /api/contact
+	group:   contact
+	timeout: 10s
+)
+service relayim-api {
+	@handler searchUser
+	get /:userId/user/search (SearchUserReq) returns (FriendDetailVO)
+
+	@handler getFriends
+	get /:userId/friend (GetFriendsReq)
+
+	@handler sendFriendRequest
+	post /:userId/friend/:receiveuserId (SendFriendRequestReq) returns (bool)
+
+	@handler getApplyList
+	get /:userId/apply (GetApplyListReq)
+
+	@handler getUnreadApplyCount
+	get /:userId/applyCount (UserIdPathRequest)
+
+	@handler deleteFriend
+	delete /:userId/friend/:receiveuserId (UserIdAndReceiveuserIdReq) returns (bool)
+
+	@handler blockFriend
+	post /:userId/block/:receiveuserId (UserIdAndReceiveuserIdReq) returns (bool)
+
+	@handler unblockFriend
+	delete /:userId/block/:receiveuserId (UserIdAndReceiveuserIdReq) returns (bool)
+
+	@handler modifyFriendApplicationStatus
+	post /:userId/application/:status (ModifyFriendApplicationStatusReq)
+
+	@handler getFriendDetail
+	get /:userId/friend/:friendId (GetFriendDetailReq) returns (FriendDetailVO)
+}
+
+@server (
+	prefix:  /api/group
+	group:   group
+	timeout: 10s
+)
+service relayim-api {
+	@handler createGroup
+	post / (CreateGroupRequest)
+
+	@handler inviteGroup
+	post /invite (InviteGroupRequest) returns (InviteGroupResponse)
+
+	@handler kickGroupMembers
+	post /kick (KickGroupMembersRequest) returns (KickGroupMembersResponse)
+
+	@handler exitGroup
+	post /exit (GroupExitRequest) returns (bool)
+
+	@handler getGroupMembers
+	get /:sessionId/members (GetGroupMembersReq)
+
+	@handler getUserGroups
+	get /user/:userId (GetUserGroupsReq)
+
+	@handler getGroupMemberCount
+	get /:sessionId/count (SessionIdPathReq)
+}
+
+@server (
+	prefix:  /api/offline
+	group:   offline
+	timeout: 10s
+)
+service relayim-api {
+	@handler offlineData
+	get /data (OfflineDataReq) returns ([]OfflineDataResponse)
+
+	@handler offlineMessage
+	post /messages (OfflineMessageRequest) returns ([]OfflineHistoryMessageResponse)
+
+	@handler acknowledgeOfflineMessages
+	post /messages/ack (OfflineAckRequest)
+
+	@handler historicalMessage
+	post /historical/messages (HistoryMessageRequest) returns ([]OfflineHistoryMessageResponse)
+}
+
+@server (
+	prefix:  /api/offline/notification
+	group:   notification
+	timeout: 10s
+)
+service relayim-api {
+	@handler getUnreadNotifications
+	get /:userId/unread (GetUnreadNotificationsReq)
+
+	@handler getUnreadCount
+	get /:userId/unread/count (GetUnreadCountReq)
+
+	@handler markAsRead
+	post /:userId/read/:notificationId (MarkAsReadReq) returns (bool)
+
+	@handler markAsReadBatch
+	post /:userId/read/batch (MarkAsReadBatchReq) returns (int32)
+
+	@handler markAllAsRead
+	post /:userId/read/all (MarkAllAsReadReq) returns (int)
+}
+
+@server (
+	prefix:  /api/chat/redPacket
+	group:   redpacket
+	timeout: 10s
+)
+service relayim-api {
+	@handler sendRedPacket
+	post /send (RedPacketSendRequest) returns (RedPacketSendVO)
+
+	@handler receiveRedPacket
+	post /receive (RedPacketReceiveRequest) returns (ReceiveResultVO)
+
+	@handler getRedPacketDetail
+	get / (RedPacketDetailRequest) returns (RedPacketDetailVO)
+
+	@handler getRedPacketBasicInfo
+	get /basic (RedPacketBasicRequest) returns (RedPacketBasicVO)
+}

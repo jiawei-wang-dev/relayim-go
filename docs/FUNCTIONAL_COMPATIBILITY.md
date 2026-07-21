@@ -71,3 +71,13 @@ Status terms:
 4. Internally, duplicate/mismatched topics are consolidated; clients do not observe Kafka topic names.
 5. `SessionTypeRobot` may remain in enums and schemas, but no AI service or hard-coded robot account is introduced.
 6. Any phase-2 contract deviation must be recorded in a dedicated API compatibility document before generated code is committed.
+
+## Phase-2 evidence
+
+- Contract tests assert the 42-route non-AI baseline, the additive ACK route,
+  absence of AI routes, and all six User RPC descriptors.
+- MySQL 8.0 tests assert empty initialization, repeat execution,
+  table/column/index presence, and required unique barriers.
+- Generated HTTP/RPC boundaries return explicit not-implemented errors;
+  declaring a contract does not mark later business behavior complete.
+- `docs/API_COMPATIBILITY.md` and `docs/SCHEMA.md` freeze phase-2 additions.

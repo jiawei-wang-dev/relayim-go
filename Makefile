@@ -4,7 +4,9 @@ GOCACHE ?= /tmp/relayim-go-cache
 COMPOSE_FILE ?= deploy/compose/docker-compose.yml
 GO_FILES := $(shell find . -type f -name '*.go' -not -path './.git/*')
 
-.PHONY: fmt tidy verify test vet check compose-config migrate
+.PHONY: fmt tidy verify test vet check compose-config migrate tools generate generate-api generate-rpc generate-model
+
+TOOLS_DIR ?= $(CURDIR)/.tools
 
 fmt:
 	gofmt -w $(GO_FILES)
@@ -26,6 +28,21 @@ compose-config:
 
 migrate:
 	GOTOOLCHAIN=$(GOTOOLCHAIN) GOCACHE=$(GOCACHE) $(GO) run ./cmd/relayim-migrate -dir migrations
+
+tools:
+	./scripts/install-generation-tools.sh $(TOOLS_DIR)
+
+generate: tools
+	TOOLS_DIR=$(TOOLS_DIR) ./scripts/generate.sh all
+
+generate-api: tools
+	TOOLS_DIR=$(TOOLS_DIR) ./scripts/generate.sh api
+
+generate-rpc: tools
+	TOOLS_DIR=$(TOOLS_DIR) ./scripts/generate.sh rpc
+
+generate-model: tools
+	TOOLS_DIR=$(TOOLS_DIR) ./scripts/generate.sh model
 
 check: fmt tidy verify test vet
 	git diff --check

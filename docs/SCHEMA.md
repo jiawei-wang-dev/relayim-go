@@ -1,0 +1,60 @@
+# RelayIM schema contract
+
+## Source and execution
+
+`migrations/000002_create_domain_schema.up.sql` is the only domain-schema
+source. The runner splits ordinary MySQL DDL without enabling the driver's
+`multiStatements` option, serializes runners with an advisory lock, and records
+checksums. Applied migration files must never be edited.
+
+RelayIM stores money as signed `BIGINT` cents and timestamps as `DATETIME(3)` in
+UTC. JSON is used only for typed event/notification payloads, never for money.
+
+## Tables and idempotency boundaries
+
+| Table | Responsibility | Key indexes / idempotency boundary |
+|---|---|---|
+| `user` | Account and profile | PK `user_id`; unique nullable `email` and `phone`; state/role/creation indexes |
+| `user_balance` | Current balance in cents | PK `user_id`; non-negative check |
+| `balance_log` | Immutable balance ledger | `(user_id,created_time,balance_log_id)`, `related_id`, `(type,related_id)` |
+| `apply_friend` | One reusable application state per directed pair | unique `(sender_id,receiver_id)`; sender/receiver status indexes |
+| `friend` | Directed friendship state | unique `(user_id,friend_id)`; reverse and user/status indexes |
+| `session` | Single/group/robot-compatible metadata | PK `session_id`; type/status index |
+| `user_session` | Membership, role, and offline ACK | PK `(user_id,session_id)`; session/status/member and ACK indexes |
+| `message` | Canonical persisted messages | PK `message_id`; unique sender/client key; composite history cursor |
+| `system_notification` | Durable notifications | unique `message_id`; receiver/read/time index |
+| `red_packet` | Monetary aggregate and conditional state | version, refund/complete/expire fields; status/expiry index |
+| `red_packet_receive` | Settled claims | unique `(red_packet_id,receiver_id)`; packet/time and receiver/time indexes |
+| `outbox_event` | Transactional cross-system work | schedule, aggregate, and event/time indexes |
+| `dead_letter_event` | Redacted permanent-failure metadata | payload SHA-256 digest only; event/source/type indexes |
+
+No generic `consumer_dedup` table is created in phase 2. Existing domains have
+natural unique barriers. A later consumer may add one only after documenting
+why no natural business key exists.
+
+## Important rules
+
+`message.client_message_id` is nullable. Old clients that omit
+`clientMessageId` store SQL `NULL`; MySQL permits multiple NULL values in the
+unique `(sender_id,client_message_id)` index. Empty strings are rejected. Phase
+6 requires a non-empty value from new clients and defines a stable legacy
+compatibility value before persistence.
+
+The unique directed friend-application pair is the concurrency barrier. A
+repeat updates or conditionally transitions the existing row rather than
+creating a second effective request.
+
+`last_ack_message_id` starts at zero. The custom Model update includes
+`last_ack_message_id < ?`, so stale ACKs affect zero rows and cannot move the
+cursor backward. Reads use `(session_id,created_time,message_id)`.
+
+Dead letters store a digest, classification, static safe message, and routing
+metadata—not raw payload. Model validation rejects credential-like error text.
+
+## Rollback policy
+
+`000002_create_domain_schema.down.sql` drops all 13 tables in reverse order. It
+is not executed automatically: MySQL DDL commits implicitly and destructive
+rollback would erase identity, message, and money data. It is only for an
+explicitly disposable database. Production rollback uses a forward corrective
+migration after backup/restore planning.

@@ -1,0 +1,13 @@
+DROP TABLE IF EXISTS `dead_letter_event`;
+DROP TABLE IF EXISTS `outbox_event`;
+DROP TABLE IF EXISTS `red_packet_receive`;
+DROP TABLE IF EXISTS `red_packet`;
+DROP TABLE IF EXISTS `system_notification`;
+DROP TABLE IF EXISTS `message`;
+DROP TABLE IF EXISTS `user_session`;
+DROP TABLE IF EXISTS `session`;
+DROP TABLE IF EXISTS `friend`;
+DROP TABLE IF EXISTS `apply_friend`;
+DROP TABLE IF EXISTS `balance_log`;
+DROP TABLE IF EXISTS `user_balance`;
+DROP TABLE IF EXISTS `user`;

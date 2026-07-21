@@ -83,6 +83,21 @@ All monetary values remain `int64` cents. Core timestamps are UTC.
 
 Exact RelayIM topic names and envelope schemas will be frozen in phase 6 (messaging) and phase 8 (RedPacket), with fixed versions and initialization scripts.
 
+## Phase-2 contract result
+
+- The 11 reference table names are preserved. `outbox_event` and
+  `dead_letter_event` are added; `consumer_dedup` is omitted while natural
+  unique keys remain sufficient.
+- `apply_friend` uses one row per directed pair as the concurrency barrier.
+- `message.client_message_id` is nullable for legacy clients, rejects empty
+  strings, and is unique with `sender_id` when present.
+- History uses `(session_id,created_time,message_id)` and the additive
+  `beforeCreatedTime`/`beforeMessageId` cursor.
+- Offline ACK uses `user_session.last_ack_message_id` and additive
+  `POST /api/offline/messages/ack`.
+- The User RPC wire package and all method/field-number contracts remain
+  compatible. Implementations remain phase 4 work.
+
 ## Redis migration
 
 | Reference key | RelayIM key/state | Change |

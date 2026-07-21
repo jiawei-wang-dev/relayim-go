@@ -56,6 +56,7 @@ This register records defects confirmed from the reference source, the study doc
 | KI-037 | Foundation closed | Shared environment names and etcd keys use RelayIM naming and validate at startup. Later service-specific configuration remains phase-scoped. |
 | KI-038 | In progress | Phase-1 transaction, ID, lifecycle, error, health, migration, configuration, recovery, and redaction behavior has tests. Coverage must continue in every later phase. |
 | KI-040 | Foundation closed | All new source, configuration, paths, and runtime keys use RelayIM branding; excluded business and AI code was not introduced. |
+| KI-039 | Partially closed | Versioned MySQL 8.0 migration and integration tests replace the ineffective balance-log index, add message/ACK indexes, and verify unique barriers. Workload-specific EXPLAIN evidence remains for the owning business phases. |
 
 ## Resolution rules
 

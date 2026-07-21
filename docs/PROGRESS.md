@@ -6,7 +6,7 @@
 |---:|---|---|
 | 0 — Audit and baseline | Complete | Reference inventory, compatibility matrix, issue register, architecture, rewrite map, dependency decisions |
 | 1 — Repository/shared foundation | Complete | Go 1.24.10 module, shared infrastructure, migrations, pinned foundation Compose, tests |
-| 2 — Schema/API/RPC contracts | Not started | — |
+| 2 — Schema/API/RPC contracts | Complete | MySQL 8.0 schema, 42+ACK HTTP routes, six User RPCs, generated boundaries, Model contracts, and tests |
 | 3 — User auth and Gateway | Not started | — |
 | 4 — Friends/groups/sessions/User RPC | Not started | — |
 | 5 — Realtime WS lifecycle | Not started | — |
@@ -104,6 +104,54 @@
 
 - Planned message: `chore: bootstrap go-zero services and shared infrastructure`
 
-## Next: phase 2
+## Phase 2 — Schema, API, RPC, and Model contracts
 
-Not started. Stop after the phase-1 commit and wait for explicit instruction.
+### Implemented
+
+- Added an ordered MySQL domain migration for all 11 compatibility tables plus
+  `outbox_event` and `dead_letter_event`; no speculative `consumer_dedup` table.
+- Added message idempotency, stable history cursor, monotonic ACK, corrected
+  balance-ledger indexes, friend-application concurrency, conditional RedPacket,
+  Outbox scheduling, and redacted dead-letter schema boundaries.
+- Preserved the 42 non-AI HTTP method/path contracts and added the Offline ACK
+  route. Legacy identity fields remain present but are documented as untrusted.
+- Preserved the `user.UserRpc` wire service, six methods, and existing field
+  numbers. Generated server methods return gRPC `Unimplemented`.
+- Added fixed goctl/protoc generation, RelayIM templates with explicit
+  unimplemented errors, deterministic migration-driven Model generation, and
+  transaction-aware custom Model queries.
+- Added schema, API compatibility, and generation documentation plus static,
+  descriptor, Model, and MySQL integration tests.
+
+### Verification status
+
+| Check | Result |
+|---|---|
+| HTTP/RPC contract tests | Pass: 43 RelayIM routes (42 preserved + ACK), zero AI routes, six RPC methods |
+| Static schema tests | Pass: order, 13 tables, required columns/indexes, no floating money |
+| Model tests | Pass: transaction-backed monotonic ACK and safe Outbox/dead-letter boundaries |
+| Generation repeatability | Pass: second `make generate` produced identical SHA-256 file set |
+| MySQL 8.0 integration | Pass on pinned `mysql:8.0.45`: empty initialization, repeat run, 13 tables, columns/indexes, unique/check constraints, and monotonic ACK |
+| `go mod tidy` / `go mod verify` | Pass with `GOTOOLCHAIN=local` |
+| `go test ./...` / `go vet ./...` | Pass with `GOTOOLCHAIN=local`; live MySQL test also passed explicitly |
+| Generation repeatability / diff | Pass; regeneration leaves staged contract/generated files unchanged |
+| Public-repository safety / brand scan | Pass; no reference/course/archive/private-env material, credential match, or source/config legacy-brand residue |
+| `git diff --check` | Pass before commit |
+
+### Remaining phase-2 risks
+
+- HTTP generation is a contract-only combined boundary; later business phases
+  wire the preserved route groups into their owning User, Offline, and
+  RedPacket service processes.
+- A declared constraint or RPC does not close its later authorization,
+  persistence, messaging, Offline, or money-flow issue.
+- Future schema changes require new forward migrations; applied checksums are
+  immutable and the destructive down migration is disposable-environment only.
+
+### Commit
+
+- `feat(schema): rebuild database api and rpc contracts`
+
+## Next: phase 3
+
+Not started. Stop after the phase-2 commit and wait for explicit instruction.

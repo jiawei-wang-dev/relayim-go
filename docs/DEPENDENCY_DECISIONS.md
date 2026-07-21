@@ -14,6 +14,8 @@
 | MySQL | `github.com/go-sql-driver/mysql v1.9.0` through go-zero/sqlx | Required by the migration command; business repositories are not part of phase 1 |
 | Snowflake | `github.com/bwmarrin/snowflake v0.3.0` | Stable small API; RelayIM validates and combines worker/datacenter identity before node creation |
 | SQL tests | `github.com/DATA-DOG/go-sqlmock v1.5.2` | Test-only verification of transaction and migration behavior without a live database |
+| gRPC | `google.golang.org/grpc v1.65.0` | Go-1.24-compatible go-zero graph and generated phase-2 RPC boundary |
+| Protobuf runtime | `google.golang.org/protobuf v1.36.5` | Matches the pinned Go generator and generated descriptors |
 | Redis | go-zero Redis client, plus only the APIs needed for locks/streams/scripts | Avoid a second Redis abstraction unless Stream coverage proves insufficient |
 | Canal | `github.com/withlin/canal-go v1.1.2` initially | Matches reference; verify reconnect and ACK/rollback behavior against the library |
 | MinIO | `github.com/minio/minio-go/v7` | Preserve presign capability; select the newest version proven compatible with Go 1.24.10 and current API use |
@@ -104,3 +106,16 @@ are intentionally absent today. Each phase-9 selection must include:
 - local Compose verification result.
 
 No performance or security claim follows merely from pinning a tag.
+
+## Phase-2 generation tools
+
+Generation pins goctl `v1.9.2`, protoc `29.3`, protoc-gen-go `v1.36.5`,
+and protoc-gen-go-grpc `v1.5.1`. The original PATH goctl was rejected after
+binary metadata showed goctl `v1.10.0` and Go 1.26.1 despite its displayed
+version. `make tools` installs exact binaries under ignored `.tools/`; the
+verified goctl 1.9.2 binary is built with Go 1.24.10.
+
+goctl Model generation rejected the composite `user_session` primary key in
+the authoritative multi-table DDL. RelayIM uses a deterministic in-repository
+migration parser for base Model types instead of weakening the schema or
+editing generated output. goctl remains the HTTP and zrpc generator.

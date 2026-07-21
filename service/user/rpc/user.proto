@@ -1,0 +1,72 @@
+syntax = "proto3";
+
+package user;
+
+option go_package = "github.com/jiawei-wang-dev/relayim-go/service/user/rpc/pb";
+
+message SessionIdReq {
+  int64 session_id = 1;
+}
+
+message GroupMemberIdsResp {
+  repeated int64 user_ids = 1;
+}
+
+message UserIdReq {
+  int64 user_id = 1;
+}
+
+message UserInfoResp {
+  int64 user_id = 1;
+  string nickname = 2;
+  string avatar = 3;
+}
+
+message UserSessionRoleReq {
+  int64 session_id = 1;
+  int64 user_id = 2;
+}
+
+message UserSessionRoleResp {
+  int32 role = 1;
+}
+
+message ValidateSingleMessageReq {
+  int64 sender_id = 1;
+  int64 receiver_id = 2;
+  int64 session_id = 3;
+}
+
+message ValidateGroupMessageReq {
+  int64 sender_id = 1;
+  int64 session_id = 2;
+}
+
+message MessageValidateResp {
+  bool allowed = 1;
+  string reject_reason = 2;
+  int32 error_code = 3;
+}
+
+message BatchGetUserInfosReq {
+  repeated int64 user_ids = 1;
+}
+
+message BatchUserInfoItem {
+  int64 user_id = 1;
+  string nickname = 2;
+  string avatar = 3;
+}
+
+message BatchGetUserInfosResp {
+  repeated BatchUserInfoItem users = 1;
+}
+
+service UserRpc {
+  rpc GetGroupMemberIds(SessionIdReq) returns (GroupMemberIdsResp);
+  rpc GetUserInfo(UserIdReq) returns (UserInfoResp);
+  rpc BatchGetUserInfos(BatchGetUserInfosReq) returns (BatchGetUserInfosResp);
+  rpc GetUserSessionRole(UserSessionRoleReq) returns (UserSessionRoleResp);
+  rpc ValidateSingleMessage(ValidateSingleMessageReq) returns (MessageValidateResp);
+  rpc ValidateGroupMessage(ValidateGroupMessageReq) returns (MessageValidateResp);
+}

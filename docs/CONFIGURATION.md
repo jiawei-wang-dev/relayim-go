@@ -60,3 +60,14 @@ Set `RELAYIM_MYSQL_DSN` locally and run `make migrate`. The runner rejects
 edited applied files by checksum and serializes concurrent runners with a MySQL
 advisory lock. Migration SQL must remain idempotent because MySQL DDL can commit
 implicitly.
+
+All application and migration MySQL sessions use UTC. The disposable phase-2
+integration test accepts an administrator DSN without a database:
+
+```sh
+RELAYIM_TEST_MYSQL_ADMIN_DSN='root:<local-password>@tcp(127.0.0.1:3306)/?parseTime=true&loc=UTC' \
+  GOTOOLCHAIN=local go test ./tests/schema -run TestMySQL8MigrationIntegration -count=1
+```
+
+It owns and removes only `relayim_phase2_test`. Never point this variable at a
+shared or production database.

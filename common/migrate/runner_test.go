@@ -39,7 +39,7 @@ func TestRunnerAppliesAndRecordsMigration(t *testing.T) {
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT GET_LOCK(?, ?)")).WithArgs("relayim_schema_migrations", int64(2)).WillReturnRows(sqlmock.NewRows([]string{"locked"}).AddRow(1))
 	mock.ExpectExec("CREATE TABLE IF NOT EXISTS relayim_schema_migrations").WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery("SELECT version, checksum FROM relayim_schema_migrations").WillReturnRows(sqlmock.NewRows([]string{"version", "checksum"}))
-	mock.ExpectExec(regexp.QuoteMeta("CREATE TABLE foundation(id BIGINT);")).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(regexp.QuoteMeta("CREATE TABLE foundation(id BIGINT)")).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO relayim_schema_migrations(version, name, checksum) VALUES (?, ?, ?)")).
 		WithArgs(int64(1), "foundation", migrations[0].Checksum).
 		WillReturnResult(sqlmock.NewResult(1, 1))
@@ -48,4 +48,12 @@ func TestRunnerAppliesAndRecordsMigration(t *testing.T) {
 	err = (migrate.Runner{DB: db, LockTimeout: 2 * time.Second}).Up(context.Background(), migrations)
 	testutil.NoError(t, err)
 	testutil.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestSplitStatementsPreservesSemicolonsInQuotedValues(t *testing.T) {
+	statements, err := migrate.SplitStatements("INSERT INTO example(value) VALUES ('a;b'); CREATE TABLE `two` (`id` BIGINT);")
+	testutil.NoError(t, err)
+	testutil.Equal(t, 2, len(statements))
+	testutil.Equal(t, "INSERT INTO example(value) VALUES ('a;b')", statements[0])
+	testutil.Equal(t, "CREATE TABLE `two` (`id` BIGINT)", statements[1])
 }
