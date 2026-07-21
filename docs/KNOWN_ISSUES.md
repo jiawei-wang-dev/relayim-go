@@ -45,6 +45,18 @@ This register records defects confirmed from the reference source, the study doc
 | KI-039 | Medium | Schema | `balance_log.idx_related_id` redundantly starts with the primary key, making related-ID lookup ineffective. Other required composite/idempotency indexes are missing. | Versioned migrations with purpose-built indexes and EXPLAIN checks. | 2/4 |
 | KI-040 | Medium | Brand/scope | Reference contains InfiniteChat names, hard-coded old avatar URL, and an incomplete AI service/Gateway route. | RelayIM naming only; omit AI service/route; retain only compatibility enum if useful. | 1–3 |
 
+## Phase-1 status update
+
+| ID | Status after phase 1 | Evidence / remaining work |
+|---|---|---|
+| KI-001 | Partially closed | Public `.env.example`, ignored private env files, candidate-file credential scan, and redacting logger are present. Rotation of credentials exposed by the reference remains an external owner action; auth/deployment secrets return in phases 3 and 9. |
+| KI-034 | Foundation closed | Worker/datacenter values are required, range-validated, and tested for cross-node uniqueness. Deployments must still assign a unique pair to every concurrent instance. |
+| KI-035 | Partially closed | Versioned migrations, a runner, pinned foundation Compose, health conventions, and Make targets now exist. Full topic/bucket/Canal/service initialization and E2E remain phase 9. |
+| KI-036 | Closed | A fresh minimal graph passes tidy, verify, test, and vet with `GOTOOLCHAIN=local` on Go 1.24.10; Go-1.25-only reference pins were not copied. |
+| KI-037 | Foundation closed | Shared environment names and etcd keys use RelayIM naming and validate at startup. Later service-specific configuration remains phase-scoped. |
+| KI-038 | In progress | Phase-1 transaction, ID, lifecycle, error, health, migration, configuration, recovery, and redaction behavior has tests. Coverage must continue in every later phase. |
+| KI-040 | Foundation closed | All new source, configuration, paths, and runtime keys use RelayIM branding; excluded business and AI code was not introduced. |
+
 ## Resolution rules
 
 1. A row is closed only when its fix and regression test are committed.

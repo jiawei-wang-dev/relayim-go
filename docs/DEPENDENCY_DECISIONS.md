@@ -6,12 +6,14 @@
 |---|---|---|
 | Go | Pin `go 1.24.10` | Required target; installed toolchain verified as `go1.24.10 darwin/arm64` |
 | Module | `github.com/jiawei-wang-dev/relayim-go` | The configured Git remote is `github.com/jiawei-wang-dev/relayim-go` |
-| go-zero | Prefer `github.com/zeromicro/go-zero v1.9.2` | Matches reference line and requested stack; must pass phase-1 compile/test |
+| go-zero | `github.com/zeromicro/go-zero v1.9.2` | Matches the requested stack and passes the phase-1 Go 1.24.10 checks |
 | REST/RPC | go-zero REST and zrpc/gRPC | Preserve architecture; no replacement framework |
-| Kafka | `github.com/zeromicro/go-queue v1.2.2` initially | Matches reference; verify error/retry semantics from the actual source/API |
+| Kafka | `github.com/zeromicro/go-queue v1.2.2` | Its `kq.Pusher` is used in synchronous mode so broker errors are returned to callers |
 | WebSocket | `github.com/gorilla/websocket v1.5.0` initially | Matches reference and supports required one-reader/one-writer model |
-| etcd | `go.etcd.io/etcd/client/v3 v3.5.15` initially | Matches reference; use leases and context-aware clients |
-| MySQL | `github.com/go-sql-driver/mysql` through go-zero/sqlx | Keep current storage direction; final version comes from the minimal resolved graph |
+| etcd | `go.etcd.io/etcd/client/v3 v3.5.15` | Lease grant, registration, keepalive, revoke, and close are explicit lifecycle operations |
+| MySQL | `github.com/go-sql-driver/mysql v1.9.0` through go-zero/sqlx | Required by the migration command; business repositories are not part of phase 1 |
+| Snowflake | `github.com/bwmarrin/snowflake v0.3.0` | Stable small API; RelayIM validates and combines worker/datacenter identity before node creation |
+| SQL tests | `github.com/DATA-DOG/go-sqlmock v1.5.2` | Test-only verification of transaction and migration behavior without a live database |
 | Redis | go-zero Redis client, plus only the APIs needed for locks/streams/scripts | Avoid a second Redis abstraction unless Stream coverage proves insufficient |
 | Canal | `github.com/withlin/canal-go v1.1.2` initially | Matches reference; verify reconnect and ACK/rollback behavior against the library |
 | MinIO | `github.com/minio/minio-go/v7` | Preserve presign capability; select the newest version proven compatible with Go 1.24.10 and current API use |
@@ -48,21 +50,36 @@ The reference cannot compile unchanged under Go 1.24.10:
 
 This is a dependency-graph issue, not a reason to raise the project Go version.
 
-## Phase-1 resolution strategy
+## Phase-1 resolved graph
 
-1. Create a new minimal `go.mod` rather than copying the reference's large indirect block.
-2. Add only dependencies used by the phase-1 code.
-3. Keep `GOTOOLCHAIN=local` in the compatibility check so an automatic toolchain download cannot hide a Go-version violation.
-4. Resolve transitive dependencies under Go 1.24.10 and commit the resulting `go.sum`.
-5. For every forced downgrade/substitution, record:
-   - selected version;
-   - previous reference version;
-   - minimum Go declaration;
-   - API/security impact;
-   - `go test`, `go vet`, and relevant integration result.
-6. Run `go mod tidy`, `go mod verify`, `go test ./...`, and `go vet ./...` before the phase-1 commit.
+Phase 1 created a new minimal module and did not copy the reference `go.mod` or
+`go.sum`. The direct requirements are limited to packages imported by the
+shared foundation or its tests. `go mod tidy` under the local Go 1.24.10
+toolchain selected compatible indirect modules, including:
 
-`validator/v10@v10.30.1` is a viable Go-version candidate based on its module metadata, but it is not yet adopted: the full minimal graph and validation behavior still require phase-1 verification.
+| Module | Phase-1 version | Incompatible reference pin | Decision impact |
+|---|---:|---:|---|
+| `golang.org/x/net` | `v0.35.0` | `v0.51.0` | Compatible transitive graph; no project code depends on an unstable API |
+| `golang.org/x/sys` | `v0.30.0` | `v0.42.0` | Compatible transitive graph; no direct project import |
+| `golang.org/x/text` | `v0.22.0` | `v0.35.0` | Compatible transitive graph; no direct project import |
+
+`validator/v10` and `golang.org/x/crypto` are not required by phase 1, so their
+Go-1.25-only reference pins were omitted instead of forcing speculative
+downgrades. Authentication dependencies will be selected and tested in phase 3.
+`GOTOOLCHAIN=local` remains mandatory for tidy, verify, test, and vet so an
+automatic toolchain download cannot conceal a compatibility regression.
+
+## Phase-1 infrastructure images
+
+| Component | Fixed image | Scope |
+|---|---|---|
+| MySQL | `mysql:8.0.45` | Migration runner and later persistence foundation |
+| Kafka | `apache/kafka:3.9.2` | Producer lifecycle foundation |
+| etcd | `gcr.io/etcd-development/etcd:v3.5.30` | Registration and lease lifecycle foundation |
+
+All tags are explicit and the Compose model passes `docker compose config`.
+They are local phase-1 infrastructure only; service images and the complete
+business stack remain phase 9 work.
 
 ## Dependencies intentionally not introduced
 
@@ -76,7 +93,9 @@ The reference's indirect Kubernetes modules appear through dependencies; RelayIM
 
 ## Docker image policy for phase 9
 
-The exact image tags will be selected and tested in the deployment phase, then recorded here. Required images are MySQL 8.0, Redis, Kafka, etcd v3, MinIO, Canal, and RelayIM services. Each selection must include:
+The phase-1 images above will be revalidated alongside the remaining runtime
+images in the deployment phase. Redis, MinIO, Canal, and RelayIM service images
+are intentionally absent today. Each phase-9 selection must include:
 
 - immutable version tag (digest where practical);
 - architecture compatibility;
@@ -84,4 +103,4 @@ The exact image tags will be selected and tested in the deployment phase, then r
 - configuration/migration impact;
 - local Compose verification result.
 
-No unverified version or performance/security claim is approved by this phase-0 document.
+No performance or security claim follows merely from pinning a tag.

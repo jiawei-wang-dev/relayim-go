@@ -1,0 +1,63 @@
+name: relayim
+
+services:
+  mysql:
+    image: mysql:8.0.45
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --default-time-zone=+00:00
+    environment:
+      MYSQL_ROOT_PASSWORD: ${RELAYIM_MYSQL_ROOT_PASSWORD:?set RELAYIM_MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_DATABASE: ${RELAYIM_MYSQL_DATABASE:-relayim}
+      MYSQL_USER: ${RELAYIM_MYSQL_USER:-relayim}
+      MYSQL_PASSWORD: ${RELAYIM_MYSQL_PASSWORD:?set RELAYIM_MYSQL_PASSWORD in .env}
+    ports:
+      - "${RELAYIM_MYSQL_PORT:-3306}:3306"
+    volumes:
+      - relayim-mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_ROOT_PASSWORD mysqladmin ping -h 127.0.0.1 -uroot --silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
+
+  kafka:
+    image: apache/kafka:3.9.2
+    ports:
+      - "9092:9092"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server 127.0.0.1:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  etcd:
+    image: gcr.io/etcd-development/etcd:v3.5.30
+    command:
+      - /usr/local/bin/etcd
+      - --name=relayim-etcd
+      - --data-dir=/etcd-data
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://etcd:2379
+      - --listen-peer-urls=http://0.0.0.0:2380
+      - --initial-advertise-peer-urls=http://etcd:2380
+      - --initial-cluster=relayim-etcd=http://etcd:2380
+      - --initial-cluster-token=relayim-development
+      - --initial-cluster-state=new
+    ports:
+      - "2379:2379"
+    volumes:
+      - relayim-etcd-data:/etcd-data
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/etcdctl", "--endpoints=http://127.0.0.1:2379", "endpoint", "health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+volumes:
+  relayim-mysql-data:
+  relayim-etcd-data:

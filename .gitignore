@@ -7,3 +7,11 @@ reference/
 references/
 *.zip
 *.docx
+
+# Local configuration, runtime state, coverage, and build artifacts.
+.env
+.env.*
+!.env.example
+coverage.out
+bin/
+data/

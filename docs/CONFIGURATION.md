@@ -1,0 +1,62 @@
+# RelayIM-Go configuration
+
+## Contract
+
+Configuration is loaded from environment variables and validated before any
+service dependency is created. Production secrets never receive source-code
+defaults. `.env.example` is a public template; `.env` and `.env.*` are ignored.
+
+Required foundation values:
+
+| Variable | Meaning | Validation |
+|---|---|---|
+| `RELAYIM_SNOWFLAKE_WORKER_ID` | Worker portion of the node identity | Integer 0..31 |
+| `RELAYIM_SNOWFLAKE_DATACENTER_ID` | Datacenter portion of the node identity | Integer 0..31 |
+
+Optional components are fail-fast when enabled:
+
+| Toggle | Required companion variables |
+|---|---|
+| `RELAYIM_KAFKA_ENABLED=true` | `RELAYIM_KAFKA_BROKERS`, `RELAYIM_KAFKA_TOPICS` |
+| `RELAYIM_ETCD_ENABLED=true` | endpoints, `/relayim/services/...` key, reachable advertise `host:port`, lease TTL |
+
+Every concurrently running instance must have a unique datacenter/worker pair.
+The implementation maps the pair to a Snowflake node ID as
+`datacenterID * 32 + workerID`.
+
+## Secret-safe logging
+
+The shared logger redacts fields whose names identify passwords, tokens,
+authorization, credentials, secrets, verification codes, cookies, private keys,
+or access keys. Known secret values can also be registered so they are removed
+from messages and dependency errors. Log messages must be static descriptions;
+dynamic values belong in structured fields.
+
+## Health endpoints
+
+All future HTTP services use these paths and semantics:
+
+- `GET /healthz`: process liveness only; HTTP 200 while the process can serve.
+- `GET /readyz`: required dependency/background-component checks; HTTP 200 only
+  when ready, otherwise HTTP 503.
+
+Responses expose component names and `ready`/`not_ready` state, never raw
+dependency errors, DSNs, endpoints containing credentials, or tokens.
+
+## Local foundation Compose
+
+`deploy/compose/docker-compose.yml` is intentionally limited to MySQL, Kafka,
+and etcd. Copy `.env.example` to `.env`, replace every `CHANGE_ME`, then validate:
+
+```sh
+make compose-config
+```
+
+The full runtime stack belongs to phase 9.
+
+## Migrations
+
+Set `RELAYIM_MYSQL_DSN` locally and run `make migrate`. The runner rejects
+edited applied files by checksum and serializes concurrent runners with a MySQL
+advisory lock. Migration SQL must remain idempotent because MySQL DDL can commit
+implicitly.

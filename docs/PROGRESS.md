@@ -5,7 +5,7 @@
 | Phase | Status | Summary |
 |---:|---|---|
 | 0 — Audit and baseline | Complete | Reference inventory, compatibility matrix, issue register, architecture, rewrite map, dependency decisions |
-| 1 — Repository/shared foundation | Not started | Awaiting user instruction |
+| 1 — Repository/shared foundation | Complete | Go 1.24.10 module, shared infrastructure, migrations, pinned foundation Compose, tests |
 | 2 — Schema/API/RPC contracts | Not started | — |
 | 3 — User auth and Gateway | Not started | — |
 | 4 — Friends/groups/sessions/User RPC | Not started | — |
@@ -64,14 +64,46 @@
 
 ### Commit
 
-- Planned message: `docs: establish rebuild baseline and compatibility plan`
+- Commits: `668b9db`, followed by cleanup commit `1bc4cd6`
 
-## Next: phase 1 plan
+## Phase 1 — Repository and shared foundation
 
-Do not start until explicitly requested.
+### Completed
 
-1. Initialize `github.com/jiawei-wang-dev/relayim-go` with Go 1.24.10 and a minimal compatible dependency graph.
-2. Add RelayIM configuration validation, logging/error conventions, and secret-safe examples.
-3. Rebuild `ErrorCode`, response helpers, `txctx.WithTransaction`, configurable Snowflake node identity, Kafka producer lifecycle, and etcd registration primitives with tests.
-4. Create the migrations framework and base infrastructure-only Compose files with pinned versions as far as phase-1 scope requires.
-5. Add test utilities and Make targets; run format, tidy/verify, test, vet, and diff checks.
+- Initialized `github.com/jiawei-wang-dev/relayim-go` at `go 1.24.10` from a new minimal dependency graph.
+- Added typed response/error primitives and an HTTP-only panic recovery boundary; business callbacks return explicit errors.
+- Added transaction context reuse with commit, rollback, and nested-session tests.
+- Added validated Snowflake worker/datacenter identity and cross-node collision tests.
+- Added synchronous Kafka pushers with explicit startup, publish, close, and partial-construction failure handling.
+- Added etcd lease registration, keepalive monitoring, unregister/revoke, graceful close, and initialization-failure handling.
+- Added fail-fast environment configuration, structured secret-redacting logs, and liveness/readiness response conventions.
+- Added checksum-verified versioned MySQL migrations and an advisory-lock migration command. The first migration creates infrastructure metadata only.
+- Added pinned MySQL/Kafka/etcd Compose services, `.env.example`, Make targets, a public-repository safety check, and reusable test assertions.
+- Kept all User, Gateway, WebSocket, message, Offline, RedPacket, AI, Eino, LLM, MCP, RAG, and vector-database implementation out of scope.
+
+### Verification summary
+
+| Check | Result |
+|---|---|
+| Local toolchain | Pass: `go1.24.10 darwin/arm64` |
+| `go mod tidy` / `go mod verify` | Pass with `GOTOOLCHAIN=local` |
+| `go test ./...` | Pass, including all required phase-1 failure and lifecycle cases |
+| `go vet ./...` | Pass with `GOTOOLCHAIN=local` |
+| Compose model | Pass with `.env.example`; all images use fixed tags |
+| Public-repository safety check | Pass: no reference/course archives, private env files, or credential patterns |
+| `git diff --check` | Pass before commit |
+
+### Risks carried forward
+
+- Snowflake node pairs are validated locally but still require an operationally unique assignment per concurrent deployment; no central allocator is introduced.
+- Kafka and etcd lifecycle behavior is unit-tested with injected failures. Live dependency integration and restart/partition tests belong to phase 9.
+- MySQL DDL can commit implicitly, so every migration must remain repeatable and checksum-stable; business schemas begin in phase 2.
+- The dependency graph must be re-audited whenever later phases add authentication, Redis, WebSocket, Canal, MinIO, or contract tooling.
+
+### Commit
+
+- Planned message: `chore: bootstrap go-zero services and shared infrastructure`
+
+## Next: phase 2
+
+Not started. Stop after the phase-1 commit and wait for explicit instruction.
