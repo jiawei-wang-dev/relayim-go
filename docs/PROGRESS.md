@@ -23,7 +23,7 @@
 - Located the reference archive root and extracted it under ignored `.reference/`.
 - Confirmed the target repository's Git remote and selected module path `github.com/jiawei-wang-dev/relayim-go` for phase 1.
 - Audited `go.mod`, all seven `package main` entry points, four `.api` files, `user.proto`, all eleven `.sql` files, seven YAML files, consumers, scheduler, WebSocket, token, Offline, Canal, group-query, and RedPacket critical paths.
-- Extracted the study DOCX content and rendered its 50 pages as an internal audit aid; confirmed the source-level findings against its problem summary.
+- Extracted the study DOCX content and cross-checked its 60-page original Word layout. The local headless LibreOffice audit emitted 50 PNG pages because missing/substituted Chinese fonts changed pagination; the stale DOCX metadata reports `Pages=1`, so neither metadata nor local render count is treated as authoritative.
 - Inventoried 44 HTTP routes (42 in scope, 2 excluded AI), six RPCs, eleven tables, Redis state, twelve Kafka topic names, five service-facing entry points plus Gateway/User RPC, all consumers, and the scheduler.
 - Confirmed the Offline startup gap, Kafka ghost/mismatched topics, auth/WS vulnerabilities, message routing/durability defects, RedPacket loss windows, and missing deployment/test baseline.
 - Tested the reference dependency graph in an isolated copy with the local Go 1.24.10 toolchain and recorded the incompatible pins.

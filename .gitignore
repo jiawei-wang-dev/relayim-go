@@ -3,5 +3,7 @@
 
 # Local rebuild references (source archive and study materials are read-only inputs).
 .reference/
+reference/
+references/
 *.zip
 *.docx

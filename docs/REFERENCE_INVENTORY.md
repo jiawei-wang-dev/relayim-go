@@ -6,7 +6,8 @@
 - Archive root: `infinitechatgo-feature-hgc-52c4009bd62da9657d6e63cb2b263f40c3d83b00/`
 - Archive revision identifier: `52c4009bd62da9657d6e63cb2b263f40c3d83b00`
 - Local read-only extraction: `.reference/infinitechatgo-feature-hgc-52c4009bd62da9657d6e63cb2b263f40c3d83b00/`
-- Study document: `千言_InfiniteChat-Go_源码逐行讲解_3天面试版.docx` (2,552 paragraphs, 59 tables, rendered as 50 pages for audit)
+- Study document: `千言_InfiniteChat-Go_源码逐行讲解_3天面试版.docx` (2,552 paragraphs, 59 tables; the original Word-layout content reaches page 60)
+- Page-count note: the DOCX metadata is stale (`Pages=1`). The local headless LibreOffice audit produced 50 PNG pages because font substitution and layout reflow differ from the original Word environment; missing Chinese glyphs were visible in that render. Therefore 50 is only the local audit-render count, not the source document's authoritative page count.
 - Inventory size: 239 files: 213 Go, 11 SQL, 7 YAML, 4 API, 1 Proto, `go.mod`, and `go.sum`
 
 The reference tree is excluded by `.gitignore` and is not part of RelayIM-Go.

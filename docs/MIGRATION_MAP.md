@@ -112,7 +112,7 @@ Every key builder will document type, owner, TTL, and deletion authority.
 | 5 | Authenticated WS lifecycle | Race-safe connection/write-pump tests |
 | 6 | Canonical message event and multi-node routing | Two-node ordered delivery and retry/DLQ tests |
 | 7 | Offline persistence, Canal, hot/cold query, cursor/ACK | Reconnect, boundary, monotonic ACK tests |
-| 8 | Reliable RedPacket lifecycle | Concurrent claim, failure recovery, exactly-one refund tests |
+| 8 | Reliable RedPacket lifecycle | Concurrent claim, failure recovery, single-refund idempotency tests |
 | 9 | Full pinned Compose and E2E | Reproducible end-to-end and recovery run |
 | 10 | Final audit/docs/release readiness | Test/vet/race/E2E/secret scan |
 
