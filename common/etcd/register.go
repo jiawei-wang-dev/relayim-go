@@ -13,12 +13,13 @@ import (
 )
 
 type RegisterOptions struct {
-	Endpoints       []string
-	ServiceKey      string
-	AdvertiseAddr   string
-	LeaseTTL        time.Duration
-	DialTimeout     time.Duration
-	ShutdownTimeout time.Duration
+	Endpoints         []string
+	ServiceKey        string
+	AdvertiseAddr     string
+	RegistrationValue string
+	LeaseTTL          time.Duration
+	DialTimeout       time.Duration
+	ShutdownTimeout   time.Duration
 }
 
 func (o RegisterOptions) Validate() error {
@@ -39,6 +40,9 @@ func (o RegisterOptions) Validate() error {
 	}
 	if host == "0.0.0.0" || host == "::" {
 		return fmt.Errorf("etcd advertise address %q is not reachable by peers", o.AdvertiseAddr)
+	}
+	if strings.ContainsAny(o.RegistrationValue, "\r\n") {
+		return errors.New("etcd registration value must not contain line breaks")
 	}
 	if o.LeaseTTL < time.Second {
 		return errors.New("etcd lease TTL must be at least 1s")
@@ -119,7 +123,11 @@ func registerWithClient(parent context.Context, options RegisterOptions, client 
 		return nil, errors.Join(base, revokeErr, client.Close())
 	}
 	fullKey := strings.TrimRight(options.ServiceKey, "/") + "/" + options.AdvertiseAddr
-	if _, err := client.Put(ctx, fullKey, options.AdvertiseAddr, clientv3.WithLease(lease.ID)); err != nil {
+	value := options.RegistrationValue
+	if value == "" {
+		value = options.AdvertiseAddr
+	}
+	if _, err := client.Put(ctx, fullKey, value, clientv3.WithLease(lease.ID)); err != nil {
 		return cleanupLease(fmt.Errorf("put etcd registration %q: %w", fullKey, err))
 	}
 	keepAlive, err := client.KeepAlive(ctx, lease.ID)

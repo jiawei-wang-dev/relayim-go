@@ -83,6 +83,18 @@ This register records defects confirmed from the reference source, the study doc
 | KI-038 | In progress | Friend aggregate rollback/idempotency, directed block/cache invalidation, group authorization, RPC batching, schema constraints, and phase-4 E2E are covered. Later phases remain. |
 | KI-039 | Phase-4 closed | Ordered single-session pair, directed relationship, membership, role, and grouped-list indexes/queries are validated by migration and integration tests. |
 
+## Phase-5 status update
+
+| ID | Status after phase 5 | Evidence / remaining work |
+|---|---|---|
+| KI-008 | Closed | `/ws/chat` verifies signed Access Token plus exact Redis session and derives user/sender exclusively from the subject. |
+| KI-009 | Closed | Upgrade requires an exact configured Origin; wildcard and empty lists fail validation/tests. |
+| KI-010 | Closed | One `writePump` owns all data/Ping/Close writes; 100-goroutine and race tests observe one underlying writer. |
+| KI-011 | Closed | ChannelManager and Redis Lua use connection-ID compare-delete; live replacement proves old cleanup preserves the new route. |
+| KI-012 | Closed for Realtime | Signal context, readiness transition, connection cancellation, pump waits, HTTP drain, lease revoke, and dependency close are bounded. |
+| KI-014 | Phase-5 closed | TTL Hash leases replace the global non-expiring route; renew/delete validate ownership. Phase 6 consumes the route. |
+| KI-038 | In progress | Handshake, revocation, origin, replacement, queue pressure, writer serialization, publisher failure, Lua ownership, shutdown, and E2E tests are added. |
+
 ## Resolution rules
 
 1. A row is closed only when its fix and regression test are committed.

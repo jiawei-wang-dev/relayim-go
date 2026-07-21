@@ -102,3 +102,17 @@ Status terms:
   defects without changing public paths or fields.
 - The six `user.UserRpc` methods are implemented by the runtime zrpc server and
   exercised against live MySQL in `scripts/e2e_phase4.sh`.
+
+## Phase-5 evidence
+
+- `/ws/chat` authenticates the signed Access Token against the exact live Redis
+  session before upgrade; query tokens remain disabled unless explicitly
+  enabled for compatibility, and Origin checks are exact.
+- Each connection has one reader and one writer, a bounded send queue, protocol
+  Ping/Pong deadlines, and immutable ownership used by in-memory and Redis
+  compare-delete cleanup during single-login replacement.
+- Redis route leases are renewed only by their owning connection, and leased
+  etcd registration advertises the public WebSocket URL for discovery.
+- Single/group frames use the real User RPC permission methods and server-owned
+  sender, message ID, and timestamp. Until phase 6 supplies canonical Kafka
+  publication, an accepted frame returns `PUBLISHER_UNAVAILABLE`, never success.

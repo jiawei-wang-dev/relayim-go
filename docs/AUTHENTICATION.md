@@ -27,3 +27,8 @@ Gateway removes client identity headers and signs user/session/method/path/time
 with a separate internal HMAC secret. User API verifies it and never falls back
 to body/path identity. Direct User API exposure outside the trusted service
 network is unsupported.
+
+Realtime independently validates the same signed Access Token and exact Redis
+session during `/ws/chat` upgrade. It does not accept Gateway identity headers
+or a standalone user ID. Authorization-header transport is the default; the
+query token compatibility switch is off because URLs are frequently logged.

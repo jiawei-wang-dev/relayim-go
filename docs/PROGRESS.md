@@ -9,7 +9,7 @@
 | 2 — Schema/API/RPC contracts | Complete | MySQL 8.0 schema, 42+ACK HTTP routes, six User RPCs, generated boundaries, Model contracts, and tests |
 | 3 — User auth and Gateway | Complete | 13 User routes, bcrypt/JWT/rotating sessions, Gateway auth/discovery/proxy, verification provider, and MinIO avatar boundary |
 | 4 — Friends/groups/sessions/User RPC | Complete | 17 social routes, directed friend state, unique single sessions, group roles/batches, six runtime RPCs |
-| 5 — Realtime WS lifecycle | Not started | — |
+| 5 — Realtime WS lifecycle | Complete | Authenticated `/ws/chat`, single-writer connections, replacement safety, Ping/Pong, Redis/etcd leases |
 | 6 — Canonical messages/multi-node routing | Not started | — |
 | 7 — Offline/Canal/hot-cold/ACK | Not started | — |
 | 8 — Reliable RedPacket | Not started | — |
@@ -231,7 +231,44 @@
   generation remains deterministic and cannot overwrite the runtime server.
 - Full multi-service Compose packaging remains phase 9.
 
-## Next: phase 5
+## Phase 5 — Realtime WebSocket lifecycle
 
-Authenticated Realtime WebSocket connection lifecycle only; no message routing
-or persistence is started until its owning later phase.
+### Implemented
+
+- Added the `relayim-realtime` service, fail-fast configuration, health/readiness,
+  signal-driven bounded shutdown, and leased etcd registration whose value is
+  the public WS URL.
+- Added `/ws/chat` JWT plus Redis-session authentication, exact Origin checking,
+  default-disabled query token compatibility, and server-owned sender identity.
+- Added ChannelManager single-login replacement, immutable connection IDs,
+  compare-delete cleanup, one read pump, one write pump, bounded send queues,
+  protocol Ping/Pong deadlines, and slow-client disconnect.
+- Added Redis Hash route leases with TTL and Lua compare-renew/delete, real User
+  RPC permission validation, server message IDs/timestamps, and an explicit
+  unavailable production publisher boundary until phase 6.
+- Added unit/race tests and `scripts/e2e_phase5.sh` for live auth, Origin,
+  replacement, route ownership, single/group validation, no-fake-success,
+  dependency failures, RPC timeout, protocol Ping/Pong and Pong timeout,
+  oversized frames, discovery URI, and graceful cleanup without leaked pumps.
+
+### Verification
+
+- Deterministic generation, Go 1.24 local-toolchain tidy/verify, full test/vet,
+  scoped race, diff, reference-material, and credential-pattern checks pass.
+- A fresh pinned MySQL/Redis/etcd/MinIO E2E starts User API, User RPC, Gateway,
+  and Realtime; it proves authenticated discovery, replacement ownership,
+  permission checks, explicit publisher unavailability, heartbeat/limits, and
+  route plus etcd lease cleanup after bounded shutdown.
+
+### Risks carried forward
+
+- Canonical Kafka publication, durable storage, node delivery Streams, and
+  client retry idempotency are phase 6. Phase 5 intentionally returns
+  `PUBLISHER_UNAVAILABLE` after successful permission validation.
+- The current product retains one active connection per user; multi-device
+  semantics are not introduced.
+
+## Next: phase 6
+
+Freeze the canonical versioned message event, implement one Kafka publish plus
+independent Store/Route groups, and deliver through per-node Redis Streams.

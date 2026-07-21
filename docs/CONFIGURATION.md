@@ -32,6 +32,20 @@ MySQL, Redis namespace, and etcd endpoints, and registers at
 `/relayim/rpc/user`. The RPC pair must differ from every concurrently running
 ID-generating service even though the current RPC methods are read-only.
 
+## Realtime
+
+Realtime requires listen/advertise addresses, a path-safe unique node ID, a
+public `ws://.../ws/chat` or `wss://.../ws/chat` URL, exact allowed origins,
+Redis/etcd/User-RPC endpoints, and a Snowflake pair distinct from User API/RPC.
+Heartbeat validation requires `pingPeriod < pongWait`; route renewal must be
+positive and less than its TTL, and the TTL must exceed the Ping period. Queue
+and frame limits are bounded at startup. `RELAYIM_REALTIME_ALLOW_QUERY_TOKEN`
+defaults false and should remain false outside a documented legacy environment.
+
+Realtime readiness becomes false on shutdown or etcd lease failure. Redis
+route registration failure rejects a handshake with 503; renew failure closes
+the connection rather than advertising stale online state.
+
 ## Secret-safe logging
 
 The shared logger redacts fields whose names identify passwords, tokens,

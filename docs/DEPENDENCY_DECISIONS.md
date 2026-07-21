@@ -139,3 +139,11 @@ Phase 4 adds no Go module or container dependency. The User RPC runtime uses the
 already pinned go-zero zrpc/gRPC stack, and social validation uses the existing
 go-redis client. `GOTOOLCHAIN=local` tidy, verify, test, vet, race, generation,
 and live E2E checks therefore validate the unchanged Go 1.24 dependency graph.
+
+## Phase-5 WebSocket dependency
+
+`github.com/gorilla/websocket v1.5.0` is now a direct dependency, matching the
+recorded baseline and supporting the enforced one-reader/one-writer model. It
+declares a Go version below the project target and passes Go 1.24.10 unit,
+race, handshake, Ping/Pong, replacement, and live E2E tests. No message broker
+dependency or fake production publisher is added in this phase.

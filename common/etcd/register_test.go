@@ -79,6 +79,17 @@ func TestRPCNamespaceIsAccepted(t *testing.T) {
 	}
 }
 
+func TestRegistrationValueCanExposePublicWSURL(t *testing.T) {
+	options := validRegisterOptions()
+	options.ServiceKey = "/relayim/services/realtime/node-a"
+	options.RegistrationValue = "wss://relayim.example/ws/chat"
+	client := &fakeLeaseClient{keepAlive: make(chan *clientv3.LeaseKeepAliveResponse)}
+	registrar, err := RegisterServiceWithFactory(context.Background(), options, func(clientv3.Config) (leaseClient, error) { return client, nil })
+	testutil.NoError(t, err)
+	testutil.Equal(t, options.RegistrationValue, client.putValue)
+	testutil.NoError(t, registrar.Close())
+}
+
 func TestRegisterServiceReturnsInitializationError(t *testing.T) {
 	wantErr := errors.New("TLS material is invalid")
 	registrar, err := RegisterServiceWithFactory(context.Background(), validRegisterOptions(), func(clientv3.Config) (leaseClient, error) {

@@ -10,7 +10,7 @@
 | etcd `/services/user.api` | `/relayim/services/user.api` (provisional) | Avoid cross-project collisions; final key fixed in phase 1 |
 | etcd `/services/offline.api` | `/relayim/services/offline.api` (provisional) | Same |
 | etcd `/services/redpacket.api` | `/relayim/services/redpacket.api` (provisional) | Same |
-| etcd `/services/realtimeservice` | `/relayim/services/realtime` (provisional) | Clear naming and namespace |
+| etcd `/services/realtimeservice` | `/relayim/services/realtime/<nodeId>` | Phase-5 leased node registration with public WS URL value |
 | RPC key `user.rpc` | `/relayim/rpc/user` | Consistent namespaced discovery; finalized in phase 4 |
 | Hard-coded old MinIO/avatar URL | Configured RelayIM public object URL | Remove old brand and infrastructure coupling |
 
@@ -106,7 +106,7 @@ Exact RelayIM topic names and envelope schemas will be frozen in phase 6 (messag
 | `access_token:<token>` | same semantic template | Central builder; signed token session |
 | broken refresh mapping | `refresh_token:<token>` and `user:refresh:<userId>` | Atomic and symmetric |
 | no access reverse index | `user:access:<userId>` | Enables immediate logout/single-login revocation |
-| `wsServerUri` Hash | `ws:user:<userId>` | Node/connection/expiry lease |
+| `wsServerUri` Hash | `<namespace>:ws:user:<userId>` | TTL Hash with Lua compare-register/renew/delete ownership |
 | none | `realtime:deliver:<nodeId>` Stream | Correct multi-node delivery |
 | `session:<sessionId>` JSON-member ZSet | `session:<sessionId>` plus stable message identity/payload design | Avoid unstable member/cursor behavior |
 | `user:<id>` / `user:<id>:count` deleted on read | offline pending/summary/ACK keys | Response-loss safe |

@@ -13,3 +13,8 @@ The shared transport bounds dial, TLS, response-header, request, idle, and pool
 settings. No instance returns 503 and connection failure returns unified 502.
 Shutdown drains HTTP within a deadline and closes discovery, Redis, and idle
 proxy connections.
+
+Realtime is not reverse-proxied through the HTTP Gateway. Clients discover a
+leased `/relayim/services/realtime/<nodeId>` etcd value containing the public
+`ws://` or `wss://` URL and connect directly to `/ws/chat`. The Realtime service
+then performs its own JWT and exact Redis-session validation before upgrade.
