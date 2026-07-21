@@ -1,2 +1,7 @@
 
 .DS_Store
+
+# Local rebuild references (source archive and study materials are read-only inputs).
+.reference/
+*.zip
+*.docx

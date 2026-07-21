@@ -1,0 +1,53 @@
+# Known Issues Baseline
+
+This register records defects confirmed from the reference source, the study document, and the rebuild requirements. “Target phase” is the earliest phase in which the defect should be closed. New defects must be added here before their fix.
+
+| ID | Severity | Area | Confirmed issue and impact | Planned correction | Target phase |
+|---|---|---|---|---|---:|
+| KI-001 | Critical | Secrets | JWT secret, SMTP account/app password, MinIO defaults, and database credentials are present in source/YAML. | Environment-backed configuration, `.env.example`, secret scanning, rotate exposed credentials outside this repository. | 1/3/9 |
+| KI-002 | Critical | Passwords | Passwords use salted MD5 with a fixed salt (`crypto/md5`, `PasswordSalt = "USER"`). | bcrypt or Argon2 with migration-safe login behavior. | 3 |
+| KI-003 | Critical | Auth | Gateway accepts a token by Redis lookup only; it does not verify signature, expiry claims, subject, or token class. | Verify signed Access Token then verify its server-side session. | 3 |
+| KI-004 | Critical | Auth | Refresh token is stored under `access_token:<refreshToken>`, while refresh logic reads `refresh_token:<refreshToken>`. Refresh is broken. | Central key builders and atomic four-way session mapping. | 3 |
+| KI-005 | Critical | Auth | Logout deletes `user:refresh:<refreshToken>` instead of `refresh_token:<refreshToken>` and has no user-to-access index. The Access Token remains usable. | Add `user:access:<userId>` and atomically revoke both token classes. | 3 |
+| KI-006 | High | Auth/logging | Login logs full Access and Refresh Tokens; old Refresh Token is also logged. | Structured redacted logs; tests assert secrets are absent. | 3 |
+| KI-007 | Critical | Authorization | Many APIs trust `userId` in path/body. Although Gateway injects `X-User-Id`, handlers/logic do not consistently bind mutations to it. | Treat Gateway identity as authoritative and enforce ownership/roles. | 3/4 |
+| KI-008 | Critical | WebSocket | WS handshake trusts `UserId` header/query and does not authenticate an Access Token, enabling impersonation. | Token-authenticated handshake; derive user/sender identity server-side. | 5 |
+| KI-009 | High | WebSocket | `CheckOrigin` always returns true. | Configured origin allowlist with explicit development policy. | 5 |
+| KI-010 | Critical | WebSocket | Heartbeat, error responses, and Kafka consumers call `WriteMessage` directly from multiple goroutines. Gorilla permits one concurrent writer, so connections can panic/corrupt writes. | One `writePump` per connection and bounded send channel. | 5 |
+| KI-011 | High | WebSocket | Replacement/cleanup lacks a connection epoch/ID; an old connection's deferred cleanup can delete a newer online mapping. | Compare-and-delete by connection ID in memory and Redis. | 5 |
+| KI-012 | High | WebSocket | Goroutines and HTTP/WS servers are not supervised by one cancellation tree; shutdown is incomplete. | `signal.NotifyContext` plus coordinated group and ordered close. | 5 |
+| KI-013 | Critical | Routing | All Realtime nodes share a Kafka consumer group, but the chosen node checks only its local `ChannelManager`; a user connected to another node misses the push. | One router group plus per-node Redis Stream delivery. | 6 |
+| KI-014 | High | Routing | `wsServerUri` is a non-expiring global Hash without heartbeat/connection ID, leaving stale routes after crashes. | Leased `ws:user:<userId>` records with node/connection/expiry. | 5/6 |
+| KI-015 | Critical | Messaging | WS publishes `store-topic` and `message-topic` separately. One may succeed while the other fails; store publication is not keyed by session. | Publish once to canonical `message-topic` keyed by session ID; independent store/route groups. | 6 |
+| KI-016 | High | Messaging | Publish failures are logged but the WS flow can continue; client retry/idempotency is absent. | Return failure/ack status and enforce `(senderId,clientMessageId)` plus `messageId` uniqueness. | 6 |
+| KI-017 | High | Events | Long-lived events use unversioned DTOs or `map[string]interface{}` and there is no DLQ policy. | Typed envelope with event ID/type/version/time/trace/payload and permanent-error DLQ. | 6 |
+| KI-018 | Critical | Offline | `MessageStoreConsumer`, `NotificationStoreConsumer`, and `CanalRunner` exist but `offline.go` starts none of them. Messages and notifications are not durably processed through the intended service. | Explicit supervised startup and shutdown of all three components. | 7 |
+| KI-019 | Critical | Consumers | `MessageStoreConsumer.saveToMySQL` returns no error and `Consume` returns nil after logged database/serialization failures, causing Kafka acknowledgement and data loss. | Classify transient/permanent/duplicate errors; return retryable errors or write DLQ. | 6/7 |
+| KI-020 | High | Canal | Canal connect failure exits the runner; processing uses ignored errors and `context.Background()`, with no robust reconnect/ACK/rollback semantics. | Backoff reconnect, propagated errors, request context, explicit Canal acknowledgement. | 7 |
+| KI-021 | High | Offline | Offline summary Lua performs `HGETALL` then deletes both hashes. A lost response permanently loses the summary. | Pull-without-delete plus pending/ACK or equivalent state machine. | 7 |
+| KI-022 | High | Offline | `UnreadOfflineCount` is used as a message cursor and fetches latest N. Counts cannot identify which exact messages the client has persisted. | Monotonic `last_ack_message_id` and explicit ACK endpoint. | 7 |
+| KI-023 | High | History | History uses a time-only boundary. Multiple messages in the same millisecond can be skipped or duplicated across pages. | Composite `(created_time,message_id)` cursor and index. | 7 |
+| KI-024 | Medium | Time | Core paths hard-code `Asia/Shanghai` and ignore location errors. | Store/compare UTC; format at API boundary by documented convention. | 7 |
+| KI-025 | High | Groups | Group listing performs repeated lookups/RPCs, creating an N+1 pattern at scale. | Batch RPC/IN/JOIN plus map assembly and index verification. | 4 |
+| KI-026 | Critical | RedPacket | Send commits debit/packet/ledger, then initializes Redis and publishes Kafka with ignored errors. A crash leaves money deducted without a usable packet/message. | Transactional Outbox and idempotent publisher/Redis initialization. | 8 |
+| KI-027 | Critical | RedPacket | Red packet chat events use `message-store-topic`/`message-push-topic`; actual consumers use `store-topic`/`message-topic`. Both are orphaned. | Publish canonical typed message event once. | 6/8 |
+| KI-028 | Critical | RedPacket | Claim Lua removes an amount before Kafka publication. Kafka failure loses the settlement event while the pool is already decremented. | Lua also appends to a Redis Stream; relay publishes then ACKs. | 8 |
+| KI-029 | Critical | RedPacket | Receive consumer inserts a record, adjusts balance, and writes status/ledger through non-atomic operations; several errors are ignored. | One local transaction with unique claim barrier and checked errors. | 8 |
+| KI-030 | Critical | RedPacket | Expiration Lua removes due IDs from the expiration ZSet before Kafka publish. Publish failure permanently drops refund work. | Atomic move to processing ZSet, ACK after settlement, timeout reaper. | 8 |
+| KI-031 | Critical | RedPacket | Completion and expiration use unconditional/non-transactional updates, allowing race-induced invalid state or duplicate refund. | Conditional state transitions and refund/status/ledger in one transaction. | 8 |
+| KI-032 | High | RedPacket | Random allocation demands `totalCount+1` unique cuts from `remainAmount+1` positions. When remaining cents are fewer than required unique interior positions, the loop never terminates. | Bounded allocation allowing repeated boundaries or another proven algorithm. | 8 |
+| KI-033 | High | Kafka | `friend-request-expiration-topic` has no producer or consumer; `friend-request-creation-topic` and `redpacket-creation-topic` have no consumers. | Remove/merge ghost topics or implement the required reliable worker; document the decision. | 6/8 |
+| KI-034 | High | IDs | Snowflake uniqueness is not configured/validated for multiple instances. | Required unique node ID per instance; range/conflict tests. | 1 |
+| KI-035 | High | Runtime | No Docker/Compose, migrations, topic init, Canal config, bucket init, health/readiness, or E2E workflow. | Reproducible pinned deployment and initialization. | 1/9 |
+| KI-036 | High | Dependencies | Reference declares Go 1.25.0. Under Go 1.24.10, `validator/v10@v10.30.2` and pinned `x/*` modules reject the toolchain. | Build a minimal Go 1.24.10-compatible graph; record every downgrade. | 1 |
+| KI-037 | Medium | Configuration | YAML alternates database names `infiniteChat` and `infinite_chat`, ports disagree for AI, and service branding/keys contain InfiniteChat. | One RelayIM naming/config schema with startup validation. | 1/3/9 |
+| KI-038 | High | Quality | Reference has zero `_test.go` files, so concurrency, transaction, idempotency, and failure behavior are unverified. | Add the layered test suite phase by phase. | 1–10 |
+| KI-039 | Medium | Schema | `balance_log.idx_related_id` redundantly starts with the primary key, making related-ID lookup ineffective. Other required composite/idempotency indexes are missing. | Versioned migrations with purpose-built indexes and EXPLAIN checks. | 2/4 |
+| KI-040 | Medium | Brand/scope | Reference contains InfiniteChat names, hard-coded old avatar URL, and an incomplete AI service/Gateway route. | RelayIM naming only; omit AI service/route; retain only compatibility enum if useful. | 1–3 |
+
+## Resolution rules
+
+1. A row is closed only when its fix and regression test are committed.
+2. Critical money, message-loss, or identity issues take precedence over minimal code change.
+3. A permanent malformed event must not be retried forever; it must be recorded in a DLQ/error store without exposing secrets.
+4. “Exactly once” is not a claim. The design target is durable at-least-once delivery with explicit idempotency barriers.
