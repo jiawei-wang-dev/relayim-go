@@ -27,6 +27,7 @@ func NewGetUserBalanceLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Ge
 	}
 }
 
-func (l *GetUserBalanceLogic) GetUserBalance(req *types.UserIdPathRequest) error {
-	return contract.ErrNotImplemented
+func (l *GetUserBalanceLogic) GetUserBalance(req *types.UserIdPathRequest) (resp *types.BalanceResponse, err error) {
+	err = contract.ErrNotImplemented
+	return
 }

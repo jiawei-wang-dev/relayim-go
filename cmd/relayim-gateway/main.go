@@ -1,0 +1,74 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/jiawei-wang-dev/relayim-go/common/auth"
+	"github.com/jiawei-wang-dev/relayim-go/common/discovery"
+	"github.com/jiawei-wang-dev/relayim-go/common/logsafe"
+	"github.com/jiawei-wang-dev/relayim-go/service/gateway"
+	gatewayconfig "github.com/jiawei-wang-dev/relayim-go/service/gateway/config"
+	redis "github.com/redis/go-redis/v9"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx); err != nil {
+		logsafe.New(os.Stderr, logsafe.Options{}).Error(context.Background(), "gateway stopped", logsafe.Field{Key: "error_type", Value: logsafe.SafeErrorType(err)})
+		os.Exit(1)
+	}
+}
+func run(ctx context.Context) error {
+	config, err := gatewayconfig.Load()
+	if err != nil {
+		return err
+	}
+	redisClient := redis.NewUniversalClient(&redis.UniversalOptions{Addrs: []string{config.RedisAddr}, Password: config.RedisPassword, DB: config.RedisDB})
+	defer redisClient.Close()
+	checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err = redisClient.Ping(checkCtx).Err(); err != nil {
+		return errors.New("Redis dependency initialization failed")
+	}
+	keys, _ := auth.NewKeyBuilder(config.RedisNamespace)
+	sessions, _ := auth.NewRedisStore(redisClient, keys)
+	tokens, _ := auth.NewManager(config.JWT)
+	signer, _ := auth.NewIdentitySigner(config.IdentitySecret, time.Minute)
+	source, err := discovery.NewEtcdSource(config.EtcdEndpoints, 5*time.Second)
+	if err != nil {
+		return err
+	}
+	resolver, err := discovery.NewResolver(ctx, "/relayim/services/user-api", source)
+	if err != nil {
+		return err
+	}
+	defer resolver.Close()
+	handler, err := gateway.New(config.Gateway, tokens, sessions, signer, []gateway.Route{{Prefix: "/api/user", Resolver: resolver}, {Prefix: "/api/contact", Resolver: gateway.UnavailableResolver{}}, {Prefix: "/api/group", Resolver: gateway.UnavailableResolver{}}, {Prefix: "/api/offline", Resolver: gateway.UnavailableResolver{}}, {Prefix: "/api/chat/redPacket", Resolver: gateway.UnavailableResolver{}}})
+	if err != nil {
+		return err
+	}
+	defer handler.Close()
+	server := &http.Server{Addr: config.ListenAddr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
+	serveErrors := make(chan error, 1)
+	go func() { serveErrors <- server.ListenAndServe() }()
+	logger := logsafe.New(os.Stdout, logsafe.Options{Secrets: []string{config.RedisPassword, config.JWT.SigningKey, config.IdentitySecret}})
+	logger.Info(ctx, "RelayIM Gateway started", logsafe.Field{Key: "address", Value: config.ListenAddr})
+	select {
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), config.ShutdownTimeout)
+		defer cancel()
+		return server.Shutdown(shutdownCtx)
+	case err = <-serveErrors:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	}
+}

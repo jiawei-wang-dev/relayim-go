@@ -16,12 +16,12 @@
 | SQL tests | `github.com/DATA-DOG/go-sqlmock v1.5.2` | Test-only verification of transaction and migration behavior without a live database |
 | gRPC | `google.golang.org/grpc v1.65.0` | Go-1.24-compatible go-zero graph and generated phase-2 RPC boundary |
 | Protobuf runtime | `google.golang.org/protobuf v1.36.5` | Matches the pinned Go generator and generated descriptors |
-| Redis | go-zero Redis client, plus only the APIs needed for locks/streams/scripts | Avoid a second Redis abstraction unless Stream coverage proves insufficient |
+| Redis | `github.com/redis/go-redis/v9 v9.14.0` | Direct dependency for atomic Lua-backed session and verification-code state; this is the client already selected transitively by go-zero |
 | Canal | `github.com/withlin/canal-go v1.1.2` initially | Matches reference; verify reconnect and ACK/rollback behavior against the library |
-| MinIO | `github.com/minio/minio-go/v7` | Preserve presign capability; select the newest version proven compatible with Go 1.24.10 and current API use |
-| Password hashing | Go `x/crypto` bcrypt or a reviewed Argon2 implementation | MD5 is prohibited; exact package/version fixed by the compatible graph |
+| MinIO | `github.com/minio/minio-go/v7 v7.0.98` | Highest checked release whose module declares Go 1.24; v7.0.99, v7.1.x, and v7.2.x require Go 1.25 |
+| Password hashing | `golang.org/x/crypto v0.46.0` bcrypt | Selected by the MinIO-compatible graph; bcrypt cost is configurable and validated |
 | Money | `int64` cents; decimal only at the input conversion boundary if needed | Core arithmetic must not use floating point |
-| JWT | A maintained JWT implementation compatible with Go 1.24.10 | Access Tokens remain signed; version chosen during phase 1 after API/security verification |
+| JWT | `github.com/golang-jwt/jwt/v5 v5.3.1` | HS256 is algorithm-pinned; issuer, audience, type, expiry, JTI, subject, and session are validated |
 
 All direct and Docker dependencies will be explicitly pinned. No image may use `latest`.
 
@@ -119,3 +119,16 @@ goctl Model generation rejected the composite `user_session` primary key in
 the authoritative multi-table DDL. RelayIM uses a deterministic in-repository
 migration parser for base Model types instead of weakening the schema or
 editing generated output. goctl remains the HTTP and zrpc generator.
+
+## Phase-3 authentication and storage graph
+
+MinIO `v7.0.98` raises the compatible `golang.org/x/*` floor to `x/crypto
+v0.46.0`, `x/net v0.48.0`, `x/sys v0.39.0`, `x/term v0.38.0`, and `x/text
+v0.32.0`. Each declares Go 1.24 and the complete graph is verified with
+`GOTOOLCHAIN=local`; no Go 1.25 toolchain is downloaded. Newer MinIO releases
+were not selected because their module directive is Go 1.25.
+
+Phase-3 Compose adds fixed `redis:7.4.2-alpine` and
+`minio/minio:RELEASE.2025-04-22T22-12-26Z` images. They cover only the
+authentication, verification, discovery, and avatar-storage acceptance scope;
+the complete business stack remains phase 9.

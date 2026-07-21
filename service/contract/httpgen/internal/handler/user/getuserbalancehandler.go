@@ -21,11 +21,11 @@ func GetUserBalanceHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 		}
 
 		l := user.NewGetUserBalanceLogic(r.Context(), svcCtx)
-		err := l.GetUserBalance(&req)
+		resp, err := l.GetUserBalance(&req)
 		if err != nil {
 			httpx.ErrorCtx(r.Context(), w, err)
 		} else {
-			httpx.Ok(w)
+			httpx.OkJsonCtx(r.Context(), w, resp)
 		}
 	}
 }

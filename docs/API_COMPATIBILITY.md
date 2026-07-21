@@ -33,6 +33,11 @@ Legacy `userId`, `senderId`, `creatorId`, `inviterId`, and `operatorId` fields
 remain compatibility hints. From phase 3 onward, Gateway-authenticated identity
 is authoritative and conflicting client identity is overwritten or rejected.
 
+Phase 3 implements all 13 `/api/user` routes. Refresh returns the additive
+`TokenResponse` pair; avatar presign accepts additive `fileSize`; password
+update accepts `oldPassword`/`newPassword`; balance detail accepts the stable
+composite cursor. No existing method or path was removed.
+
 ## RPC compatibility
 
 The Proto wire package remains `user`, existing field numbers are retained, and

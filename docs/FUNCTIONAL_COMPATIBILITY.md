@@ -81,3 +81,13 @@ Status terms:
 - Generated HTTP/RPC boundaries return explicit not-implemented errors;
   declaring a contract does not mark later business behavior complete.
 - `docs/API_COMPATIBILITY.md` and `docs/SCHEMA.md` freeze phase-2 additions.
+
+## Phase-3 evidence
+
+- All 13 User account/profile/auth/balance/upload routes are implemented behind
+  Gateway identity; later route groups remain explicit unavailable boundaries.
+- JWT plus Redis sessions, random Refresh rotation, bcrypt, verification-code
+  controls, service discovery, proxying, and MinIO ownership rules have unit and
+  race coverage.
+- No robot user, AI session/route, WebSocket, messaging, Offline, Canal,
+  RedPacket, friend, or group behavior was introduced.

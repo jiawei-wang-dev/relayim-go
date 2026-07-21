@@ -58,6 +58,22 @@ This register records defects confirmed from the reference source, the study doc
 | KI-040 | Foundation closed | All new source, configuration, paths, and runtime keys use RelayIM branding; excluded business and AI code was not introduced. |
 | KI-039 | Partially closed | Versioned MySQL 8.0 migration and integration tests replace the ineffective balance-log index, add message/ACK indexes, and verify unique barriers. Workload-specific EXPLAIN evidence remains for the owning business phases. |
 
+## Phase-3 status update
+
+| ID | Status after phase 3 | Evidence / remaining work |
+|---|---|---|
+| KI-001 | Repository side closed | JWT, Redis, webhook, MinIO, database, and internal-signing credentials are environment-only examples and redacted from logs. Reference credential rotation remains an external owner action. |
+| KI-002 | Closed | bcrypt password hashes and validated policy/cost replace fixed-salt MD5. |
+| KI-003 | Closed | Gateway validates JWT algorithm, signature, issuer, audience, type, time, subject, JTI, and its Redis session. |
+| KI-004 | Closed | Central Redis key builders and atomic four-way rotation reject replay. |
+| KI-005 | Closed | Logout and password change revoke indexed access and refresh state; logout is idempotent. |
+| KI-006 | Closed | Authentication paths do not log tokens/codes and configured secrets use redacting logs. |
+| KI-007 | Phase-3 User scope closed | Signed Gateway identity is authoritative for password/avatar/balance operations; phase-4 resource authorization remains. |
+| KI-035 | In progress | Fixed Redis/MinIO infrastructure and health checks are added; full business Compose remains phase 9. |
+| KI-037 | Phase-3 closed | Gateway/User/Redis/MinIO/JWT/verification configuration is RelayIM-namespaced and validated. |
+| KI-038 | In progress | Auth, transaction, discovery, Gateway, verification, and object-boundary tests exist; later phases remain. |
+| KI-040 | Closed through phase 3 | All new source, config, headers, routes, and object paths use RelayIM names; no AI route exists. |
+
 ## Resolution rules
 
 1. A row is closed only when its fix and regression test are committed.

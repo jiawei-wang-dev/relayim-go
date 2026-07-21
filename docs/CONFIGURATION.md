@@ -46,13 +46,31 @@ dependency errors, DSNs, endpoints containing credentials, or tokens.
 ## Local foundation Compose
 
 `deploy/compose/docker-compose.yml` is intentionally limited to MySQL, Kafka,
-and etcd. Copy `.env.example` to `.env`, replace every `CHANGE_ME`, then validate:
+etcd, Redis, and MinIO through phase 3. Copy `.env.example` to `.env`, replace
+every `CHANGE_ME`, then validate:
 
 ```sh
 make compose-config
 ```
 
 The full runtime stack belongs to phase 9.
+
+## Phase-3 service configuration
+
+Gateway requires its listen address, exact CORS origins, Redis, etcd, JWT, and
+internal identity-signing settings. User API additionally requires MySQL,
+Snowflake, bcrypt policy, verification-provider, and MinIO settings. The
+complete public names and safe placeholder values are in `.env.example`.
+
+JWT signing keys, verification peppers, and internal identity secrets must be
+at least 32 bytes. The verification provider URL must be HTTPS. MinIO presign
+TTL is limited to 1–60 minutes and avatar size/type limits are validated during
+startup. Every concurrent User instance must have a unique Snowflake
+datacenter/worker pair.
+
+`RELAYIM_SINGLE_LOGIN=true` atomically revokes a user's prior indexed session
+when a new login succeeds. Refresh rotation always invalidates both the prior
+Refresh Token and its Access Token, independent of this option.
 
 ## Migrations
 

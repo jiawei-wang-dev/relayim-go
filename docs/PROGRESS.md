@@ -7,7 +7,7 @@
 | 0 — Audit and baseline | Complete | Reference inventory, compatibility matrix, issue register, architecture, rewrite map, dependency decisions |
 | 1 — Repository/shared foundation | Complete | Go 1.24.10 module, shared infrastructure, migrations, pinned foundation Compose, tests |
 | 2 — Schema/API/RPC contracts | Complete | MySQL 8.0 schema, 42+ACK HTTP routes, six User RPCs, generated boundaries, Model contracts, and tests |
-| 3 — User auth and Gateway | Not started | — |
+| 3 — User auth and Gateway | Complete | 13 User routes, bcrypt/JWT/rotating sessions, Gateway auth/discovery/proxy, verification provider, and MinIO avatar boundary |
 | 4 — Friends/groups/sessions/User RPC | Not started | — |
 | 5 — Realtime WS lifecycle | Not started | — |
 | 6 — Canonical messages/multi-node routing | Not started | — |
@@ -152,6 +152,45 @@
 
 - `feat(schema): rebuild database api and rpc contracts`
 
-## Next: phase 3
+## Phase 3 — User authentication, Gateway, and MinIO
 
-Not started. Stop after the phase-2 commit and wait for explicit instruction.
+### Implemented
+
+- Implemented all 13 preserved `/api/user` routes without starting later-phase
+  business behavior.
+- Added bcrypt, transactional user/zero-balance registration, signed Access
+  Tokens, random one-time Refresh Tokens, atomic Redis rotation/revocation,
+  replay rejection, idempotent logout, and password-change session revocation.
+- Added purpose-separated random verification codes with hashed Redis values,
+  expiry, throttling, attempt limits, one-time consume, and a replaceable HTTPS
+  provider. Codes and tokens are never logged.
+- Added Gateway whitelist/authentication, signed internal identity, client
+  identity-header removal, CORS allowlist, etcd discovery, bounded proxying,
+  explicit 502/503 responses, health endpoints, and graceful shutdown.
+- Added stable Realtime discovery selection and MinIO presigned uploads with
+  server-owned keys, type/size/TTL limits, and same-user avatar validation.
+- Added pinned Redis/MinIO Compose dependencies, public configuration examples,
+  startup validation, service commands, and layered regression tests.
+
+### Risks carried forward
+
+- Production HMAC/JWT secret rotation needs an explicit multi-key rollout.
+- Verification-provider delivery retries and observability are deployment work.
+- Authenticated WebSocket handshakes and leased online-user routes remain phases
+  5 and 6; the complete deployment topology remains phase 9.
+
+### Verification
+
+- `gofmt`, deterministic `make generate`, local-toolchain `go mod tidy` and
+  `go mod verify` pass.
+- `go test ./...`, `go vet ./...`, and the required common/Gateway/User race
+  suite pass on Go 1.24.10.
+- `scripts/e2e_phase3.sh` passes against fresh pinned MySQL, Redis, etcd, and
+  MinIO containers: migration, registration, login, signed Gateway forwarding,
+  spoof rejection, refresh rotation/replay rejection, logout revocation,
+  balance, avatar presign, graceful shutdown, log scan, and automatic cleanup.
+- Credential/reference/archive scans and `git diff --check` pass.
+
+## Next: phase 4
+
+Not started. Stop after the phase-3 commit and wait for explicit instruction.

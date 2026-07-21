@@ -27,6 +27,7 @@ func NewGetBalanceDetailLogic(ctx context.Context, svcCtx *svc.ServiceContext) *
 	}
 }
 
-func (l *GetBalanceDetailLogic) GetBalanceDetail(req *types.GetBalanceDetailRequest) error {
-	return contract.ErrNotImplemented
+func (l *GetBalanceDetailLogic) GetBalanceDetail(req *types.GetBalanceDetailRequest) (resp *types.BalanceDetailResponse, err error) {
+	err = contract.ErrNotImplemented
+	return
 }

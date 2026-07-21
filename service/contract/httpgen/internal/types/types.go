@@ -3,6 +3,24 @@
 
 package types
 
+type BalanceDetailResponse struct {
+	Items                  []BalanceLogVO `json:"items"`
+	NextBeforeCreatedTime  string         `json:"nextBeforeCreatedTime"`
+	NextBeforeBalanceLogId int64          `json:"nextBeforeBalanceLogId"`
+}
+
+type BalanceLogVO struct {
+	BalanceLogId int64  `json:"balanceLogId"`
+	Amount       int64  `json:"amount"`
+	Type         int64  `json:"type"`
+	RelatedId    int64  `json:"relatedId"`
+	CreatedTime  string `json:"createdTime"`
+}
+
+type BalanceResponse struct {
+	Balance int64 `json:"balance"`
+}
+
 type BooleanResponse struct {
 	Success bool `json:"success"`
 }
@@ -35,9 +53,11 @@ type GetApplyListReq struct {
 }
 
 type GetBalanceDetailRequest struct {
-	UserId   int64 `path:"userId"`
-	PageNum  int32 `form:"pageNum,default=1"`
-	PageSize int32 `form:"pageSize,default=20,range=[1:100]"`
+	UserId             int64  `path:"userId"`
+	PageNum            int32  `form:"pageNum,default=1"`
+	PageSize           int32  `form:"pageSize,default=20,range=[1:100]"`
+	BeforeCreatedTime  string `form:"beforeCreatedTime,optional"`
+	BeforeBalanceLogId int64  `form:"beforeBalanceLogId,optional"`
 }
 
 type GetFriendDetailReq struct {
@@ -70,6 +90,7 @@ type GetUnreadNotificationsReq struct {
 
 type GetUploadUrlRequest struct {
 	FileName string `form:"fileName"`
+	FileSize int64  `form:"fileSize,optional"`
 }
 
 type GetUserGroupsReq struct {
@@ -289,6 +310,7 @@ type SearchUserReq struct {
 
 type SendCaptchaReq struct {
 	Account string `form:"account"`
+	Purpose string `form:"purpose,optional"`
 }
 
 type SendFriendRequestReq struct {
@@ -302,7 +324,8 @@ type SessionIdPathReq struct {
 }
 
 type TokenResponse struct {
-	Token string `json:"token"`
+	Token        string `json:"token"`
+	RefreshToken string `json:"refreshToken"`
 }
 
 type UpdateAvatarRequest struct {
@@ -350,4 +373,6 @@ type UserUpdateRequest struct {
 	Password        string `json:"password"`
 	ConfirmPassword string `json:"confirmPassword"`
 	Code            string `json:"code"`
+	OldPassword     string `json:"oldPassword,optional"`
+	NewPassword     string `json:"newPassword,optional"`
 }

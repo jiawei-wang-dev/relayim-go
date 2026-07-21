@@ -8,6 +8,7 @@ info (
 
 type SendCaptchaReq {
 	Account string `form:"account"`
+	Purpose string `form:"purpose,optional"`
 }
 
 type LoginPasswordRequest {
@@ -64,10 +65,13 @@ type UserUpdateRequest {
 	Password        string `json:"password"`
 	ConfirmPassword string `json:"confirmPassword"`
 	Code            string `json:"code"`
+	OldPassword     string `json:"oldPassword,optional"`
+	NewPassword     string `json:"newPassword,optional"`
 }
 
 type GetUploadUrlRequest {
 	FileName string `form:"fileName"`
+	FileSize int64  `form:"fileSize,optional"`
 }
 
 type UploadUrlResponse {
@@ -86,6 +90,8 @@ type GetBalanceDetailRequest {
 	UserId   int64 `path:"userId"`
 	PageNum  int32 `form:"pageNum,default=1"`
 	PageSize int32 `form:"pageSize,default=20,range=[1:100]"`
+	BeforeCreatedTime string `form:"beforeCreatedTime,optional"`
+	BeforeBalanceLogId int64 `form:"beforeBalanceLogId,optional"`
 }
 
 type RefreshTokenRequest {
@@ -93,7 +99,26 @@ type RefreshTokenRequest {
 }
 
 type TokenResponse {
-	Token string `json:"token"`
+	Token        string `json:"token"`
+	RefreshToken string `json:"refreshToken"`
+}
+
+type BalanceResponse {
+	Balance int64 `json:"balance"`
+}
+
+type BalanceLogVO {
+	BalanceLogId int64  `json:"balanceLogId"`
+	Amount       int64  `json:"amount"`
+	Type         int64  `json:"type"`
+	RelatedId    int64  `json:"relatedId"`
+	CreatedTime  string `json:"createdTime"`
+}
+
+type BalanceDetailResponse {
+	Items                 []BalanceLogVO `json:"items"`
+	NextBeforeCreatedTime string         `json:"nextBeforeCreatedTime"`
+	NextBeforeBalanceLogId int64         `json:"nextBeforeBalanceLogId"`
 }
 
 type SearchUserReq {
@@ -421,13 +446,13 @@ service relayim-api {
 	post /update/avatar (UpdateAvatarRequest)
 
 	@handler getUserBalance
-	get /balance/:userId (UserIdPathRequest)
+	get /balance/:userId (UserIdPathRequest) returns (BalanceResponse)
 
 	@handler getBalanceDetail
-	get /balanceDetail/:userId (GetBalanceDetailRequest)
+	get /balanceDetail/:userId (GetBalanceDetailRequest) returns (BalanceDetailResponse)
 
 	@handler refreshToken
-	post /auth/refresh (RefreshTokenRequest) returns (string)
+	post /auth/refresh (RefreshTokenRequest) returns (TokenResponse)
 }
 
 @server (

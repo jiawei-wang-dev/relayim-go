@@ -1,0 +1,128 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/jiawei-wang-dev/relayim-go/common/auth"
+	"github.com/jiawei-wang-dev/relayim-go/common/discovery"
+	register "github.com/jiawei-wang-dev/relayim-go/common/etcd"
+	"github.com/jiawei-wang-dev/relayim-go/common/idgen"
+	"github.com/jiawei-wang-dev/relayim-go/common/logsafe"
+	"github.com/jiawei-wang-dev/relayim-go/common/verification"
+	userapi "github.com/jiawei-wang-dev/relayim-go/service/user/api"
+	userconfig "github.com/jiawei-wang-dev/relayim-go/service/user/config"
+	"github.com/jiawei-wang-dev/relayim-go/service/user/model"
+	userservice "github.com/jiawei-wang-dev/relayim-go/service/user/service"
+	"github.com/jiawei-wang-dev/relayim-go/service/user/storage"
+	redis "github.com/redis/go-redis/v9"
+	"github.com/zeromicro/go-zero/core/stores/sqlx"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx); err != nil {
+		logger := logsafe.New(os.Stderr, logsafe.Options{})
+		logger.Error(context.Background(), "user API stopped", logsafe.Field{Key: "error_type", Value: logsafe.SafeErrorType(err)})
+		os.Exit(1)
+	}
+}
+func run(ctx context.Context) error {
+	config, err := userconfig.Load()
+	if err != nil {
+		return err
+	}
+	logger := logsafe.New(os.Stdout, logsafe.Options{Secrets: []string{config.RedisPassword, config.JWT.SigningKey, config.IdentitySecret, config.MinIO.AccessKey, config.MinIO.SecretKey, config.Verification.HashPepper, config.VerificationWebhookToken}})
+	redisClient := redis.NewUniversalClient(&redis.UniversalOptions{Addrs: []string{config.RedisAddr}, Password: config.RedisPassword, DB: config.RedisDB})
+	defer redisClient.Close()
+	checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err = redisClient.Ping(checkCtx).Err(); err != nil {
+		return errors.New("Redis dependency initialization failed")
+	}
+	keys, _ := auth.NewKeyBuilder(config.RedisNamespace)
+	sessions, _ := auth.NewRedisStore(redisClient, keys)
+	loginLimiter, _ := auth.NewRedisLoginLimiter(redisClient, keys, config.LoginFailureLimit, config.LoginFailureWindow)
+	verificationKeys, _ := verification.NewRedisKeyBuilder(config.RedisNamespace)
+	verificationStore, _ := verification.NewRedisStore(redisClient, verificationKeys)
+	var sender verification.Sender
+	if config.Environment == "test" {
+		sender, err = verification.NewFileSender(config.VerificationDeliveryFile)
+	} else {
+		sender, err = verification.NewWebhookSender(config.VerificationWebhookURL, config.VerificationWebhookToken, 5*time.Second)
+	}
+	if err != nil {
+		return err
+	}
+	verificationService, _ := verification.NewService(config.Verification, verificationStore, sender)
+	tokenManager, _ := auth.NewManager(config.JWT)
+	signer, _ := auth.NewIdentitySigner(config.IdentitySecret, time.Minute)
+	generator, err := idgen.New(config.Snowflake)
+	if err != nil {
+		return err
+	}
+	repository, err := model.NewStore(sqlx.NewMysql(config.MySQLDSN))
+	if err != nil {
+		return err
+	}
+	if err = repository.Ping(checkCtx); err != nil {
+		return errors.New("MySQL dependency initialization failed")
+	}
+	minioClient, err := storage.NewMinIO(config.MinIO)
+	if err != nil {
+		return err
+	}
+	if err = minioClient.Ping(checkCtx); err != nil {
+		return errors.New("MinIO dependency initialization failed")
+	}
+	if err = minioClient.EnsureBucket(checkCtx, config.MinIO.Bucket); err != nil {
+		return errors.New("MinIO bucket initialization failed")
+	}
+	avatars, _ := storage.NewService(config.MinIO, minioClient)
+	source, err := discovery.NewEtcdSource(config.EtcdEndpoints, 5*time.Second)
+	if err != nil {
+		return err
+	}
+	resolver, err := discovery.NewResolver(ctx, "/relayim/services/realtime", source)
+	if err != nil {
+		return err
+	}
+	defer resolver.Close()
+	locator, _ := userservice.NewDiscoveryRealtimeLocator(resolver)
+	service, err := userservice.New(userservice.Options{Repository: repository, Passwords: config.Password, Tokens: tokenManager, Sessions: sessions, Verification: verificationService, LoginLimiter: loginLimiter, IDs: generator, Avatars: avatars, Realtime: locator, AccessTTL: config.JWT.AccessTTL, RefreshTTL: config.JWT.RefreshTTL, SingleLogin: config.JWT.SingleLogin})
+	if err != nil {
+		return err
+	}
+	handler, err := userapi.NewHandler(service, signer)
+	if err != nil {
+		return err
+	}
+	registrar, err := register.RegisterService(ctx, register.RegisterOptions{Endpoints: config.EtcdEndpoints, ServiceKey: "/relayim/services/user-api", AdvertiseAddr: config.AdvertiseAddr, LeaseTTL: 10 * time.Second, DialTimeout: 5 * time.Second, ShutdownTimeout: config.ShutdownTimeout})
+	if err != nil {
+		return err
+	}
+	defer registrar.Close()
+	server := &http.Server{Addr: config.ListenAddr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
+	serveErrors := make(chan error, 1)
+	go func() { serveErrors <- server.ListenAndServe() }()
+	logger.Info(ctx, "RelayIM User API started", logsafe.Field{Key: "address", Value: config.ListenAddr})
+	select {
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), config.ShutdownTimeout)
+		defer cancel()
+		return server.Shutdown(shutdownCtx)
+	case err = <-serveErrors:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case err = <-registrar.Errors():
+		return err
+	}
+}
