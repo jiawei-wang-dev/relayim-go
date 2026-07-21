@@ -19,6 +19,7 @@ import (
 	userconfig "github.com/jiawei-wang-dev/relayim-go/service/user/config"
 	"github.com/jiawei-wang-dev/relayim-go/service/user/model"
 	userservice "github.com/jiawei-wang-dev/relayim-go/service/user/service"
+	"github.com/jiawei-wang-dev/relayim-go/service/user/social"
 	"github.com/jiawei-wang-dev/relayim-go/service/user/storage"
 	redis "github.com/redis/go-redis/v9"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
@@ -67,7 +68,8 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	repository, err := model.NewStore(sqlx.NewMysql(config.MySQLDSN))
+	mysqlConn := sqlx.NewMysql(config.MySQLDSN)
+	repository, err := model.NewStore(mysqlConn)
 	if err != nil {
 		return err
 	}
@@ -99,7 +101,19 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	handler, err := userapi.NewHandler(service, signer)
+	socialStore, err := social.NewSocialStore(mysqlConn)
+	if err != nil {
+		return err
+	}
+	friendCache, err := social.NewRedisFriendStatusCache(redisClient, config.RedisNamespace)
+	if err != nil {
+		return err
+	}
+	socialService, err := social.NewService(socialStore, generator, friendCache)
+	if err != nil {
+		return err
+	}
+	handler, err := userapi.NewHandlerWithSocial(service, socialService, signer)
 	if err != nil {
 		return err
 	}

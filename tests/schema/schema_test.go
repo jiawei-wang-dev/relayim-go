@@ -16,7 +16,7 @@ func TestDomainMigrationDefinesRequiredTablesAndIndexes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(migrations) != 2 || migrations[0].Version != 1 || migrations[1].Version != 2 {
+	if len(migrations) != 3 || migrations[0].Version != 1 || migrations[1].Version != 2 || migrations[2].Version != 3 {
 		t.Fatalf("migration order mismatch: %#v", migrations)
 	}
 	schema := migrations[1].SQL
@@ -42,6 +42,10 @@ func TestDomainMigrationDefinesRequiredTablesAndIndexes(t *testing.T) {
 	}
 	if strings.Contains(schema, "consumer_dedup") {
 		t.Fatal("consumer_dedup must not be added without a missing natural idempotency key")
+	}
+	socialSchema := migrations[2].SQL
+	for _, required := range []string{"CREATE TABLE IF NOT EXISTS `single_session_pair`", "PRIMARY KEY (`user_low_id`, `user_high_id`)", "UNIQUE KEY `uk_single_session_pair_session` (`session_id`)", "CHECK (`user_low_id` < `user_high_id`)"} {
+		assertContains(t, socialSchema, required)
 	}
 }
 

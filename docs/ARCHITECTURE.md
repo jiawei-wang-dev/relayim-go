@@ -85,6 +85,16 @@ API/Proto definition
 - Cross-model transactions obtain one `sqlx.Session` through `txctx`.
 - Stable events live under `common/event`; Redis keys live behind centralized builders.
 
+## Phase-4 social boundary
+
+Contact and Group HTTP traffic is owned by User API; User RPC is a separate
+go-zero zrpc process over the same MySQL truth. Friend acceptance is one local
+transaction across application, two directed friend rows, the single-session
+pair, session membership, and durable notification. `single_session_pair`
+provides the unordered-pair uniqueness that `session` plus `user_session` alone
+cannot express. Group lists and RPC batches use JOIN/IN aggregation rather than
+per-row queries. See `SOCIAL_MODEL.md` and `USER_RPC.md`.
+
 ## Authentication and identity
 
 1. Login verifies bcrypt/Argon2 password or a replaceable verification-code adapter.

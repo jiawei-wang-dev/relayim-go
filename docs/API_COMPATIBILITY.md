@@ -45,3 +45,15 @@ The Proto wire package remains `user`, existing field numbers are retained, and
 `BatchGetUserInfos`, `GetUserSessionRole`, `ValidateSingleMessage`, and
 `ValidateGroupMessage`. The generated zrpc server returns gRPC `Unimplemented`
 until phase 4; it does not panic or fabricate an allowed result.
+
+## Phase-4 implementation
+
+All ten Contact and seven Group routes are now served by the User API and routed
+through Gateway authentication. Their methods, paths, and legacy request fields
+remain unchanged. Trusted identity overrides legacy identity hints. The six RPC
+methods are implemented by the runtime `relayim-user-rpc` server; generated
+contract artifacts remain regeneration-safe and are not the runtime server.
+
+`ValidateSingleMessage` adds reject code 91008 for a mismatched single-session
+ID. This is a security correction: a valid friendship cannot authorize sending
+into an unrelated session.

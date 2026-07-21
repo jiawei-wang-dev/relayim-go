@@ -18,6 +18,8 @@ Run with `RELAYIM_MYSQL_DSN` set locally:
 Phase 1 creates only infrastructure metadata. Phase 2 adds the eleven preserved
 domain tables plus the reliability-specific `outbox_event` and
 `dead_letter_event` tables in `000002_create_domain_schema.up.sql`.
+Migration 3 adds the database-enforced ordered pair used to guarantee one
+single-chat session per two users.
 
 The matching down migration is intentionally destructive and is provided only
 for disposable development/test databases. Production rollback is forward-only:

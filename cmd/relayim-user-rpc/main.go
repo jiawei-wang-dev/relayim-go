@@ -1,0 +1,99 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	register "github.com/jiawei-wang-dev/relayim-go/common/etcd"
+	"github.com/jiawei-wang-dev/relayim-go/common/idgen"
+	"github.com/jiawei-wang-dev/relayim-go/common/logsafe"
+	userrpc "github.com/jiawei-wang-dev/relayim-go/service/user/rpc"
+	rpcconfig "github.com/jiawei-wang-dev/relayim-go/service/user/rpc/config"
+	"github.com/jiawei-wang-dev/relayim-go/service/user/rpc/pb"
+	"github.com/jiawei-wang-dev/relayim-go/service/user/social"
+	redis "github.com/redis/go-redis/v9"
+	"github.com/zeromicro/go-zero/core/proc"
+	coreservice "github.com/zeromicro/go-zero/core/service"
+	"github.com/zeromicro/go-zero/core/stores/sqlx"
+	"github.com/zeromicro/go-zero/zrpc"
+	"google.golang.org/grpc"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx); err != nil {
+		logsafe.New(os.Stderr, logsafe.Options{}).Error(context.Background(), "user RPC stopped", logsafe.Field{Key: "error_type", Value: logsafe.SafeErrorType(err)})
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context) error {
+	config, err := rpcconfig.Load()
+	if err != nil {
+		return err
+	}
+	redisClient := redis.NewUniversalClient(&redis.UniversalOptions{Addrs: []string{config.RedisAddr}, Password: config.RedisPassword, DB: config.RedisDB})
+	defer redisClient.Close()
+	checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err = redisClient.Ping(checkCtx).Err(); err != nil {
+		return errors.New("user RPC Redis dependency initialization failed")
+	}
+	conn := sqlx.NewMysql(config.MySQLDSN)
+	db, err := conn.RawDB()
+	if err != nil {
+		return errors.New("user RPC MySQL dependency initialization failed")
+	}
+	if err = db.PingContext(checkCtx); err != nil {
+		return errors.New("user RPC MySQL dependency initialization failed")
+	}
+	store, err := social.NewSocialStore(conn)
+	if err != nil {
+		return err
+	}
+	generator, err := idgen.New(config.Snowflake)
+	if err != nil {
+		return err
+	}
+	cache, err := social.NewRedisFriendStatusCache(redisClient, config.RedisNamespace)
+	if err != nil {
+		return err
+	}
+	socialService, err := social.NewService(store, generator, cache)
+	if err != nil {
+		return err
+	}
+	server, err := userrpc.NewServer(socialService)
+	if err != nil {
+		return err
+	}
+	registrar, err := register.RegisterService(ctx, register.RegisterOptions{Endpoints: config.EtcdEndpoints, ServiceKey: "/relayim/rpc/user", AdvertiseAddr: config.AdvertiseAddr, LeaseTTL: 10 * time.Second, DialTimeout: 5 * time.Second, ShutdownTimeout: config.ShutdownTimeout})
+	if err != nil {
+		return err
+	}
+	defer registrar.Close()
+	rpcServer, err := zrpc.NewServer(zrpc.RpcServerConf{ServiceConf: coreservice.ServiceConf{Name: "relayim-user-rpc"}, ListenOn: config.ListenAddr, Health: true, Timeout: 5000}, func(grpcServer *grpc.Server) {
+		pb.RegisterUserRpcServer(grpcServer, server)
+	})
+	if err != nil {
+		return err
+	}
+	proc.SetTimeToForceQuit(config.ShutdownTimeout)
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			proc.Shutdown()
+		case <-done:
+		}
+	}()
+	defer close(done)
+	logsafe.New(os.Stdout, logsafe.Options{Secrets: []string{config.RedisPassword}}).Info(ctx, "RelayIM User RPC started", logsafe.Field{Key: "address", Value: config.ListenAddr})
+	rpcServer.Start()
+	return nil
+}

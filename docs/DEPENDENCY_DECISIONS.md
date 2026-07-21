@@ -132,3 +132,10 @@ Phase-3 Compose adds fixed `redis:7.4.2-alpine` and
 `minio/minio:RELEASE.2025-04-22T22-12-26Z` images. They cover only the
 authentication, verification, discovery, and avatar-storage acceptance scope;
 the complete business stack remains phase 9.
+
+## Phase-4 dependency result
+
+Phase 4 adds no Go module or container dependency. The User RPC runtime uses the
+already pinned go-zero zrpc/gRPC stack, and social validation uses the existing
+go-redis client. `GOTOOLCHAIN=local` tidy, verify, test, vet, race, generation,
+and live E2E checks therefore validate the unchanged Go 1.24 dependency graph.

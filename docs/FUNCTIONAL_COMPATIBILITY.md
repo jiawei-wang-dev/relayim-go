@@ -91,3 +91,14 @@ Status terms:
   race coverage.
 - No robot user, AI session/route, WebSocket, messaging, Offline, Canal,
   RedPacket, friend, or group behavior was introduced.
+
+## Phase-4 evidence
+
+- All ten Contact and seven Group routes run behind trusted Gateway identity;
+  spoofed legacy identity values are rejected.
+- Friend acceptance is one transaction and one ordered-pair single session;
+  repeated acceptance is idempotent and rollback tests cover injected failure.
+- Group role checks and batch JOIN/IN reads close the authorization and N+1
+  defects without changing public paths or fields.
+- The six `user.UserRpc` methods are implemented by the runtime zrpc server and
+  exercised against live MySQL in `scripts/e2e_phase4.sh`.

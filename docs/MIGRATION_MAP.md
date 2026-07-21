@@ -11,7 +11,7 @@
 | etcd `/services/offline.api` | `/relayim/services/offline.api` (provisional) | Same |
 | etcd `/services/redpacket.api` | `/relayim/services/redpacket.api` (provisional) | Same |
 | etcd `/services/realtimeservice` | `/relayim/services/realtime` (provisional) | Clear naming and namespace |
-| RPC key `user.rpc` | `/relayim/rpc/user` (provisional) | Consistent namespaced discovery |
+| RPC key `user.rpc` | `/relayim/rpc/user` | Consistent namespaced discovery; finalized in phase 4 |
 | Hard-coded old MinIO/avatar URL | Configured RelayIM public object URL | Remove old brand and infrastructure coupling |
 
 Discovery names marked provisional are internal and will be finalized with the phase-1 configuration schema.
@@ -64,6 +64,7 @@ Generated Go files will be recreated by goctl/protoc; reference generated files 
 | Missing `outbox_event` | Add with `(status,next_retry_at)` scheduling index |
 | Missing dead-letter storage | Add `dead_letter_event` or equivalent |
 | Missing consumer dedup | Add only where a natural business unique key is insufficient |
+| Single session pair implicit in membership | Add `single_session_pair` ordered-pair uniqueness barrier |
 
 All monetary values remain `int64` cents. Core timestamps are UTC.
 

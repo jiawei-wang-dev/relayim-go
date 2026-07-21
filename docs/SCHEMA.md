@@ -2,8 +2,9 @@
 
 ## Source and execution
 
-`migrations/000002_create_domain_schema.up.sql` is the only domain-schema
-source. The runner splits ordinary MySQL DDL without enabling the driver's
+Ordered immutable migrations are the domain-schema source. Migration 2 creates
+the baseline domain tables and migration 3 adds the phase-4 single-session
+invariant. The runner splits ordinary MySQL DDL without enabling the driver's
 `multiStatements` option, serializes runners with an advisory lock, and records
 checksums. Applied migration files must never be edited.
 
@@ -27,6 +28,7 @@ UTC. JSON is used only for typed event/notification payloads, never for money.
 | `red_packet_receive` | Settled claims | unique `(red_packet_id,receiver_id)`; packet/time and receiver/time indexes |
 | `outbox_event` | Transactional cross-system work | schedule, aggregate, and event/time indexes |
 | `dead_letter_event` | Redacted permanent-failure metadata | payload SHA-256 digest only; event/source/type indexes |
+| `single_session_pair` | One single-chat session per unordered user pair | PK ordered `(user_low_id,user_high_id)`; unique `session_id` |
 
 No generic `consumer_dedup` table is created in phase 2. Existing domains have
 natural unique barriers. A later consumer may add one only after documenting
@@ -50,6 +52,10 @@ cursor backward. Reads use `(session_id,created_time,message_id)`.
 
 Dead letters store a digest, classification, static safe message, and routing
 metadata—not raw payload. Model validation rejects credential-like error text.
+
+The single-session pair stores users in ascending order and rejects equal or
+reversed IDs. Concurrent friend acceptance relies on this database key and
+reuses the winning session instead of racing on an application pre-check.
 
 ## Rollback policy
 

@@ -8,7 +8,7 @@
 | 1 — Repository/shared foundation | Complete | Go 1.24.10 module, shared infrastructure, migrations, pinned foundation Compose, tests |
 | 2 — Schema/API/RPC contracts | Complete | MySQL 8.0 schema, 42+ACK HTTP routes, six User RPCs, generated boundaries, Model contracts, and tests |
 | 3 — User auth and Gateway | Complete | 13 User routes, bcrypt/JWT/rotating sessions, Gateway auth/discovery/proxy, verification provider, and MinIO avatar boundary |
-| 4 — Friends/groups/sessions/User RPC | Not started | — |
+| 4 — Friends/groups/sessions/User RPC | Complete | 17 social routes, directed friend state, unique single sessions, group roles/batches, six runtime RPCs |
 | 5 — Realtime WS lifecycle | Not started | — |
 | 6 — Canonical messages/multi-node routing | Not started | — |
 | 7 — Offline/Canal/hot-cold/ACK | Not started | — |
@@ -191,6 +191,47 @@
   balance, avatar presign, graceful shutdown, log scan, and automatic cleanup.
 - Credential/reference/archive scans and `git diff --check` pass.
 
-## Next: phase 4
+## Phase 4 — Friends, groups, sessions, and User RPC
 
-Not started. Stop after the phase-3 commit and wait for explicit instruction.
+### Implemented
+
+- Routed all ten Contact and seven Group endpoints through authenticated User
+  API; legacy identity fields cannot override the signed Gateway actor.
+- Added conditional/idempotent friend applications, one-transaction acceptance,
+  directed delete/block/unblock semantics, Redis validation cache and explicit
+  two-direction invalidation.
+- Added migration 3 with an ordered pair primary key and unique session key, so
+  concurrent or repeated acceptance produces one effective single session and
+  two active `user_session` rows.
+- Added owner/admin/member group authorization, transactional create/invite/
+  kick/exit, batch member/profile lookup, and grouped user-list assembly without
+  per-group queries.
+- Added the real `relayim-user-rpc` zrpc process implementing all six preserved
+  methods with stable validation denials and non-leaking dependency errors.
+- Added social/RPC docs, public configuration, Make targets, schema assertions,
+  transaction/query-count/RPC tests, and `scripts/e2e_phase4.sh`.
+
+### Verification
+
+- Unit/model tests prove acceptance commit, rollback, idempotent session reuse,
+  cache invalidation, role/identity denial, and one-query batch assembly.
+- The fresh pinned MySQL/Redis/etcd/MinIO E2E registers three users, accepts a
+  friend twice, verifies one pair/two memberships/one notification, exercises
+  group authorization and membership, invokes all six RPCs, and checks clean
+  shutdown plus secret-safe logs.
+- `make generate` repeatability, local-toolchain tidy/verify/test/vet/race,
+  migration integration, public-repository scan, and diff checks are phase-gate
+  requirements recorded at commit time.
+
+### Risks carried forward
+
+- Durable social notifications are written now; phase 7 starts their consumer
+  and read APIs. Online notification delivery begins with the message pipeline.
+- Runtime User RPC is separate from regeneration-only goctl contract output;
+  generation remains deterministic and cannot overwrite the runtime server.
+- Full multi-service Compose packaging remains phase 9.
+
+## Next: phase 5
+
+Authenticated Realtime WebSocket connection lifecycle only; no message routing
+or persistence is started until its owning later phase.

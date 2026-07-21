@@ -71,6 +71,14 @@ func TestRegisterServiceLifecycle(t *testing.T) {
 	testutil.Equal(t, 1, client.closed)
 }
 
+func TestRPCNamespaceIsAccepted(t *testing.T) {
+	options := validRegisterOptions()
+	options.ServiceKey = "/relayim/rpc/user"
+	if err := options.Validate(); err != nil {
+		t.Fatalf("RPC service key rejected: %v", err)
+	}
+}
+
 func TestRegisterServiceReturnsInitializationError(t *testing.T) {
 	wantErr := errors.New("TLS material is invalid")
 	registrar, err := RegisterServiceWithFactory(context.Background(), validRegisterOptions(), func(clientv3.Config) (leaseClient, error) {

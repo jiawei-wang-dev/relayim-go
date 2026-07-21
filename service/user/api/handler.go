@@ -1,20 +1,24 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jiawei-wang-dev/relayim-go/common/auth"
 	appcommon "github.com/jiawei-wang-dev/relayim-go/common/common"
 	"github.com/jiawei-wang-dev/relayim-go/common/verification"
 	userservice "github.com/jiawei-wang-dev/relayim-go/service/user/service"
+	"github.com/jiawei-wang-dev/relayim-go/service/user/social"
 )
 
 type Handler struct {
 	service *userservice.Service
+	social  *social.Service
 	signer  *auth.IdentitySigner
 }
 
@@ -22,24 +26,73 @@ func NewHandler(service *userservice.Service, signer *auth.IdentitySigner) (http
 	if service == nil || signer == nil {
 		return nil, errors.New("user API dependencies are required")
 	}
-	handler := &Handler{service, signer}
+	handler := &Handler{service: service, signer: signer}
+	return handler.routes(), nil
+}
+
+func NewHandlerWithSocial(service *userservice.Service, socialService *social.Service, signer *auth.IdentitySigner) (http.Handler, error) {
+	if service == nil || socialService == nil || signer == nil {
+		return nil, errors.New("user API and social dependencies are required")
+	}
+	return (&Handler{service: service, social: socialService, signer: signer}).routes(), nil
+}
+
+func (h *Handler) routes() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", handler.health)
-	mux.HandleFunc("GET /readyz", handler.health)
-	mux.HandleFunc("GET /api/user/sendCaptcha", handler.sendCaptcha)
-	mux.HandleFunc("POST /api/user/loginPassword", handler.loginPassword)
-	mux.HandleFunc("POST /api/user/loginCode", handler.loginCode)
-	mux.HandleFunc("POST /api/user/register", handler.register)
-	mux.HandleFunc("POST /api/user/auth/refresh", handler.refresh)
-	mux.Handle("POST /api/user/logout", handler.protected(http.HandlerFunc(handler.logout)))
-	mux.Handle("GET /api/user/getUserInfo", handler.protected(http.HandlerFunc(handler.getUserInfo)))
-	mux.Handle("POST /api/user/updatePassword", handler.protected(http.HandlerFunc(handler.updatePassword)))
-	mux.Handle("GET /api/user/refresh/uri", handler.protected(http.HandlerFunc(handler.refreshURI)))
-	mux.Handle("GET /api/user/uploadUrl", handler.protected(http.HandlerFunc(handler.uploadURL)))
-	mux.Handle("POST /api/user/update/avatar", handler.protected(http.HandlerFunc(handler.updateAvatar)))
-	mux.Handle("GET /api/user/balance/{userId}", handler.protected(http.HandlerFunc(handler.balance)))
-	mux.Handle("GET /api/user/balanceDetail/{userId}", handler.protected(http.HandlerFunc(handler.balanceDetail)))
-	return mux, nil
+	mux.HandleFunc("GET /healthz", h.health)
+	mux.HandleFunc("GET /readyz", h.health)
+	mux.HandleFunc("GET /api/user/sendCaptcha", h.sendCaptcha)
+	mux.HandleFunc("POST /api/user/loginPassword", h.loginPassword)
+	mux.HandleFunc("POST /api/user/loginCode", h.loginCode)
+	mux.HandleFunc("POST /api/user/register", h.register)
+	mux.HandleFunc("POST /api/user/auth/refresh", h.refresh)
+	mux.Handle("POST /api/user/logout", h.protected(http.HandlerFunc(h.logout)))
+	mux.Handle("GET /api/user/getUserInfo", h.protected(http.HandlerFunc(h.getUserInfo)))
+	mux.Handle("POST /api/user/updatePassword", h.protected(http.HandlerFunc(h.updatePassword)))
+	mux.Handle("GET /api/user/refresh/uri", h.protected(http.HandlerFunc(h.refreshURI)))
+	mux.Handle("GET /api/user/uploadUrl", h.protected(http.HandlerFunc(h.uploadURL)))
+	mux.Handle("POST /api/user/update/avatar", h.protected(http.HandlerFunc(h.updateAvatar)))
+	mux.Handle("GET /api/user/balance/{userId}", h.protected(http.HandlerFunc(h.balance)))
+	mux.Handle("GET /api/user/balanceDetail/{userId}", h.protected(http.HandlerFunc(h.balanceDetail)))
+	if h.social != nil {
+		h.registerSocialRoutes(mux)
+	}
+	return mux
+}
+
+func (h *Handler) registerSocialRoutes(mux *http.ServeMux) {
+	mux.Handle("GET /api/contact/{userId}/user/search", h.protected(http.HandlerFunc(h.searchUser)))
+	mux.Handle("GET /api/contact/{userId}/friend", h.protected(http.HandlerFunc(h.getFriends)))
+	mux.Handle("POST /api/contact/{userId}/friend/{receiveuserId}", h.protected(http.HandlerFunc(h.sendFriendRequest)))
+	mux.Handle("GET /api/contact/{userId}/apply", h.protected(http.HandlerFunc(h.getApplyList)))
+	mux.Handle("GET /api/contact/{userId}/applyCount", h.protected(http.HandlerFunc(h.getUnreadApplyCount)))
+	mux.Handle("DELETE /api/contact/{userId}/friend/{receiveuserId}", h.protected(http.HandlerFunc(h.deleteFriend)))
+	mux.Handle("POST /api/contact/{userId}/block/{receiveuserId}", h.protected(http.HandlerFunc(h.blockFriend)))
+	mux.Handle("DELETE /api/contact/{userId}/block/{receiveuserId}", h.protected(http.HandlerFunc(h.unblockFriend)))
+	mux.Handle("POST /api/contact/{userId}/application/{status}", h.protected(http.HandlerFunc(h.modifyFriendApplicationStatus)))
+	mux.Handle("GET /api/contact/{userId}/friend/{friendId}", h.protected(http.HandlerFunc(h.getFriendDetail)))
+	mux.Handle("POST /api/group", h.protected(http.HandlerFunc(h.createGroup)))
+	mux.Handle("POST /api/group/invite", h.protected(http.HandlerFunc(h.inviteGroup)))
+	mux.Handle("POST /api/group/kick", h.protected(http.HandlerFunc(h.kickGroupMembers)))
+	mux.Handle("POST /api/group/exit", h.protected(http.HandlerFunc(h.exitGroup)))
+	mux.Handle("GET /api/group/{tail...}", h.protected(http.HandlerFunc(h.dispatchGroupRead)))
+}
+
+func (h *Handler) dispatchGroupRead(writer http.ResponseWriter, request *http.Request) {
+	parts := strings.Split(strings.Trim(request.PathValue("tail"), "/"), "/")
+	switch {
+	case len(parts) == 2 && parts[0] == "user":
+		request.SetPathValue("userId", parts[1])
+		h.getUserGroups(writer, request)
+	case len(parts) == 2 && parts[1] == "members":
+		request.SetPathValue("sessionId", parts[0])
+		h.getGroupMembers(writer, request)
+	case len(parts) == 2 && parts[1] == "count":
+		request.SetPathValue("sessionId", parts[0])
+		h.getGroupMemberCount(writer, request)
+	default:
+		writeError(writer, appcommon.NewError(appcommon.NotFoundError))
+	}
 }
 
 func (h *Handler) protected(next http.Handler) http.Handler {
@@ -196,6 +249,285 @@ func (h *Handler) balanceDetail(writer http.ResponseWriter, request *http.Reques
 	beforeID, _ := strconv.ParseInt(request.URL.Query().Get("beforeBalanceLogId"), 10, 64)
 	value, err := h.service.BalanceLogs(request.Context(), identity.UserID, pathID, before, beforeID, limit)
 	respond(writer, value, err)
+}
+
+func (h *Handler) searchUser(writer http.ResponseWriter, request *http.Request) {
+	identity, _ := auth.GetIdentity(request.Context())
+	pathUserID, ok := parsePathID(writer, request, "userId")
+	if !ok {
+		return
+	}
+	value, err := h.social.SearchUser(request.Context(), identity.UserID, pathUserID, request.URL.Query().Get("keyword"))
+	respond(writer, value, err)
+}
+
+func (h *Handler) getFriends(writer http.ResponseWriter, request *http.Request) {
+	identity, _ := auth.GetIdentity(request.Context())
+	pathUserID, ok := parsePathID(writer, request, "userId")
+	if !ok {
+		return
+	}
+	page, size, ok := parsePage(writer, request)
+	if !ok {
+		return
+	}
+	value, err := h.social.Friends(request.Context(), identity.UserID, pathUserID, page, size, request.URL.Query().Get("key"))
+	respond(writer, value, err)
+}
+
+func (h *Handler) sendFriendRequest(writer http.ResponseWriter, request *http.Request) {
+	identity, _ := auth.GetIdentity(request.Context())
+	pathUserID, ok := parsePathID(writer, request, "userId")
+	if !ok {
+		return
+	}
+	receiverID, ok := parsePathID(writer, request, "receiveuserId")
+	if !ok {
+		return
+	}
+	var body struct {
+		Message string `json:"msg"`
+	}
+	if !decode(writer, request, &body) {
+		return
+	}
+	err := h.social.SendFriendRequest(request.Context(), identity.UserID, pathUserID, receiverID, body.Message)
+	respond(writer, err == nil, err)
+}
+
+func (h *Handler) getApplyList(writer http.ResponseWriter, request *http.Request) {
+	identity, _ := auth.GetIdentity(request.Context())
+	pathUserID, ok := parsePathID(writer, request, "userId")
+	if !ok {
+		return
+	}
+	page, size, ok := parsePage(writer, request)
+	if !ok {
+		return
+	}
+	value, err := h.social.Applications(request.Context(), identity.UserID, pathUserID, page, size)
+	respond(writer, value, err)
+}
+
+func (h *Handler) getUnreadApplyCount(writer http.ResponseWriter, request *http.Request) {
+	identity, _ := auth.GetIdentity(request.Context())
+	pathUserID, ok := parsePathID(writer, request, "userId")
+	if !ok {
+		return
+	}
+	value, err := h.social.UnreadApplicationCount(request.Context(), identity.UserID, pathUserID)
+	respond(writer, map[string]int64{"count": value}, err)
+}
+
+func (h *Handler) deleteFriend(writer http.ResponseWriter, request *http.Request) {
+	h.friendMutation(writer, request, h.social.DeleteFriend)
+}
+
+func (h *Handler) blockFriend(writer http.ResponseWriter, request *http.Request) {
+	h.friendMutation(writer, request, h.social.BlockFriend)
+}
+
+func (h *Handler) unblockFriend(writer http.ResponseWriter, request *http.Request) {
+	h.friendMutation(writer, request, h.social.UnblockFriend)
+}
+
+func (h *Handler) friendMutation(writer http.ResponseWriter, request *http.Request, mutate func(context.Context, int64, int64, int64) error) {
+	identity, _ := auth.GetIdentity(request.Context())
+	pathUserID, ok := parsePathID(writer, request, "userId")
+	if !ok {
+		return
+	}
+	friendID, ok := parsePathID(writer, request, "receiveuserId")
+	if !ok {
+		return
+	}
+	err := mutate(request.Context(), identity.UserID, pathUserID, friendID)
+	respond(writer, err == nil, err)
+}
+
+func (h *Handler) modifyFriendApplicationStatus(writer http.ResponseWriter, request *http.Request) {
+	identity, _ := auth.GetIdentity(request.Context())
+	pathUserID, ok := parsePathID(writer, request, "userId")
+	if !ok {
+		return
+	}
+	status, err := parseApplicationStatus(request.PathValue("status"))
+	if err != nil {
+		writeError(writer, appcommon.NewError(appcommon.InvalidParameter))
+		return
+	}
+	var body struct {
+		SenderIDs []string `json:"receiveuserIds"`
+	}
+	if !decode(writer, request, &body) {
+		return
+	}
+	ids := make([]int64, 0, len(body.SenderIDs))
+	for _, raw := range body.SenderIDs {
+		id, parseErr := strconv.ParseInt(raw, 10, 64)
+		if parseErr != nil || id <= 0 {
+			writeError(writer, appcommon.NewError(appcommon.InvalidParameter))
+			return
+		}
+		ids = append(ids, id)
+	}
+	value, err := h.social.DecideApplications(request.Context(), identity.UserID, pathUserID, ids, status)
+	respond(writer, value, err)
+}
+
+func (h *Handler) getFriendDetail(writer http.ResponseWriter, request *http.Request) {
+	identity, _ := auth.GetIdentity(request.Context())
+	pathUserID, ok := parsePathID(writer, request, "userId")
+	if !ok {
+		return
+	}
+	friendID, ok := parsePathID(writer, request, "friendId")
+	if !ok {
+		return
+	}
+	value, err := h.social.FriendDetail(request.Context(), identity.UserID, pathUserID, friendID)
+	respond(writer, value, err)
+}
+
+func (h *Handler) createGroup(writer http.ResponseWriter, request *http.Request) {
+	identity, _ := auth.GetIdentity(request.Context())
+	var body struct {
+		CreatorID int64   `json:"creatorId"`
+		MemberIDs []int64 `json:"memberIds"`
+	}
+	if !decode(writer, request, &body) {
+		return
+	}
+	value, err := h.social.CreateGroup(request.Context(), identity.UserID, body.CreatorID, body.MemberIDs)
+	respond(writer, value, err)
+}
+
+func (h *Handler) inviteGroup(writer http.ResponseWriter, request *http.Request) {
+	identity, _ := auth.GetIdentity(request.Context())
+	var body struct {
+		SessionID  int64   `json:"sessionId"`
+		InviterID  int64   `json:"inviterId"`
+		InviteeIDs []int64 `json:"inviteeIds"`
+	}
+	if !decode(writer, request, &body) {
+		return
+	}
+	success, failed, err := h.social.InviteGroup(request.Context(), identity.UserID, body.InviterID, body.SessionID, body.InviteeIDs)
+	respond(writer, map[string][]int64{"successIds": success, "failedIds": failed}, err)
+}
+
+func (h *Handler) kickGroupMembers(writer http.ResponseWriter, request *http.Request) {
+	identity, _ := auth.GetIdentity(request.Context())
+	var body struct {
+		SessionID  string  `json:"sessionId"`
+		OperatorID int64   `json:"operatorId"`
+		MemberIDs  []int64 `json:"memberIds"`
+	}
+	if !decode(writer, request, &body) {
+		return
+	}
+	sessionID, err := strconv.ParseInt(body.SessionID, 10, 64)
+	if err != nil || sessionID <= 0 {
+		writeError(writer, appcommon.NewError(appcommon.InvalidParameter))
+		return
+	}
+	items, err := h.social.KickGroup(request.Context(), identity.UserID, body.OperatorID, sessionID, body.MemberIDs)
+	stringsOut := make([]string, 0, len(items))
+	for _, item := range items {
+		stringsOut = append(stringsOut, strconv.FormatInt(item, 10))
+	}
+	respond(writer, map[string][]string{"successIds": stringsOut}, err)
+}
+
+func (h *Handler) exitGroup(writer http.ResponseWriter, request *http.Request) {
+	identity, _ := auth.GetIdentity(request.Context())
+	var body struct {
+		SessionID int64 `json:"sessionId"`
+		UserID    int64 `json:"userId"`
+	}
+	if !decode(writer, request, &body) {
+		return
+	}
+	err := h.social.ExitGroup(request.Context(), identity.UserID, body.UserID, body.SessionID)
+	respond(writer, err == nil, err)
+}
+
+func (h *Handler) getGroupMembers(writer http.ResponseWriter, request *http.Request) {
+	identity, _ := auth.GetIdentity(request.Context())
+	sessionID, ok := parsePathID(writer, request, "sessionId")
+	if !ok {
+		return
+	}
+	page, size, ok := parsePage(writer, request)
+	if !ok {
+		return
+	}
+	value, err := h.social.GroupMembers(request.Context(), identity.UserID, sessionID, page, size)
+	respond(writer, value, err)
+}
+
+func (h *Handler) getUserGroups(writer http.ResponseWriter, request *http.Request) {
+	identity, _ := auth.GetIdentity(request.Context())
+	pathUserID, ok := parsePathID(writer, request, "userId")
+	if !ok {
+		return
+	}
+	page, size, ok := parsePage(writer, request)
+	if !ok {
+		return
+	}
+	value, err := h.social.UserGroups(request.Context(), identity.UserID, pathUserID, page, size)
+	respond(writer, value, err)
+}
+
+func (h *Handler) getGroupMemberCount(writer http.ResponseWriter, request *http.Request) {
+	identity, _ := auth.GetIdentity(request.Context())
+	sessionID, ok := parsePathID(writer, request, "sessionId")
+	if !ok {
+		return
+	}
+	value, err := h.social.GroupMemberCount(request.Context(), identity.UserID, sessionID)
+	respond(writer, map[string]int64{"memberCount": value}, err)
+}
+
+func parsePathID(writer http.ResponseWriter, request *http.Request, name string) (int64, bool) {
+	value, err := strconv.ParseInt(request.PathValue(name), 10, 64)
+	if err != nil || value <= 0 {
+		writeError(writer, appcommon.NewError(appcommon.InvalidParameter))
+		return 0, false
+	}
+	return value, true
+}
+
+func parsePage(writer http.ResponseWriter, request *http.Request) (int, int, bool) {
+	page, size := 1, 20
+	var err error
+	if raw := request.URL.Query().Get("pageNum"); raw != "" {
+		page, err = strconv.Atoi(raw)
+	}
+	if err == nil {
+		if raw := request.URL.Query().Get("pageSize"); raw != "" {
+			size, err = strconv.Atoi(raw)
+		}
+	}
+	if err != nil || page < 1 || size < 1 || size > 100 {
+		writeError(writer, appcommon.NewError(appcommon.InvalidParameter))
+		return 0, 0, false
+	}
+	return page, size, true
+}
+
+func parseApplicationStatus(raw string) (int64, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1", "accept", "accepted":
+		return social.ApplicationAccepted, nil
+	case "2", "reject", "rejected":
+		return social.ApplicationRejected, nil
+	case "3", "read":
+		return social.ApplicationRead, nil
+	default:
+		return 0, errors.New("unsupported application status")
+	}
 }
 
 func decode(writer http.ResponseWriter, request *http.Request, target any) bool {

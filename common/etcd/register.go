@@ -30,8 +30,8 @@ func (o RegisterOptions) Validate() error {
 			return errors.New("etcd endpoint must not be blank")
 		}
 	}
-	if !strings.HasPrefix(o.ServiceKey, "/relayim/services/") {
-		return fmt.Errorf("etcd service key %q must start with /relayim/services/", o.ServiceKey)
+	if !strings.HasPrefix(o.ServiceKey, "/relayim/services/") && !strings.HasPrefix(o.ServiceKey, "/relayim/rpc/") {
+		return fmt.Errorf("etcd service key %q must start with /relayim/services/ or /relayim/rpc/", o.ServiceKey)
 	}
 	host, port, err := net.SplitHostPort(o.AdvertiseAddr)
 	if err != nil || host == "" || port == "" {

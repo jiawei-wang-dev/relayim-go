@@ -24,6 +24,14 @@ Every concurrently running instance must have a unique datacenter/worker pair.
 The implementation maps the pair to a Snowflake node ID as
 `datacenterID * 32 + workerID`.
 
+User RPC uses `RELAYIM_USER_RPC_LISTEN_ADDR`,
+`RELAYIM_USER_RPC_ADVERTISE_ADDR`, and the required independent
+`RELAYIM_USER_RPC_SNOWFLAKE_WORKER_ID` /
+`RELAYIM_USER_RPC_SNOWFLAKE_DATACENTER_ID` pair. It shares the configured
+MySQL, Redis namespace, and etcd endpoints, and registers at
+`/relayim/rpc/user`. The RPC pair must differ from every concurrently running
+ID-generating service even though the current RPC methods are read-only.
+
 ## Secret-safe logging
 
 The shared logger redacts fields whose names identify passwords, tokens,

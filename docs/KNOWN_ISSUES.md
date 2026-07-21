@@ -74,6 +74,15 @@ This register records defects confirmed from the reference source, the study doc
 | KI-038 | In progress | Auth, transaction, discovery, Gateway, verification, and object-boundary tests exist; later phases remain. |
 | KI-040 | Closed through phase 3 | All new source, config, headers, routes, and object paths use RelayIM names; no AI route exists. |
 
+## Phase-4 status update
+
+| ID | Status after phase 4 | Evidence / remaining work |
+|---|---|---|
+| KI-007 | Closed for social resources | Contact/Group mutations derive the actor from signed Gateway identity; legacy creator/inviter/operator/user fields cannot grant authority. |
+| KI-025 | Closed | User-group assembly uses one grouped JOIN; member/profile RPCs use ordered batch queries, with query-count regression tests and live E2E. |
+| KI-038 | In progress | Friend aggregate rollback/idempotency, directed block/cache invalidation, group authorization, RPC batching, schema constraints, and phase-4 E2E are covered. Later phases remain. |
+| KI-039 | Phase-4 closed | Ordered single-session pair, directed relationship, membership, role, and grouped-list indexes/queries are validated by migration and integration tests. |
+
 ## Resolution rules
 
 1. A row is closed only when its fix and regression test are committed.
