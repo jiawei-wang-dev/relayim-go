@@ -21,6 +21,9 @@ var (
 
 func TestHTTPRoutesPreserveBaselineAndAddACK(t *testing.T) {
 	routes := parseRoutes(t, repositoryPath(t, "api", "relayim.api"))
+	if len(routes) != 43 {
+		t.Fatalf("HTTP route count changed: got %d want 43", len(routes))
+	}
 	expected := []string{
 		"GET /api/user/sendCaptcha", "POST /api/user/loginPassword", "POST /api/user/loginCode",
 		"POST /api/user/register", "POST /api/user/logout", "GET /api/user/getUserInfo",
@@ -59,6 +62,9 @@ func TestUserRPCWireContract(t *testing.T) {
 	}
 	if service.FullName() != protoreflect.FullName("user.UserRpc") {
 		t.Fatalf("wire service name changed: %s", service.FullName())
+	}
+	if service.Methods().Len() != 6 {
+		t.Fatalf("RPC method count changed: got %d want 6", service.Methods().Len())
 	}
 	got := make([]string, 0, service.Methods().Len())
 	for index := 0; index < service.Methods().Len(); index++ {

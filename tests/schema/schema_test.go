@@ -11,6 +11,8 @@ import (
 	"github.com/jiawei-wang-dev/relayim-go/common/migrate"
 )
 
+var createTablePattern = regexp.MustCompile("CREATE TABLE IF NOT EXISTS `([^`]+)`")
+
 func TestDomainMigrationDefinesRequiredTablesAndIndexes(t *testing.T) {
 	migrations, err := migrate.LoadDirectory(repositoryPath(t, "migrations"))
 	if err != nil {
@@ -20,10 +22,18 @@ func TestDomainMigrationDefinesRequiredTablesAndIndexes(t *testing.T) {
 		t.Fatalf("migration order mismatch: %#v", migrations)
 	}
 	schema := migrations[1].SQL
-	for _, table := range []string{
+	expectedTables := []string{
 		"user", "user_balance", "balance_log", "apply_friend", "friend", "session", "user_session",
 		"message", "system_notification", "red_packet", "red_packet_receive", "outbox_event", "dead_letter_event",
-	} {
+	}
+	var actualTables []string
+	for _, match := range createTablePattern.FindAllStringSubmatch(schema, -1) {
+		actualTables = append(actualTables, match[1])
+	}
+	if strings.Join(actualTables, ",") != strings.Join(expectedTables, ",") {
+		t.Fatalf("domain tables changed: got %v want %v", actualTables, expectedTables)
+	}
+	for _, table := range expectedTables {
 		assertContains(t, schema, "CREATE TABLE IF NOT EXISTS `"+table+"`")
 	}
 	for _, index := range []string{

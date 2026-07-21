@@ -44,6 +44,9 @@ This register records defects confirmed from the reference source, the study doc
 | KI-038 | High | Quality | Reference has zero `_test.go` files, so concurrency, transaction, idempotency, and failure behavior are unverified. | Add the layered test suite phase by phase. | 1–10 |
 | KI-039 | Medium | Schema | `balance_log.idx_related_id` redundantly starts with the primary key, making related-ID lookup ineffective. Other required composite/idempotency indexes are missing. | Versioned migrations with purpose-built indexes and EXPLAIN checks. | 2/4 |
 | KI-040 | Medium | Brand/scope | Reference contains InfiniteChat names, hard-coded old avatar URL, and an incomplete AI service/Gateway route. | RelayIM naming only; omit AI service/route; retain only compatibility enum if useful. | 1–3 |
+| KI-041 | High | Deployment | The verified Compose topology uses standalone Redis and single-node infrastructure; it does not prove Redis Cluster slot safety or production HA. | Keep the supported topology explicit; require a designed hash-slot/key migration and replicated dependency plan before production. | Open |
+| KI-042 | Medium | Observability | Some process-local readiness checks cannot immediately reflect every already-established dependency failure. | Compose health combines service readiness with direct dependency probes; production requires external probes, metrics, and alerts. | Open |
+| KI-043 | High | Release/legal | The supplied reference snapshot has no verifiable license grant, so public redistribution clearance cannot be inferred. | Disclose architectural influence and require owner/legal provenance and license review before public release. | Open |
 
 ## Phase-1 status update
 
@@ -144,6 +147,26 @@ This register records defects confirmed from the reference source, the study doc
 | KI-001 | Closed in repository/deployment scope | Public examples contain placeholders only; runtime secrets are generated or environment-backed, `.env*` is ignored, Docker build context excludes local material, and source/image/log/reference scans pass. Any credential once exposed outside this repository still requires owner-side rotation. |
 | KI-035 | Closed | Pinned Canal runs in the complete Compose stack with a least-privilege replication account, health checks, restart, and post-restart cache catch-up verification. |
 | KI-038 | Closed for phases 1–9 | Full-system fresh-start and injected Kafka/Redis/MySQL/Canal/service restart tests cover the required critical paths; phase 10 still performs the independent final audit and release recommendation. |
+
+## Phase-10 final status
+
+All Critical and High defects KI-002 through KI-040 are closed where the target
+repository can close them, with code plus regression or E2E evidence. KI-001 is
+closed for repository/runtime handling, but rotation of credentials exposed by
+an external reference remains the original owner's action. KI-038 is closed for
+the rebuild after exact contract tests, full repository race, fresh full-system
+E2E, fault recovery, and final static/security scans.
+
+| ID | Final status | Impact | Current mitigation | Future plan |
+|---|---|---|---|---|
+| KI-001 external rotation | Open owner action | A credential exposed outside this repository may still be abused. | No reference value is copied; examples are placeholders and logs/scans are secret-safe. | Original owner rotates/revokes every exposed credential and audits its use. |
+| KI-041 | Open | Standalone dependency loss causes temporary unavailability; Redis Cluster may reject cross-slot scripts. | Scope is explicitly local/demo; retries, durable MySQL state, Pending recovery, and idempotency are tested. | Design hash tags and multi-key ownership, then validate replicated Redis/MySQL/Kafka/etcd/MinIO/Canal. |
+| KI-042 | Open | A narrow process readiness signal can lag an established-client outage. | Compose health performs direct dependency probes and E2E checks degradation/recovery. | Add scrape-ready dependency metrics, alerts, SLOs, and external synthetic checks. |
+| KI-043 | Open release blocker | Publishing without rights/provenance could create legal risk. | No license is invented; source influence and absence of a grant are documented. | Owner/legal review establishes provenance and adds an approved license/notice before distribution. |
+
+No remaining issue is described as solved merely because it has a design. The
+technical build is public-review ready; KI-043 prevents claiming legal release
+clearance.
 
 ## Resolution rules
 

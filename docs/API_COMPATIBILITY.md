@@ -1,9 +1,10 @@
 # RelayIM HTTP API compatibility
 
-The contract keeps all 42 non-AI reference routes and adds one reliability
-route, `POST /api/offline/messages/ack`. Generated handlers and Logic boundaries
-compile but return an explicit phase-2 not-implemented error. They never return
-fabricated success.
+The final contract keeps all 42 non-AI reference routes and adds one reliability
+route, `POST /api/offline/messages/ack`. All 43 routes are implemented by their
+owning User, Offline, or RedPacket service and are exposed only through the
+authenticated Gateway. Generated contract boundaries remain deterministic;
+runtime handlers return explicit errors and never fabricated success.
 
 | Area | Reference routes | RelayIM result |
 |---|---:|---|
@@ -22,7 +23,7 @@ asserted by `tests/contracts`.
 
 | Contract | Field | Requirement/default | Compatibility and implementation phase |
 |---|---|---|---|
-| Message/red-packet submission | `clientMessageId` | Optional in phase 2; non-empty when supplied | Old clients may omit it; phase 6 finalizes stable legacy idempotency behavior |
+| Message/red-packet submission | `clientMessageId` | Optional for legacy clients; non-empty when supplied | New message clients use it as a stable retry identity; legacy WS connections derive a connection-scoped ID |
 | Historical request | `beforeCreatedTime` + `beforeMessageId` | Optional pair | Preferred stable cursor; old `time` remains deprecated; phase 7 implements reads |
 | Offline request | `lastAckMessageId` | Optional, defaults to stored cursor | Phase 7 implements synchronization |
 | Offline request | `unreadOfflineCount` | Optional and deprecated | UI compatibility only; never an authoritative cursor |
@@ -49,8 +50,8 @@ composite cursor. No existing method or path was removed.
 The Proto wire package remains `user`, existing field numbers are retained, and
 `UserRpc` exposes exactly `GetGroupMemberIds`, `GetUserInfo`,
 `BatchGetUserInfos`, `GetUserSessionRole`, `ValidateSingleMessage`, and
-`ValidateGroupMessage`. The generated zrpc server returns gRPC `Unimplemented`
-until phase 4; it does not panic or fabricate an allowed result.
+`ValidateGroupMessage`. The runtime zrpc server implements all six methods;
+the regeneration-only scaffold remains separate and cannot overwrite it.
 
 ## Phase-4 implementation
 
@@ -63,3 +64,12 @@ contract artifacts remain regeneration-safe and are not the runtime server.
 `ValidateSingleMessage` adds reject code 91008 for a mismatched single-session
 ID. This is a security correction: a valid friendship cannot authorize sending
 into an unrelated session.
+
+## Final implementation status
+
+Realtime implements authenticated message submission outside the 43 HTTP
+routes. Phase 6 implements canonical message persistence/routing, phase 7 all
+Offline/notification routes and cursor behavior, and phase 8 all four
+RedPacket routes. Client identity fields remain shape-compatible but cannot
+authorize an action. Contract tests assert the exact route and RPC counts,
+field numbers, absence of AI routes, and the additive/deprecated cursor fields.

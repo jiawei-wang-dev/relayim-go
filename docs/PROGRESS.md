@@ -13,8 +13,8 @@
 | 6 — Canonical messages/multi-node routing | Complete | One canonical Kafka event, independent Store/Route groups, per-node Redis Streams, retry/idempotency/DLQ |
 | 7 — Offline/Canal/hot-cold/ACK | Complete | Supervised Offline, Canal projection, seven-day cache, composite history, monotonic ACK, notifications |
 | 8 — Reliable RedPacket | Complete | Transactional send/Outbox, atomic claim Stream, idempotent settlement, processing/Reaper refund |
-| 9 — Deployment/E2E | Not started | — |
-| 10 — Final audit/release docs | Not started | — |
+| 9 — Deployment/E2E | Complete | Pinned full Compose, initialization, dual-node operation, empty-state E2E and fault recovery |
+| 10 — Final audit/release docs | Complete | Exact contracts, static/concurrency/performance/security audit, full matrix, public documentation and release decision |
 
 ## Phase 0 — Audit and baseline
 
@@ -434,6 +434,27 @@
 - Phase 10 owns the final security/compatibility/performance audit and release
   recommendation. No tag, release, push, or production deployment has occurred.
 
-## Next: phase 10
+## Phase 10 — Final audit and release readiness
 
-Run the final audit and produce the autonomous execution report.
+### Completed
+
+- Audited business error handling, goroutine/ticker/channel ownership, the
+  single WebSocket writer, compare-delete leases, Kafka/Stream commit order,
+  Outbox claims, transaction reuse, RedPacket settlement/refund, bounds,
+  key/topic construction, startup supervision, and graceful shutdown.
+- Strengthened automated contracts to freeze exactly 43 HTTP routes, zero AI
+  routes, six User RPC methods, and the exact thirteen migration-2 tables.
+- Reconciled API, data, event, Redis key, time, money, deployment, security,
+  source/license, limitations, and operations documentation with code.
+- Re-ran deterministic generation, local Go 1.24.10 tidy/verify, all tests,
+  vet, full repository race, Compose validation/start/health, fresh E2E and
+  injected fault recovery, formatting, diff, secret, reference, archive,
+  credential, image-tag, tracked-file, and release-hygiene checks.
+
+### Release decision
+
+The repository is technically suitable for public GitHub review, reproducible
+empty-state startup, and interview demonstration. It is not production HA and
+does not claim performance numbers or Exactly Once. Public redistribution must
+wait for owner/legal provenance and license clearance recorded as KI-043. No
+tag, release, remote push, or production deployment is part of this run.
