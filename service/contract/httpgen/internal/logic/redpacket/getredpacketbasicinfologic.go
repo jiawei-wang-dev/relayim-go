@@ -4,13 +4,10 @@ package redpacket
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/svc"
-	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/types"
-
 	"github.com/zeromicro/go-zero/core/logx"
-
-	"github.com/jiawei-wang-dev/relayim-go/common/contract"
 )
 
 type GetRedPacketBasicInfoLogic struct {
@@ -27,7 +24,6 @@ func NewGetRedPacketBasicInfoLogic(ctx context.Context, svcCtx *svc.ServiceConte
 	}
 }
 
-func (l *GetRedPacketBasicInfoLogic) GetRedPacketBasicInfo(req *types.RedPacketBasicRequest) (resp *types.RedPacketBasicVO, err error) {
-	err = contract.ErrNotImplemented
-	return
+func (l *GetRedPacketBasicInfoLogic) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	l.svcCtx.Runtime.ServeHTTP(w, r.WithContext(l.ctx))
 }

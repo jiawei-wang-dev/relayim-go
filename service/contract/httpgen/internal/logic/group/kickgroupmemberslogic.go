@@ -4,13 +4,10 @@ package group
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/svc"
-	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/types"
-
 	"github.com/zeromicro/go-zero/core/logx"
-
-	"github.com/jiawei-wang-dev/relayim-go/common/contract"
 )
 
 type KickGroupMembersLogic struct {
@@ -27,7 +24,6 @@ func NewKickGroupMembersLogic(ctx context.Context, svcCtx *svc.ServiceContext) *
 	}
 }
 
-func (l *KickGroupMembersLogic) KickGroupMembers(req *types.KickGroupMembersRequest) (resp *types.KickGroupMembersResponse, err error) {
-	err = contract.ErrNotImplemented
-	return
+func (l *KickGroupMembersLogic) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	l.svcCtx.Runtime.ServeHTTP(w, r.WithContext(l.ctx))
 }

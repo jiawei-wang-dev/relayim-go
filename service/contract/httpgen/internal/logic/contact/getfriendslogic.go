@@ -4,13 +4,10 @@ package contact
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/svc"
-	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/types"
-
 	"github.com/zeromicro/go-zero/core/logx"
-
-	"github.com/jiawei-wang-dev/relayim-go/common/contract"
 )
 
 type GetFriendsLogic struct {
@@ -27,6 +24,6 @@ func NewGetFriendsLogic(ctx context.Context, svcCtx *svc.ServiceContext) *GetFri
 	}
 }
 
-func (l *GetFriendsLogic) GetFriends(req *types.GetFriendsReq) error {
-	return contract.ErrNotImplemented
+func (l *GetFriendsLogic) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	l.svcCtx.Runtime.ServeHTTP(w, r.WithContext(l.ctx))
 }

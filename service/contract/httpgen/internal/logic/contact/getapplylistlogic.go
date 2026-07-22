@@ -4,13 +4,10 @@ package contact
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/svc"
-	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/types"
-
 	"github.com/zeromicro/go-zero/core/logx"
-
-	"github.com/jiawei-wang-dev/relayim-go/common/contract"
 )
 
 type GetApplyListLogic struct {
@@ -27,6 +24,6 @@ func NewGetApplyListLogic(ctx context.Context, svcCtx *svc.ServiceContext) *GetA
 	}
 }
 
-func (l *GetApplyListLogic) GetApplyList(req *types.GetApplyListReq) error {
-	return contract.ErrNotImplemented
+func (l *GetApplyListLogic) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	l.svcCtx.Runtime.ServeHTTP(w, r.WithContext(l.ctx))
 }

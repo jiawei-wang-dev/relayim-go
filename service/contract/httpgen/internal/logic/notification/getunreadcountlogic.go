@@ -4,13 +4,10 @@ package notification
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/svc"
-	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/types"
-
 	"github.com/zeromicro/go-zero/core/logx"
-
-	"github.com/jiawei-wang-dev/relayim-go/common/contract"
 )
 
 type GetUnreadCountLogic struct {
@@ -27,6 +24,6 @@ func NewGetUnreadCountLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Ge
 	}
 }
 
-func (l *GetUnreadCountLogic) GetUnreadCount(req *types.GetUnreadCountReq) error {
-	return contract.ErrNotImplemented
+func (l *GetUnreadCountLogic) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	l.svcCtx.Runtime.ServeHTTP(w, r.WithContext(l.ctx))
 }

@@ -11,6 +11,9 @@ trap 'rm -rf "$template_dir"' EXIT
 
 "$goctl_bin" template init --home "$template_dir" >/dev/null
 cp "$repo_dir/tools/goctl-template/api/logic.tpl" "$template_dir/api/logic.tpl"
+cp "$repo_dir/tools/goctl-template/api/handler.tpl" "$template_dir/api/handler.tpl"
+cp "$repo_dir/tools/goctl-template/api/context.tpl" "$template_dir/api/context.tpl"
+cp "$repo_dir/tools/goctl-template/api/main.tpl" "$template_dir/api/main.tpl"
 cp "$repo_dir/tools/goctl-template/rpc/logic.tpl" "$template_dir/rpc/logic.tpl"
 cp "$repo_dir/tools/goctl-template/rpc/logic-func.tpl" "$template_dir/rpc/logic-func.tpl"
 
@@ -23,6 +26,7 @@ generate_api() {
 		--dir "$repo_dir/service/contract/httpgen" \
 		--home "$template_dir" \
 		--style gozero
+	cp "$repo_dir/tools/goctl-template/api/runtime.go.tpl" "$repo_dir/service/contract/httpgen/runtime.go"
 	find "$repo_dir/service/contract/httpgen" -type f -exec chmod 0644 {} +
 }
 

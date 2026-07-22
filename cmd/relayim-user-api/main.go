@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -14,7 +13,9 @@ import (
 	register "github.com/jiawei-wang-dev/relayim-go/common/etcd"
 	"github.com/jiawei-wang-dev/relayim-go/common/idgen"
 	"github.com/jiawei-wang-dev/relayim-go/common/logsafe"
+	"github.com/jiawei-wang-dev/relayim-go/common/restserver"
 	"github.com/jiawei-wang-dev/relayim-go/common/verification"
+	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen"
 	userapi "github.com/jiawei-wang-dev/relayim-go/service/user/api"
 	userconfig "github.com/jiawei-wang-dev/relayim-go/service/user/config"
 	"github.com/jiawei-wang-dev/relayim-go/service/user/model"
@@ -123,21 +124,22 @@ func run(ctx context.Context) error {
 		return err
 	}
 	defer registrar.Close()
-	server := &http.Server{Addr: config.ListenAddr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
-	serveErrors := make(chan error, 1)
-	go func() { serveErrors <- server.ListenAndServe() }()
-	logger.Info(ctx, "RelayIM User API started", logsafe.Field{Key: "address", Value: config.ListenAddr})
-	select {
-	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), config.ShutdownTimeout)
-		defer cancel()
-		return server.Shutdown(shutdownCtx)
-	case err = <-serveErrors:
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
-		return err
-	case err = <-registrar.Errors():
+	server, err := restserver.New("relayim-user-api", config.ListenAddr, 10*time.Second)
+	if err != nil {
 		return err
 	}
+	httpgen.Register(server.Server(), httpgen.ScopeUser, handler)
+	serveErrors := server.Start()
+	logger.Info(ctx, "RelayIM User API started", logsafe.Field{Key: "address", Value: config.ListenAddr})
+	var triggerErr error
+	select {
+	case <-ctx.Done():
+	case err = <-serveErrors:
+		triggerErr = err
+	case err = <-registrar.Errors():
+		triggerErr = err
+	}
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.WithoutCancel(ctx), config.ShutdownTimeout)
+	defer cancelShutdown()
+	return errors.Join(triggerErr, server.Shutdown(shutdownCtx))
 }

@@ -1,0 +1,71 @@
+// Code generated from the RelayIM goctl runtime bridge template. DO NOT EDIT.
+
+package httpgen
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/config"
+	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/handler"
+	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/svc"
+	"github.com/zeromicro/go-zero/core/service"
+	"github.com/zeromicro/go-zero/rest"
+)
+
+type Scope string
+
+const (
+	ScopeUser      Scope = "user"
+	ScopeOffline   Scope = "offline"
+	ScopeRedPacket Scope = "redpacket"
+	ScopeGateway   Scope = "gateway"
+)
+
+func Routes(scope Scope, runtime http.Handler) []rest.Route {
+	if runtime == nil {
+		panic("RelayIM generated runtime adapter is required")
+	}
+	contractServer, err := rest.NewServer(rest.RestConf{
+		ServiceConf: service.ServiceConf{Name: "relayim-contract-routes", Mode: service.TestMode},
+		Host:        "127.0.0.1",
+		Port:        1,
+		Middlewares: rest.MiddlewaresConf{},
+	})
+	if err != nil {
+		panic(fmt.Sprintf("initialize RelayIM generated routes: %v", err))
+	}
+	handler.RegisterHandlers(contractServer, svc.NewServiceContext(config.Config{}, runtime))
+	all := contractServer.Routes()
+	routes := make([]rest.Route, 0, len(all))
+	for _, route := range all {
+		if owns(scope, route.Path) {
+			routes = append(routes, route)
+		}
+	}
+	return routes
+}
+
+func Register(server *rest.Server, scope Scope, runtime http.Handler) {
+	server.AddRoutes(Routes(scope, runtime))
+	server.AddRoutes([]rest.Route{
+		{Method: http.MethodGet, Path: "/healthz", Handler: runtime.ServeHTTP},
+		{Method: http.MethodGet, Path: "/readyz", Handler: runtime.ServeHTTP},
+	})
+}
+
+func owns(scope Scope, path string) bool {
+	switch scope {
+	case ScopeGateway:
+		return true
+	case ScopeUser:
+		return strings.HasPrefix(path, "/api/user/") || strings.HasPrefix(path, "/api/contact/") || strings.HasPrefix(path, "/api/group")
+	case ScopeOffline:
+		return strings.HasPrefix(path, "/api/offline/")
+	case ScopeRedPacket:
+		return path == "/api/chat/redPacket" || strings.HasPrefix(path, "/api/chat/redPacket/")
+	default:
+		panic(fmt.Sprintf("unknown RelayIM HTTP scope %q", scope))
+	}
+}

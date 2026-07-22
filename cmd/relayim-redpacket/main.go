@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -15,6 +14,8 @@ import (
 	"github.com/jiawei-wang-dev/relayim-go/common/idgen"
 	commonkafka "github.com/jiawei-wang-dev/relayim-go/common/kafka"
 	"github.com/jiawei-wang-dev/relayim-go/common/logsafe"
+	"github.com/jiawei-wang-dev/relayim-go/common/restserver"
+	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen"
 	"github.com/jiawei-wang-dev/relayim-go/service/message"
 	basemodel "github.com/jiawei-wang-dev/relayim-go/service/model"
 	"github.com/jiawei-wang-dev/relayim-go/service/redpacket"
@@ -142,7 +143,11 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	server := &http.Server{Addr: config.ListenAddr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
+	server, err := restserver.New("relayim-redpacket", config.ListenAddr, 10*time.Second)
+	if err != nil {
+		return err
+	}
+	httpgen.Register(server.Server(), httpgen.ScopeRedPacket, handler)
 	registrar, err := register.RegisterService(ctx, register.RegisterOptions{Endpoints: config.EtcdEndpoints, ServiceKey: "/relayim/services/redpacket-api", AdvertiseAddr: config.AdvertiseAddr, LeaseTTL: 10 * time.Second, DialTimeout: 5 * time.Second, ShutdownTimeout: config.ShutdownTimeout})
 	if err != nil {
 		return err
@@ -155,7 +160,7 @@ func run(ctx context.Context) error {
 	go func() { errorsChannel <- claimReplayer.Run(workerCtx) }()
 	go func() { errorsChannel <- settlementConsumer.Run(workerCtx) }()
 	go func() { errorsChannel <- expiration.Run(workerCtx) }()
-	go func() { errorsChannel <- server.ListenAndServe() }()
+	go func() { errorsChannel <- <-server.Start() }()
 	logger.Info(ctx, "RelayIM RedPacket service started", logsafe.Field{Key: "address", Value: config.ListenAddr})
 	completed := 0
 	var triggerErr error
@@ -163,7 +168,7 @@ func run(ctx context.Context) error {
 	case <-ctx.Done():
 	case stopped := <-errorsChannel:
 		completed = 1
-		if stopped != nil && !errors.Is(stopped, http.ErrServerClosed) {
+		if stopped != nil {
 			triggerErr = stopped
 		}
 	case triggerErr = <-registrar.Errors():
@@ -177,7 +182,7 @@ func run(ctx context.Context) error {
 		select {
 		case stopped := <-errorsChannel:
 			completed++
-			if stopped != nil && !errors.Is(stopped, http.ErrServerClosed) {
+			if stopped != nil {
 				triggerErr = errors.Join(triggerErr, stopped)
 			}
 		case <-shutdownCtx.Done():

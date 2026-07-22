@@ -4,13 +4,10 @@ package notification
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/svc"
-	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/types"
-
 	"github.com/zeromicro/go-zero/core/logx"
-
-	"github.com/jiawei-wang-dev/relayim-go/common/contract"
 )
 
 type MarkAllAsReadLogic struct {
@@ -27,7 +24,6 @@ func NewMarkAllAsReadLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Mar
 	}
 }
 
-func (l *MarkAllAsReadLogic) MarkAllAsRead(req *types.MarkAllAsReadReq) (resp int, err error) {
-	err = contract.ErrNotImplemented
-	return
+func (l *MarkAllAsReadLogic) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	l.svcCtx.Runtime.ServeHTTP(w, r.WithContext(l.ctx))
 }

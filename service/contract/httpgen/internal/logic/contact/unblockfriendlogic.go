@@ -4,13 +4,10 @@ package contact
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/svc"
-	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/types"
-
 	"github.com/zeromicro/go-zero/core/logx"
-
-	"github.com/jiawei-wang-dev/relayim-go/common/contract"
 )
 
 type UnblockFriendLogic struct {
@@ -27,7 +24,6 @@ func NewUnblockFriendLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Unb
 	}
 }
 
-func (l *UnblockFriendLogic) UnblockFriend(req *types.UserIdAndReceiveuserIdReq) (resp bool, err error) {
-	err = contract.ErrNotImplemented
-	return
+func (l *UnblockFriendLogic) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	l.svcCtx.Runtime.ServeHTTP(w, r.WithContext(l.ctx))
 }

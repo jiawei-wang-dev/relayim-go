@@ -4,13 +4,10 @@ package group
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/svc"
-	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/types"
-
 	"github.com/zeromicro/go-zero/core/logx"
-
-	"github.com/jiawei-wang-dev/relayim-go/common/contract"
 )
 
 type GetGroupMemberCountLogic struct {
@@ -27,6 +24,6 @@ func NewGetGroupMemberCountLogic(ctx context.Context, svcCtx *svc.ServiceContext
 	}
 }
 
-func (l *GetGroupMemberCountLogic) GetGroupMemberCount(req *types.SessionIdPathReq) error {
-	return contract.ErrNotImplemented
+func (l *GetGroupMemberCountLogic) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	l.svcCtx.Runtime.ServeHTTP(w, r.WithContext(l.ctx))
 }

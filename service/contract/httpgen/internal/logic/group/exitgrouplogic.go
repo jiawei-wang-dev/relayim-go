@@ -4,13 +4,10 @@ package group
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/svc"
-	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/types"
-
 	"github.com/zeromicro/go-zero/core/logx"
-
-	"github.com/jiawei-wang-dev/relayim-go/common/contract"
 )
 
 type ExitGroupLogic struct {
@@ -27,7 +24,6 @@ func NewExitGroupLogic(ctx context.Context, svcCtx *svc.ServiceContext) *ExitGro
 	}
 }
 
-func (l *ExitGroupLogic) ExitGroup(req *types.GroupExitRequest) (resp bool, err error) {
-	err = contract.ErrNotImplemented
-	return
+func (l *ExitGroupLogic) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	l.svcCtx.Runtime.ServeHTTP(w, r.WithContext(l.ctx))
 }

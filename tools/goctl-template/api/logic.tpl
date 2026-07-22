@@ -3,9 +3,11 @@
 package {{.pkgName}}
 
 import (
-	{{.imports}}
+	"context"
+	"net/http"
 
-	"github.com/jiawei-wang-dev/relayim-go/common/contract"
+	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/svc"
+	"github.com/zeromicro/go-zero/core/logx"
 )
 
 type {{.logic}} struct {
@@ -23,7 +25,6 @@ func New{{.logic}}(ctx context.Context, svcCtx *svc.ServiceContext) *{{.logic}} 
 	}
 }
 
-func (l *{{.logic}}) {{.function}}({{.request}}) {{.responseType}} {
-	{{if eq .returnString "return"}}err = contract.ErrNotImplemented
-	return{{else}}return contract.ErrNotImplemented{{end}}
+func (l *{{.logic}}) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	l.svcCtx.Runtime.ServeHTTP(w, r.WithContext(l.ctx))
 }
