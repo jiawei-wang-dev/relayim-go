@@ -1,5 +1,12 @@
 # Final audit
 
+> Independent-audit addendum (2026-07-22): the original phase-10 gate snapshot
+> below is historical evidence. A later independent audit found additional
+> recovery, routing, cache, runtime-contract, TTL, and operator-replay gaps.
+> Those findings and their post-remediation evidence are recorded in
+> [INDEPENDENT_REAUDIT.md](INDEPENDENT_REAUDIT.md). This addendum does not alter
+> the historical autonomous-run report, and KI-043 remains open.
+
 Audit completed on 2026-07-22 using local Go 1.24.10 on macOS arm64 and the
 pinned Docker Compose topology. The phase-10 commit containing this report uses
 message `docs: finalize architecture operations and release readiness`; its

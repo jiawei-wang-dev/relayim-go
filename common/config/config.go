@@ -63,7 +63,7 @@ func Load(lookup LookupEnv) (Runtime, error) {
 	}
 
 	runtime := Runtime{
-		AppName:         stringValue(lookup, "RELAYIM_APP_NAME", "relayim-foundation"),
+		AppName:         stringValue(lookup, "RELAYIM_APP_NAME", "relayim-go"),
 		Environment:     stringValue(lookup, "RELAYIM_ENVIRONMENT", "development"),
 		ShutdownTimeout: shutdownTimeout,
 		Snowflake: idgen.Config{

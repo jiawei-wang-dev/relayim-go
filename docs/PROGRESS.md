@@ -458,3 +458,23 @@ empty-state startup, and interview demonstration. It is not production HA and
 does not claim performance numbers or Exactly Once. Public redistribution must
 wait for owner/legal provenance and license clearance recorded as KI-043. No
 tag, release, remote push, or production deployment is part of this run.
+
+## Independent audit remediation — 2026-07-22
+
+- Added durable, replayable RedPacket claim-failure storage and a supervised
+  idempotent replay path retaining the original `claimId`.
+- Closed Realtime route/local registration and replacement races with rollback,
+  Pending preservation, and send-time ownership checks.
+- Removed session-wide hot-history deletion from per-user Offline ACK.
+- Applied non-renewing claim-record retention and added guarded, audited terminal
+  Outbox replay tooling.
+- Replaced four hand-started HTTP servers with go-zero REST registration whose
+  generated Handler/Logic delegates to existing service implementations.
+- Reconciled the canonical no-trailing-slash group/RedPacket detail paths,
+  legacy history cursor, Offline Pull/ACK, and notification response contracts.
+- Added live 43-route HTTP black-box coverage and deterministic two-run
+  generation verification.
+
+Open boundaries are unchanged in nature: no HA/capacity claim, no new
+observability implementation, eventual cross-node socket replacement, and no
+license/provenance clearance while KI-043 remains open.

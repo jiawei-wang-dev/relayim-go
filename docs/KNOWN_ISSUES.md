@@ -178,6 +178,28 @@ No remaining issue is described as solved merely because it has a design. The
 technical build is public-review ready; KI-043 prevents claiming legal release
 clearance.
 
+## Independent remediation status
+
+The independent audit was verified against functions and actual call chains,
+not frozen line numbers. The following status supersedes the initial Open state
+of KI-044 through KI-053.
+
+| ID | Status | Evidence / remaining boundary |
+|---|---|---|
+| KI-044 | Closed | Valid exhausted claims are durably stored with their complete replay identity before Stream ACK. The supervised replayer preserves `claimId`; a chained regression test proves max-retry → durable record → replay → one recipient credit/counter effect, and expiration waits while that claim is unsettled. |
+| KI-045 | Closed | Handshake order is local registration before Redis publication with rollback/close on failure. A matching owned route without a local connection remains Pending, and send-time ownership validation invalidates a replaced old connection. |
+| KI-046 | Closed | ACK updates only the user's durable cursor. Session history has retention-only cleanup; the O(N) shared deletion path is removed and a three-member cache test protects other readers. |
+| KI-047 | Closed | User, Offline, RedPacket, and Gateway run on go-zero REST routes. Generated Handler → Logic delegates to the existing service adapter and generated Logic contains no `ErrNotImplemented`. Realtime's dedicated WebSocket server is intentional. |
+| KI-048 | Closed | `.api` and generated live routes are equal; `/api/group` is canonical with router-level trailing-slash compatibility. Offline/notification response DTOs match runtime, legacy `time` maps to `MaxInt64`, and all 43 routes pass a live socket black-box table. |
+| KI-049 | Closed | First claim applies `claimRetention` after HSET and later duplicate/new claims do not extend the deadline. |
+| KI-050 | Closed | Terminal Outbox replay is locked, conditionally reset, audited, operator-invoked, and repeat-safe. |
+| KI-051 | Mitigated; documented limitation | Redis route ownership changes immediately and old connections are rejected before their next business send. Cross-node active socket kick remains eventual and is documented; no new kick feature was added. |
+| KI-052 | Closed as a documentation defect | `traceId` is explicitly a correlation identifier, not an OpenTelemetry trace. Observability remains out of scope and unclaimed. |
+| KI-053 | Closed | Final service inventory, application name, exact Kafka topics, etcd defaults, and the single Canal password placeholder are reconciled. |
+
+KI-041, KI-042, KI-043, KI-051, and external credential rotation remain open
+or bounded as described; in particular KI-043 remains the release blocker.
+
 ## Resolution rules
 
 1. A row is closed only when its fix and regression test are committed.

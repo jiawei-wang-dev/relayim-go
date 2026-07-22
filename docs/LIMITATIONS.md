@@ -13,11 +13,17 @@ the following boundaries remain open and are not hidden behind success claims.
 - Snowflake node ranges are validated locally, but operators must assign a
   unique worker/datacenter pair; there is no central allocator.
 - One active WebSocket per user is intentional. Multi-device fan-out is not
-  implemented.
+  implemented. A replaced connection loses route ownership immediately and is
+  rejected before its next business send, while the old socket is not actively
+  kicked across nodes until it next acts or closes; single connection is thus
+  eventually enforced at the socket-lifecycle level.
 - Delivery is durable at-least-once with idempotency barriers. Network
   partitions can produce retries and duplicates; no Exactly Once claim is made.
 - Readiness is process/service-specific and Compose adds dependency probes; it
   is not a substitute for production traffic management or SLO monitoring.
+- Event `traceId` is a compatibility correlation ID, not an OpenTelemetry trace.
+  Distributed tracing, metrics export, dashboards, and alerts were not added by
+  the independent remediation.
 - Offset pagination remains on compatibility list endpoints. Cursor pagination
   is used on the critical message/history and balance-ledger paths.
 - No repeatable capacity benchmark supports QPS or latency claims. Bounds,

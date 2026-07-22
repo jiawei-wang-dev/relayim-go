@@ -13,12 +13,11 @@ Required foundation values:
 | `RELAYIM_SNOWFLAKE_WORKER_ID` | Worker portion of the node identity | Integer 0..31 |
 | `RELAYIM_SNOWFLAKE_DATACENTER_ID` | Datacenter portion of the node identity | Integer 0..31 |
 
-Optional components are fail-fast when enabled:
-
-| Toggle | Required companion variables |
-|---|---|
-| `RELAYIM_KAFKA_ENABLED=true` | `RELAYIM_KAFKA_BROKERS`, `RELAYIM_KAFKA_TOPICS` |
-| `RELAYIM_ETCD_ENABLED=true` | endpoints, `/relayim/services/...` key, reachable advertise `host:port`, lease TTL |
+Runtime services fail fast when their required Kafka brokers or etcd endpoints
+are absent or unreachable. Topic names and service registration prefixes are
+code-owned; Compose initializes `message-topic`, `notification-topic`, and
+`redpacket-claimed-topic` and each service registers beneath its documented
+`/relayim/services/...` prefix.
 
 Every concurrently running instance must have a unique datacenter/worker pair.
 The implementation maps the pair to a Snowflake node ID as

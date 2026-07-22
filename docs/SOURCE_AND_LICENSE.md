@@ -15,3 +15,6 @@ appropriate license, and add the corresponding notice. Until that happens,
 technical public-readiness does not equal legal redistribution clearance.
 
 This statement is factual project documentation, not legal advice.
+
+The independent remediation did not change this conclusion, copy reference
+material, or add a license. KI-043 remains an explicit release blocker.

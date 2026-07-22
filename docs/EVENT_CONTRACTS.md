@@ -12,7 +12,10 @@ at-least-once with domain idempotency and does not claim Exactly Once.
 | `redpacket-claimed-topic` | `relayim.redpacket.claimed` / 1 | decimal `redPacketId` | Redis claim relay | `relayim-redpacket-settlement-v1` |
 
 The common envelope has `eventId`, `eventType`, `version`, UTC `occurredAt`,
-optional trace/request IDs, and a typed `payload`. Server-owned message payload
+optional correlation/request IDs, and a typed `payload`. The compatibility
+field named `traceId` is currently a correlation identifier; it is not an
+OpenTelemetry span/trace context and no distributed-tracing claim is made.
+Server-owned message payload
 fields are message/client/session IDs, session/message types, sender/receiver,
 content, reply ID, and UTC creation time. Notification payloads bind a unique
 message ID to an authenticated receiver, type, content, and time. Claim payloads

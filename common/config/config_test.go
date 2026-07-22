@@ -38,7 +38,7 @@ func TestLoadRejectsOutOfRangeSnowflakeConfiguration(t *testing.T) {
 
 func TestLoadBuildsValidatedRuntimeConfiguration(t *testing.T) {
 	runtime, err := config.Load(lookup(map[string]string{
-		"RELAYIM_APP_NAME":                "relayim-foundation",
+		"RELAYIM_APP_NAME":                "relayim-go",
 		"RELAYIM_ENVIRONMENT":             "test",
 		"RELAYIM_SNOWFLAKE_WORKER_ID":     "3",
 		"RELAYIM_SNOWFLAKE_DATACENTER_ID": "4",
