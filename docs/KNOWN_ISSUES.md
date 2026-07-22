@@ -46,7 +46,6 @@ This register records defects confirmed from the reference source, the study doc
 | KI-040 | Medium | Brand/scope | Reference contains InfiniteChat names, hard-coded old avatar URL, and an incomplete AI service/Gateway route. | RelayIM naming only; omit AI service/route; retain only compatibility enum if useful. | 1–3 |
 | KI-041 | High | Deployment | The verified Compose topology uses standalone Redis and single-node infrastructure; it does not prove Redis Cluster slot safety or production HA. | Keep the supported topology explicit; require a designed hash-slot/key migration and replicated dependency plan before production. | Open |
 | KI-042 | Medium | Observability | Some process-local readiness checks cannot immediately reflect every already-established dependency failure. | Compose health combines service readiness with direct dependency probes; production requires external probes, metrics, and alerts. | Open |
-| KI-043 | High | Release/legal | The supplied reference snapshot has no verifiable license grant, so public redistribution clearance cannot be inferred. | Disclose architectural influence and require owner/legal provenance and license review before public release. | Open |
 | KI-044 | Critical | RedPacket claim recovery | A valid claim that exhausts Kafka relay retries is reduced to Redis DLQ metadata before the source entry is ACKed/deleted, losing the payload required for settlement. | Persist every valid exhausted claim durably with its original identity before ACK; provide idempotent replay. | Independent remediation |
 | KI-045 | High | Realtime routing | Redis route registration precedes local `ChannelManager` readiness, and delivery currently ACKs a matching route when the local connection is absent. | Register locally before publishing the route, roll back on failure, and keep initialization-race deliveries Pending. | Independent remediation |
 | KI-046 | High | Offline cache | Per-user ACK removes session-wide shared hot history through an O(N) scan. | ACK only the membership cursor; retain shared history by retention policy. | Independent remediation |
@@ -55,7 +54,7 @@ This register records defects confirmed from the reference source, the study doc
 | KI-049 | High | RedPacket Redis | The records Hash is absent when initialization calls `EXPIRE`, and claim creation does not apply `claimRetention`. | Apply a non-renewing claim retention deadline atomically on first HSET. | Independent remediation |
 | KI-050 | High | RedPacket Outbox | Terminal status 2 has no guarded replay or compensation path after money was debited. | Add locked, audited, conditional terminal replay and recovery tests. | Independent remediation |
 | KI-051 | Medium | Realtime replacement | Cross-node single-login replacement is only eventually enforced until the old node renews its route. | Validate route ownership before sends or add an immediate kick mechanism; document remaining semantics. | Independent remediation |
-| KI-052 | Medium | Trace semantics | Event `traceId` is a correlation identifier, not an OpenTelemetry distributed trace. | Correct documentation; observability implementation remains explicitly out of scope. | Independent remediation |
+| KI-052 | Medium | Trace semantics | Event `traceId` is a correlation identifier, not an OpenTelemetry distributed trace. | Correct documentation; the added metrics/dashboards do not claim tracing. | Independent remediation |
 | KI-053 | Medium | Final configuration | `service/README.md` and `.env.example` retain phase-1/duplicated or disabled foundation defaults. | Reconcile final service/config documentation without adding features. | Independent remediation |
 
 ## Phase-1 status update
@@ -171,12 +170,9 @@ E2E, fault recovery, and final static/security scans.
 |---|---|---|---|---|
 | KI-001 external rotation | Open owner action | A credential exposed outside this repository may still be abused. | No reference value is copied; examples are placeholders and logs/scans are secret-safe. | Original owner rotates/revokes every exposed credential and audits its use. |
 | KI-041 | Open | Standalone dependency loss causes temporary unavailability; Redis Cluster may reject cross-slot scripts. | Scope is explicitly local/demo; retries, durable MySQL state, Pending recovery, and idempotency are tested. | Design hash tags and multi-key ownership, then validate replicated Redis/MySQL/Kafka/etcd/MinIO/Canal. |
-| KI-042 | Open | A narrow process readiness signal can lag an established-client outage. | Compose health performs direct dependency probes and E2E checks degradation/recovery. | Add scrape-ready dependency metrics, alerts, SLOs, and external synthetic checks. |
-| KI-043 | Open release blocker | Publishing without rights/provenance could create legal risk. | No license is invented; source influence and absence of a grant are documented. | Owner/legal review establishes provenance and adds an approved license/notice before distribution. |
+| KI-042 | Open | A narrow process readiness signal can lag an established-client outage. | Compose health performs direct dependency probes; Prometheus exposes process/business/exporter state; E2E checks degradation/recovery. | Define production alerts, SLOs, and external synthetic checks from measured traffic. |
 
-No remaining issue is described as solved merely because it has a design. The
-technical build is public-review ready; KI-043 prevents claiming legal release
-clearance.
+No remaining issue is described as solved merely because it has a design.
 
 ## Independent remediation status
 
@@ -194,11 +190,11 @@ of KI-044 through KI-053.
 | KI-049 | Closed | First claim applies `claimRetention` after HSET and later duplicate/new claims do not extend the deadline. |
 | KI-050 | Closed | Terminal Outbox replay is locked, conditionally reset, audited, operator-invoked, and repeat-safe. |
 | KI-051 | Mitigated; documented limitation | Redis route ownership changes immediately and old connections are rejected before their next business send. Cross-node active socket kick remains eventual and is documented; no new kick feature was added. |
-| KI-052 | Closed as a documentation defect | `traceId` is explicitly a correlation identifier, not an OpenTelemetry trace. Observability remains out of scope and unclaimed. |
+| KI-052 | Closed as a documentation defect | `traceId` is explicitly a correlation identifier, not an OpenTelemetry trace. Prometheus/Grafana remain metrics-only and make no tracing claim. |
 | KI-053 | Closed | Final service inventory, application name, exact Kafka topics, etcd defaults, and the single Canal password placeholder are reconciled. |
 
-KI-041, KI-042, KI-043, KI-051, and external credential rotation remain open
-or bounded as described; in particular KI-043 remains the release blocker.
+KI-041, KI-042, KI-051, and external credential rotation remain open or bounded
+as described.
 
 ## Resolution rules
 

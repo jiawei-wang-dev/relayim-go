@@ -438,13 +438,19 @@ services:
     environment:
       REDIS_ADDR: redis://redis:6379
       REDIS_PASSWORD: ${RELAYIM_REDIS_PASSWORD:?set RELAYIM_REDIS_PASSWORD in .env}
+    healthcheck:
+      test: ["CMD", "/redis_exporter", "--version"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
 
   prometheus:
     image: prom/prometheus:v3.12.0
     restart: unless-stopped
     depends_on:
       kafka-exporter: {condition: service_healthy}
-      redis-exporter: {condition: service_started}
+      redis-exporter: {condition: service_healthy}
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus

@@ -12,6 +12,14 @@
 - `make compose-down`: graceful stop without deleting durable local volumes.
 - `make compose-reset`: warned, project-scoped deletion of local volumes.
 - `make e2e`: isolated empty-state full-system and recovery workflow.
+- `make observability-up`: start the complete stack and verify Prometheus,
+  Grafana, application targets, and exporters.
+- `make observability-health`: check Prometheus readiness, Grafana database
+  health, eight application targets, and two exporter targets.
+- `make observability-smoke`: provision two users, connect two real WebSockets,
+  send one message, verify connection/message metric changes, execute every
+  dashboard PromQL expression, and verify both provisioned dashboards.
+- `make observability-down`: stop the Compose project without deleting volumes.
 
 All scripts use `set -euo pipefail`, bounded waits, and non-zero failure exits.
 They never print generated passwords or tokens. E2E credentials live in a
@@ -48,6 +56,21 @@ No local single-node component provides production redundancy. Production
 planning still needs multi-broker Kafka, replicated MySQL/Redis/etcd/object
 storage, secret management, TLS, backups, resource limits, alerting, and tested
 restore procedures.
+
+## Observability diagnosis
+
+Start with `make observability-health`. If it fails, inspect the Prometheus
+target API and its `lastError`, then query the affected process `/metrics`
+inside the Compose network. Collector failures are redacted structured logs
+with `service`, `component`, `operation`, `result`, `reason`, and `error_type`.
+MySQL Outbox/DLQ and Redis Stream Pending collectors are asynchronous and do
+not control readiness.
+
+Grafana is file-provisioned. A missing dashboard usually indicates a read-only
+mount/provisioning error in Grafana logs; do not hand-import a replacement.
+Dashboard JSON can be exported through Grafana's dashboard API for comparison,
+but the checked-in file remains authoritative. Full commands and PromQL probes
+are in `OBSERVABILITY.md`.
 
 ## RedPacket terminal Outbox recovery
 

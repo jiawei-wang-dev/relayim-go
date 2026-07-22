@@ -18,7 +18,9 @@ of production high availability or Kafka Exactly Once delivery.
 - durable Offline persistence, seven-day hot cache, composite history cursor,
   monotonic ACK, notifications, and Canal projection;
 - integer-cent RedPacket send, Outbox publication, Stream claim relay,
-  idempotent settlement, expiration processing, and reaper recovery.
+  idempotent settlement, expiration processing, and reaper recovery;
+- Prometheus metrics for every process, real Kafka/Redis exporter data, and two
+  automatically provisioned Grafana dashboards.
 
 AI, Eino, LLM, MCP, RAG, PgVector, moments, and unrelated product additions are
 intentionally outside scope.
@@ -26,8 +28,8 @@ intentionally outside scope.
 ## Technology stack
 
 Go 1.24.10, go-zero/sqlx, MySQL 8.0, Redis 7.4, Kafka 3.9, etcd 3.5,
-MinIO, Canal 1.1, Gorilla WebSocket, protobuf/gRPC, Docker Compose, and pinned
-generation tools. Exact versions and rationale are in
+MinIO, Canal 1.1, Prometheus 3.12, Grafana 13.1, Gorilla WebSocket,
+protobuf/gRPC, Docker Compose, and pinned generation tools. Exact versions and rationale are in
 [dependency decisions](docs/DEPENDENCY_DECISIONS.md).
 
 ## Architecture
@@ -93,6 +95,8 @@ cp .env.example .env
 make bootstrap
 make compose-up
 make health
+make observability-health
+make observability-smoke
 make e2e
 make compose-down
 ```
@@ -124,6 +128,7 @@ secrets or advertise addresses are absent or unsafe.
 | `make compose-up` / `make health` / `make compose-down` | Operate the stack |
 | `make compose-reset` | Remove only RelayIM local volumes after warning |
 | `make e2e` | Fresh-start full-system and fault-recovery workflow |
+| `make observability-up` / `make observability-health` / `make observability-smoke` / `make observability-down` | Operate and verify Prometheus/Grafana |
 
 ## API and RPC contracts
 
@@ -149,8 +154,9 @@ idempotency, cursor semantics, consumer ACK ordering, and money invariants.
 `make e2e` creates a uniquely named isolated Compose project, initializes an
 empty database/topics/bucket, runs auth/social/dual-node realtime/message/
 offline/notification/RedPacket flows, injects dependency and process failures,
-checks recovery and safe logs, and cleans up. It uses temporary high host ports
-and bounded waits.
+checks recovery, observability metrics/dashboards, and safe logs, and cleans up.
+It uses temporary high host ports and bounded waits. See
+[observability](docs/OBSERVABILITY.md) for metric semantics and diagnosis.
 
 ## Fault recovery
 
@@ -184,9 +190,10 @@ central Snowflake allocator, multi-device WS semantics, or speculative tables.
 
 The included topology is single-node infrastructure with two Realtime nodes;
 it lacks production redundancy, TLS termination, managed secrets, backups,
-alerts, and capacity evidence. Redis Cluster behavior and external credential
-rotation are not supplied. Licensing/provenance clearance is required before a
-public release. See [limitations](docs/LIMITATIONS.md) and
+alert delivery, and capacity evidence. The included Prometheus/Grafana stack is
+a local operational baseline, not a production monitoring or SLO claim. Redis
+Cluster behavior and external credential rotation are not supplied. See
+[limitations](docs/LIMITATIONS.md) and
 [known issues](docs/KNOWN_ISSUES.md).
 
 ## Security
@@ -196,5 +203,4 @@ runtime data, reference archives, or course materials. Containers run nonroot;
 logs and DLQs retain safe classifications/digests rather than secrets or poison
 payloads. Rotate any credentials previously exposed by the reference project's
 owner. Review [authentication](docs/AUTHENTICATION.md),
-[release checklist](docs/RELEASE_CHECKLIST.md), and the actual source/licensing
-statement in [source and license](docs/SOURCE_AND_LICENSE.md).
+[release checklist](docs/RELEASE_CHECKLIST.md).

@@ -20,7 +20,9 @@ case "$action" in
     command -v docker >/dev/null
     command -v curl >/dev/null
     mkdir -p "$repo_dir/.runtime"
-    chmod 700 "$repo_dir/.runtime"
+    # The service containers run as non-root users. Allow them to create the
+    # local-only verification delivery file without allowing directory reads.
+    chmod 733 "$repo_dir/.runtime"
     "${compose[@]}" config --quiet
     ;;
   up)

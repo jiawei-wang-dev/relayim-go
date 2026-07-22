@@ -179,14 +179,10 @@ func (c *DeliveryConsumer) process(ctx context.Context, message redis.XMessage) 
 		return err
 	}
 	if err = connection.Enqueue([]byte(delivery.EventJSON)); err == nil {
-		err = c.ack(ctx, message.ID)
 		if c.metrics != nil {
-			if err == nil {
-				c.metrics.ObserveDelivery(c.config.NodeID, "success", time.Since(started))
-			} else {
-				c.metrics.ObserveDelivery(c.config.NodeID, "failed", time.Since(started))
-			}
+			c.metrics.ObserveDelivery(c.config.NodeID, "success", time.Since(started))
 		}
+		err = c.ack(ctx, message.ID)
 		return err
 	}
 	pending, pendingErr := c.client.XPendingExt(ctx, &redis.XPendingExtArgs{Stream: c.stream, Group: DeliveryConsumerGroup, Start: message.ID, End: message.ID, Count: 1}).Result()

@@ -127,6 +127,19 @@ The deployment records:
 No performance or security claim follows merely from pinning a tag. Phase 9
 adds no Go module; `go.mod` remains the Go-1.24-compatible phase-8 graph.
 
+## Observability dependencies
+
+| Component | Fixed version | Decision |
+|---|---|---|
+| Prometheus Go client | `github.com/prometheus/client_golang v1.21.1` | Already present in the go-zero graph; made direct for explicit per-process registries, runtime collectors, OpenMetrics handlers, and test registries. |
+| Prometheus server | `prom/prometheus:v3.12.0` | Fixed official stable release; local seven-day TSDB retention and config validation with its bundled `promtool`. |
+| Grafana | `grafana/grafana:13.1.0` | Fixed official release; file-provisioned datasource/dashboards with anonymous access disabled. |
+| Kafka exporter | `danielqsj/kafka-exporter:v1.9.0` | Read-only broker/group offset source for real `kafka_consumergroup_lag`; the application does not publish placeholder lag. |
+| Redis exporter | `oliver006/redis_exporter:v1.84.0` | Redis server resource/health metrics; application-owned Stream Pending remains an actual bounded `XPENDING` collector. |
+
+No MySQL exporter, node exporter, Alertmanager, OpenTelemetry, Loki, or tracing
+dependency is introduced. The scope is the minimum metrics and dashboard stack.
+
 ## Phase-2 generation tools
 
 Generation pins goctl `v1.9.2`, protoc `29.3`, protoc-gen-go `v1.36.5`,

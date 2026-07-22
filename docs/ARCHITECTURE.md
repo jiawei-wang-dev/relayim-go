@@ -223,10 +223,20 @@ containers while retaining host-driven integration tests. Canal authenticates
 as `relayim_canal` with only SELECT and replication privileges; applications
 continue to use the schema-scoped `relayim` account.
 
+Prometheus scrapes all eight application processes plus Kafka and Redis
+exporters. Application metrics cover requests, connection lifecycle, message
+processing, actual Redis Stream pending summaries, durable MySQL Outbox/DLQ
+counts, Offline, RedPacket, and Canal. Grafana provisions a Prometheus
+datasource and the `System Overview` and `Messaging and Reliability`
+dashboards from version-controlled files. Kafka consumer lag comes only from
+broker/group offsets observed by `kafka_exporter`; no application placeholder
+lag is emitted.
+
 The deployment is a reproducible local verification topology, not a production
 HA claim. Redis and each infrastructure component are intentionally single
 node, Kafka replication factor is one, TLS termination is external, and
-resource sizing/monitoring policy remains an operations concern.
+resource sizing, alerting, SLOs, and long-term metric retention remain an
+operations concern.
 
 ## Planned repository shape
 

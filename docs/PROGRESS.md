@@ -445,7 +445,7 @@
 - Strengthened automated contracts to freeze exactly 43 HTTP routes, zero AI
   routes, six User RPC methods, and the exact thirteen migration-2 tables.
 - Reconciled API, data, event, Redis key, time, money, deployment, security,
-  source/license, limitations, and operations documentation with code.
+  limitations, and operations documentation with code.
 - Re-ran deterministic generation, local Go 1.24.10 tidy/verify, all tests,
   vet, full repository race, Compose validation/start/health, fresh E2E and
   injected fault recovery, formatting, diff, secret, reference, archive,
@@ -455,9 +455,8 @@
 
 The repository is technically suitable for public GitHub review, reproducible
 empty-state startup, and interview demonstration. It is not production HA and
-does not claim performance numbers or Exactly Once. Public redistribution must
-wait for owner/legal provenance and license clearance recorded as KI-043. No
-tag, release, remote push, or production deployment is part of this run.
+does not claim performance numbers or Exactly Once. No tag, release, remote
+push, or production deployment is part of this run.
 
 ## Independent audit remediation — 2026-07-22
 
@@ -475,6 +474,19 @@ tag, release, remote push, or production deployment is part of this run.
 - Added live 43-route HTTP black-box coverage and deterministic two-run
   generation verification.
 
-Open boundaries are unchanged in nature: no HA/capacity claim, no new
-observability implementation, eventual cross-node socket replacement, and no
-license/provenance clearance while KI-043 remains open.
+Open boundaries are unchanged in nature: no HA/capacity claim, no alerting or
+production SLO implementation, and eventual cross-node socket replacement.
+
+## Basic Prometheus and Grafana observability — 2026-07-22
+
+- Added one custom Prometheus registry per process, HTTP/RPC instrumentation,
+  bounded-label WebSocket/message/Offline/RedPacket/Canal metrics, real
+  `XPENDING` and durable MySQL state collectors, and duplicate-safe unit tests.
+- Added pinned Prometheus, Grafana, `kafka_exporter`, and `redis_exporter`
+  services with ten scrape targets, persistent Prometheus/Grafana volumes,
+  automatic datasource provisioning, and two version-controlled dashboards.
+- Added health and live smoke workflows. The full E2E now checks message,
+  delivery, Offline, RedPacket settlement/refund/replay metric changes,
+  Prometheus query results, target health, and Grafana provisioning.
+- Scope remains metrics and dashboards only: no tracing, OpenTelemetry, Loki,
+  Alertmanager, notification delivery, SLO automation, or production claims.

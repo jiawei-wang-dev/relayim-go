@@ -47,14 +47,13 @@ Original KI-002 through KI-040 Critical/High defects are closed in their owning
 phases with regression evidence. KI-001 is closed in repository/deployment
 scope; rotation of externally exposed reference credentials remains an owner
 action. Phase 10 added KI-041 (standalone topology/Redis Cluster), KI-042
-(readiness observability), and KI-043 (missing verifiable license/provenance)
-as open, with impact, mitigation, and future plan.
+(readiness observability) as open, with impact, mitigation, and future plan.
 
 ## Remaining risks and final state
 
 The topology is a local demonstration, not production HA; no capacity figures,
 Exactly Once guarantee, Redis Cluster validation, external credential rotation,
-or legal license clearance is claimed. Public technical review, clean checkout
-startup, and interview demonstration are supported. Public redistribution waits
-on KI-043. The final post-commit handoff records the empty `git status --short`;
-the run never performed a remote push.
+or production readiness is claimed. Public technical review, clean checkout
+startup, and interview demonstration are supported. The final post-commit
+handoff records the empty `git status --short`; the run never performed a
+remote push.

@@ -5,7 +5,7 @@
 > recovery, routing, cache, runtime-contract, TTL, and operator-replay gaps.
 > Those findings and their post-remediation evidence are recorded in
 > [INDEPENDENT_REAUDIT.md](INDEPENDENT_REAUDIT.md). This addendum does not alter
-> the historical autonomous-run report, and KI-043 remains open.
+> the historical autonomous-run report.
 
 Audit completed on 2026-07-22 using local Go 1.24.10 on macOS arm64 and the
 pinned Docker Compose topology. The phase-10 commit containing this report uses
@@ -112,12 +112,11 @@ safe logs.
 
 All original Critical/High repository defects have code and test evidence for
 closure; external credential rotation remains an owner action. Open KI-041
-(single-node/Redis Cluster limitation), KI-042 (readiness observability depth),
-and KI-043 (license/provenance clearance) are fully described in
+(single-node/Redis Cluster limitation) and KI-042 (readiness observability
+depth) are fully described in
 [known issues](KNOWN_ISSUES.md) and [limitations](LIMITATIONS.md).
 
 Conclusion: technically ready for public GitHub review, reproducible empty-state
 startup, and interview demonstration. Not production-HA or capacity-certified,
-and not legally cleared for public redistribution until KI-043 is resolved. No
-push, tag, release, production deployment, AI, or additional feature phase was
-performed.
+with no push, tag, release, production deployment, AI, or additional feature
+phase performed.

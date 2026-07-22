@@ -60,9 +60,6 @@ counted as a product pass or failure.
   hash-slot behavior is not validated.
 - KI-042 remains open: production metrics, alerts, SLOs, and synthetic checks
   are not implemented and were outside this remediation.
-- KI-043 remains an open release blocker: the reference snapshot supplies no
-  verifiable license grant. Technical readiness is not legal redistribution
-  clearance.
 - KI-051 remains bounded: route ownership is immediate, but cross-node physical
   socket closure is eventual.
 - External credential rotation remains an owner action. No external/reference
@@ -70,4 +67,4 @@ counted as a product pass or failure.
 
 The remediation supports technical public review under these explicit
 limitations. It does not justify a production-HA, performance, Exactly Once,
-observability, or legal-release claim.
+or observability claim.

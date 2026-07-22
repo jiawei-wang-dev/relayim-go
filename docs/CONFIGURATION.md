@@ -24,6 +24,7 @@ The implementation maps the pair to a Snowflake node ID as
 `datacenterID * 32 + workerID`.
 
 User RPC uses `RELAYIM_USER_RPC_LISTEN_ADDR`,
+`RELAYIM_USER_RPC_METRICS_ADDR` (dedicated internal HTTP metrics listener),
 `RELAYIM_USER_RPC_ADVERTISE_ADDR`, and the required independent
 `RELAYIM_USER_RPC_SNOWFLAKE_WORKER_ID` /
 `RELAYIM_USER_RPC_SNOWFLAKE_DATACENTER_ID` pair. It shares the configured

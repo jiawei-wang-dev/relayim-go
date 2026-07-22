@@ -113,7 +113,7 @@ func New(service string, registry *prometheus.Registry) (*Metrics, error) {
 	if m.messageDelivery, err = counter(registry, "relayim_message_delivery_total", "Realtime node delivery outcomes.", []string{"node", "result"}); err != nil {
 		return nil, err
 	}
-	if m.messageDeliveryDuration, err = histogram(registry, "relayim_message_delivery_duration_seconds", "Redis Stream consume-to-client-queue duration in seconds.", []string{"node", "result"}); err != nil {
+	if m.messageDeliveryDuration, err = histogram(registry, "relayim_message_delivery_duration_seconds", "Redis Stream consume-to-client-queue duration in seconds.", []string{"result"}); err != nil {
 		return nil, err
 	}
 	if m.kafkaConsumer, err = counter(registry, "relayim_kafka_consumer_total", "Kafka consumer outcomes.", []string{"consumer", "result"}); err != nil {
@@ -128,7 +128,7 @@ func New(service string, registry *prometheus.Registry) (*Metrics, error) {
 	if m.offlinePull, err = counter(registry, "relayim_offline_pull_total", "Offline pull outcomes.", []string{"result"}); err != nil {
 		return nil, err
 	}
-	if m.offlinePullCount, err = histogram(registry, "relayim_offline_pull_messages", "Messages returned per Offline pull.", []string{"source"}, prometheus.ExponentialBuckets(1, 2, 9)...); err != nil {
+	if m.offlinePullCount, err = histogram(registry, "relayim_offline_pull_messages", "Messages returned per Offline pull.", nil, prometheus.ExponentialBuckets(1, 2, 9)...); err != nil {
 		return nil, err
 	}
 	if m.offlineACK, err = counter(registry, "relayim_offline_ack_total", "Offline ACK outcomes.", []string{"result"}); err != nil {
@@ -243,7 +243,7 @@ func (m *Metrics) MessageRoute(result string) {
 }
 func (m *Metrics) ObserveDelivery(node, result string, elapsed time.Duration) {
 	m.messageDelivery.WithLabelValues(node, deliveryResult(result)).Inc()
-	m.messageDeliveryDuration.WithLabelValues(node, deliveryResult(result)).Observe(elapsed.Seconds())
+	m.messageDeliveryDuration.WithLabelValues(deliveryResult(result)).Observe(elapsed.Seconds())
 }
 func (m *Metrics) KafkaConsumer(consumer, result string) {
 	m.kafkaConsumer.WithLabelValues(consumer, consumerResult(result)).Inc()
@@ -259,7 +259,7 @@ func (m *Metrics) ObserveOfflinePull(result string, count int, elapsed time.Dura
 	m.offlinePull.WithLabelValues(result).Inc()
 	m.offlineDuration.WithLabelValues(result).Observe(elapsed.Seconds())
 	if result == "success" {
-		m.offlinePullCount.WithLabelValues("total").Observe(float64(count))
+		m.offlinePullCount.WithLabelValues().Observe(float64(count))
 	}
 }
 func (m *Metrics) OfflineACK(result string) { m.offlineACK.WithLabelValues(resultValue(result)).Inc() }

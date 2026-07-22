@@ -36,7 +36,7 @@ case "$action" in
     curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:$grafana_port/api/health" | jq -e '.database == "ok"' >/dev/null
     targets="$(curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:$prometheus_port/api/v1/targets?state=active")"
     jq -e '
-      [.data.activeTargets[] | select(.labels.job == "relayim-applications")] | length == 8 and
+      ([.data.activeTargets[] | select(.labels.job == "relayim-applications")] | length == 8) and
       ([.data.activeTargets[] | select(.labels.job == "relayim-applications") | .health] | all(. == "up")) and
       ([.data.activeTargets[] | select(.labels.job == "kafka-exporter") | .health] == ["up"]) and
       ([.data.activeTargets[] | select(.labels.job == "redis-exporter") | .health] == ["up"])

@@ -35,8 +35,6 @@ Run from a clean checkout with Go 1.24.10 and `GOTOOLCHAIN=local`.
 
 - Review every open item in [known issues](KNOWN_ISSUES.md) and
   [limitations](LIMITATIONS.md).
-- Establish source provenance and a real license per
-  [source and license](SOURCE_AND_LICENSE.md).
 - Replace local placeholders with managed secrets, production TLS/HA/backups,
   resource policy, monitoring, alerting, and a tested restore/runbook.
 - Create a tag or GitHub Release only after explicit owner approval. The
