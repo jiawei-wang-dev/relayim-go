@@ -30,59 +30,60 @@ RelayIM-Go 是一个基于 Go 和 go-zero 构建的分布式即时通信后端�
 ## 总体架构
 
 ```mermaid
-flowchart TB
-    Client["Client"] --> Gateway["Gateway"]
-    Client --> RTA["Realtime A"]
-    Client --> RTB["Realtime B"]
+flowchart LR
+    Client["Client"]
 
-    Gateway --> UserAPI["User API"]
-    Gateway --> Offline["Offline"]
-    Gateway --> RedPacket["RedPacket"]
+    subgraph Access["接入层"]
+        Gateway["Gateway"]
+        Realtime["Realtime A / B"]
+    end
 
-    UserRPC["User RPC"]
-    RTA --> UserRPC
-    RTB --> UserRPC
+    subgraph Business["业务服务"]
+        User["User API / RPC"]
+        Offline["Offline"]
+        RedPacket["RedPacket"]
+        Worker["Message Worker"]
+    end
 
-    RTA --> Kafka[("Kafka")]
-    RTB --> Kafka
-    RedPacket --> Kafka
-    Kafka --> Worker["Message Worker / Route Group"]
-    Kafka --> OfflineStore["Offline / Store Group"]
-    Worker --> Streams["Redis Stream"]
-    Streams --> RTA
-    Streams --> RTB
+    subgraph Messaging["消息基础设施"]
+        Kafka[("Kafka")]
+        Stream[("Redis Streams")]
+    end
 
-    UserAPI --> MySQL[("MySQL")]
-    UserRPC --> MySQL
-    OfflineStore --> MySQL
-    RedPacket --> MySQL
-    UserAPI --> Redis[("Redis")]
-    RedPacket --> Redis
-    UserAPI --> MinIO[("MinIO")]
-    Kafka --> KafkaExporter["Kafka Exporter"]
-    Redis --> RedisExporter["Redis Exporter"]
-    MySQL --> Canal["Canal"]
-    Canal --> Offline
+    subgraph Storage["数据与存储"]
+        MySQL[("MySQL")]
+        Redis[("Redis")]
+        MinIO[("MinIO")]
+        Canal["Canal"]
+        Etcd[("etcd")]
+    end
+
+    Client -->|"HTTP"| Gateway
+    Client <-->|"WebSocket"| Realtime
+    Gateway --> User
+    Gateway --> Offline
+    Gateway --> RedPacket
+    Realtime -->|"权限校验"| User
+    Realtime -->|"发布消息"| Kafka
+    Realtime -->|"路由租约"| Redis
+    Kafka -->|"Store Group"| Offline
+    Kafka -->|"Route Group"| Worker
+    Offline -->|"持久化"| MySQL
+    Worker -->|"在线路由"| Stream
+    Worker -->|"查询路由"| Redis
+    Stream --> Realtime
+    User --> MySQL
+    User --> Redis
+    User --> MinIO
     Offline --> Redis
-
-    Gateway -. "discovery" .-> Etcd[("etcd")]
-    UserAPI -. "register" .-> Etcd
-    Offline -. "register" .-> Etcd
-    RedPacket -. "register" .-> Etcd
-    RTA -. "register" .-> Etcd
-    RTB -. "register" .-> Etcd
-
-    Prometheus["Prometheus"] -. "scrape" .-> Gateway
-    Prometheus -. "scrape" .-> UserAPI
-    Prometheus -. "scrape" .-> UserRPC
-    Prometheus -. "scrape" .-> RTA
-    Prometheus -. "scrape" .-> RTB
-    Prometheus -. "scrape" .-> Worker
-    Prometheus -. "scrape" .-> Offline
-    Prometheus -. "scrape" .-> RedPacket
-    Prometheus -. "scrape" .-> KafkaExporter
-    Prometheus -. "scrape" .-> RedisExporter
-    Grafana["Grafana"] --> Prometheus
+    RedPacket --> MySQL
+    RedPacket --> Redis
+    RedPacket --> Kafka
+    RedPacket -->|"领取事件"| Stream
+    MySQL --> Canal
+    Canal --> Redis
+    Gateway -. "服务发现" .-> Etcd
+    Realtime -. "节点注册与发现" .-> Etcd
 ```
 
 | 组件 | 职责 |
@@ -93,47 +94,52 @@ flowchart TB
 | Message Worker | 消费独立 Route Group，解析在线路由并写入目标节点 Redis Stream。 |
 | Offline | 消费 Store Group 写入消息与通知，提供 Pull、ACK、历史查询和 Canal 热缓存投影。 |
 | RedPacket | 负责红包发送、领取、Outbox 发布、异步结算、重放与过期退款。 |
-| MySQL / Redis / Kafka | 分别承载持久化业务事实、租约/缓存/工作队列和 At-least-once 事件传输。 |
+| MySQL | 保存持久化业务事实，是业务数据的事实来源。 |
+| Redis | 承载在线路由、热缓存和可靠 Stream 工作队列。 |
+| Kafka | 解耦消息接入、持久化和在线投递链路。 |
+| etcd | 提供服务注册与发现。 |
+
+完整服务依赖和数据所有权参见 [架构文档](docs/ARCHITECTURE.md)。
 
 ## 核心消息链路
 
 ```mermaid
 sequenceDiagram
-    participant Sender as Sender Client
-    participant RT as Realtime
+    participant Sender as 发送端
+    participant RTA as Realtime A
     participant RPC as User RPC
-    participant Kafka
-    participant Store as Offline Store Group
+    participant Kafka as Kafka
+    participant Store as Store Consumer
     participant DB as MySQL
-    participant Route as Message Route Group
+    participant Route as Route Consumer
     participant Stream as Redis Stream
-    participant Target as Target Realtime
-    participant Receiver as Receiver Client
+    participant RTB as Realtime B
+    participant Receiver as 接收端
 
-    Sender->>RT: WebSocket message + clientMessageId
-    RT->>RPC: validate sender and session
-    RPC-->>RT: allowed
-    RT->>Kafka: publish message-topic
-    par Persistence
-        Kafka-->>Store: relayim-message-store-v1
-        Store->>DB: idempotent message insert
-    and Online routing
-        Kafka-->>Route: relayim-message-route-v1
-        Route->>Stream: XADD target node delivery
-        Stream-->>Target: XREADGROUP
-        Target->>Target: enqueue bounded writePump
-        alt enqueue succeeds
-            Target->>Stream: XACK and XDEL
-            Target-->>Receiver: messageId + createdTime
-        else unavailable or queue pressure
-            Target-->>Stream: keep Pending for recovery
-        end
+    Sender->>RTA: 发送消息
+    RTA->>RPC: 鉴权与业务校验
+    RPC-->>RTA: 校验通过
+    RTA->>Kafka: 发布标准消息事件
+    Kafka-->>RTA: 发布成功
+    RTA-->>Sender: 返回消息 ACK
+
+    par 持久化链路
+        Kafka->>Store: Store Group 消费
+        Store->>DB: 幂等写入消息
+    and 在线投递链路
+        Kafka->>Route: Route Group 消费
+        Route->>Route: 查询接收方在线路由
+        Route->>Stream: 写入目标节点 Stream
+        Stream->>RTB: 消费 Pending 消息
+        RTB->>RTB: 放入 writePump 发送队列
+        RTB->>Stream: 成功入队后 ACK
+        RTB-->>Receiver: 异步发送消息
     end
 ```
 
-1. Store 与 Route 使用不同 Consumer Group，使数据库持久化和在线投递分别推进；某条链路短暂失败时不会阻塞另一条链路的职责边界。
-2. 跨节点投递使用每节点 Redis Stream，路由端无需持有目标进程内连接；Pending 与 XAUTOCLAIM 为节点重启和慢客户端保留恢复入口。
-3. 整体采用 At-least-once processing；`messageId`、`clientMessageId` 和 MySQL 唯一约束将重复传输收敛为幂等业务效果。
+1. Store 与 Route 使用不同 Consumer Group，使持久化和在线投递独立执行。
+2. Redis Stream 提供 Pending、ACK 和 XAUTOCLAIM，用于跨节点失败恢复；消息在成功放入目标连接的发送队列后 ACK，不代表接收客户端已完成业务确认。
+3. 系统采用 At-least-once processing，通过 `messageId`、`clientMessageId` 和数据库唯一约束实现幂等业务效果。
 
 ## 三个核心技术难点
 
@@ -162,6 +168,20 @@ sequenceDiagram
 **结果：** 系统不依赖分布式事务或 Exactly Once，使用 At-least-once 工作流和幂等业务屏障完成单次入账与单次退款效果。
 
 ## 可观测性
+
+```mermaid
+flowchart LR
+    Apps["RelayIM 业务服务<br/>8 个 Metrics Endpoint"]
+    KafkaExporter["Kafka Exporter"]
+    RedisExporter["Redis Exporter"]
+    Prometheus["Prometheus<br/>10 / 10 Targets"]
+    Grafana["Grafana<br/>2 Dashboards"]
+
+    Apps -->|"/metrics"| Prometheus
+    KafkaExporter -->|"Kafka Lag"| Prometheus
+    RedisExporter -->|"Redis 状态"| Prometheus
+    Prometheus --> Grafana
+```
 
 Grafana 启动时自动加载 `RelayIM / System Overview` 和 `RelayIM / Messaging and Reliability`。Prometheus 抓取 8 个应用端点、Kafka Exporter 和 Redis Exporter，共 10 个 Target。
 

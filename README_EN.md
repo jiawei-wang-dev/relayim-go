@@ -30,59 +30,60 @@ Contract tests, schema tests, Compose configuration, and the observability smoke
 ## Architecture
 
 ```mermaid
-flowchart TB
-    Client["Client"] --> Gateway["Gateway"]
-    Client --> RTA["Realtime A"]
-    Client --> RTB["Realtime B"]
+flowchart LR
+    Client["Client"]
 
-    Gateway --> UserAPI["User API"]
-    Gateway --> Offline["Offline"]
-    Gateway --> RedPacket["RedPacket"]
+    subgraph Access["Access Layer"]
+        Gateway["Gateway"]
+        Realtime["Realtime A / B"]
+    end
 
-    UserRPC["User RPC"]
-    RTA --> UserRPC
-    RTB --> UserRPC
+    subgraph Business["Business Services"]
+        User["User API / RPC"]
+        Offline["Offline"]
+        RedPacket["RedPacket"]
+        Worker["Message Worker"]
+    end
 
-    RTA --> Kafka[("Kafka")]
-    RTB --> Kafka
-    RedPacket --> Kafka
-    Kafka --> Worker["Message Worker / Route Group"]
-    Kafka --> OfflineStore["Offline / Store Group"]
-    Worker --> Streams["Redis Stream"]
-    Streams --> RTA
-    Streams --> RTB
+    subgraph Messaging["Messaging Infrastructure"]
+        Kafka[("Kafka")]
+        Stream[("Redis Streams")]
+    end
 
-    UserAPI --> MySQL[("MySQL")]
-    UserRPC --> MySQL
-    OfflineStore --> MySQL
-    RedPacket --> MySQL
-    UserAPI --> Redis[("Redis")]
-    RedPacket --> Redis
-    UserAPI --> MinIO[("MinIO")]
-    Kafka --> KafkaExporter["Kafka Exporter"]
-    Redis --> RedisExporter["Redis Exporter"]
-    MySQL --> Canal["Canal"]
-    Canal --> Offline
+    subgraph Storage["Data and Storage"]
+        MySQL[("MySQL")]
+        Redis[("Redis")]
+        MinIO[("MinIO")]
+        Canal["Canal"]
+        Etcd[("etcd")]
+    end
+
+    Client -->|"HTTP"| Gateway
+    Client <-->|"WebSocket"| Realtime
+    Gateway --> User
+    Gateway --> Offline
+    Gateway --> RedPacket
+    Realtime -->|"Authorization"| User
+    Realtime -->|"Publish message"| Kafka
+    Realtime -->|"Route lease"| Redis
+    Kafka -->|"Store Group"| Offline
+    Kafka -->|"Route Group"| Worker
+    Offline -->|"Persist"| MySQL
+    Worker -->|"Online route"| Stream
+    Worker -->|"Resolve route"| Redis
+    Stream --> Realtime
+    User --> MySQL
+    User --> Redis
+    User --> MinIO
     Offline --> Redis
-
-    Gateway -. "discovery" .-> Etcd[("etcd")]
-    UserAPI -. "register" .-> Etcd
-    Offline -. "register" .-> Etcd
-    RedPacket -. "register" .-> Etcd
-    RTA -. "register" .-> Etcd
-    RTB -. "register" .-> Etcd
-
-    Prometheus["Prometheus"] -. "scrape" .-> Gateway
-    Prometheus -. "scrape" .-> UserAPI
-    Prometheus -. "scrape" .-> UserRPC
-    Prometheus -. "scrape" .-> RTA
-    Prometheus -. "scrape" .-> RTB
-    Prometheus -. "scrape" .-> Worker
-    Prometheus -. "scrape" .-> Offline
-    Prometheus -. "scrape" .-> RedPacket
-    Prometheus -. "scrape" .-> KafkaExporter
-    Prometheus -. "scrape" .-> RedisExporter
-    Grafana["Grafana"] --> Prometheus
+    RedPacket --> MySQL
+    RedPacket --> Redis
+    RedPacket --> Kafka
+    RedPacket -->|"Claim events"| Stream
+    MySQL --> Canal
+    Canal --> Redis
+    Gateway -. "Service discovery" .-> Etcd
+    Realtime -. "Node registration and discovery" .-> Etcd
 ```
 
 | Component | Responsibility |
@@ -93,47 +94,52 @@ flowchart TB
 | Message Worker | Consumes the Route group, resolves online routes, and appends work to target-node Redis Streams. |
 | Offline | Consumes the Store group, persists messages and notifications, serves Pull/ACK/history, and maintains the Canal hot projection. |
 | RedPacket | Owns send, claim, Outbox publication, settlement, replay, expiry, and refund workflows. |
-| MySQL / Redis / Kafka | Provide durable business truth, leases/caches/work queues, and at-least-once event transport respectively. |
+| MySQL | Stores durable business facts and remains the source of truth. |
+| Redis | Provides online routing, hot caches, and reliable Stream work queues. |
+| Kafka | Decouples message ingress, persistence, and online delivery. |
+| etcd | Provides service registration and discovery. |
+
+See the [architecture documentation](docs/ARCHITECTURE.md) for complete service dependencies and data ownership.
 
 ## Core message path
 
 ```mermaid
 sequenceDiagram
-    participant Sender as Sender Client
-    participant RT as Realtime
+    participant Sender as Sender
+    participant RTA as Realtime A
     participant RPC as User RPC
-    participant Kafka
-    participant Store as Offline Store Group
+    participant Kafka as Kafka
+    participant Store as Store Consumer
     participant DB as MySQL
-    participant Route as Message Route Group
+    participant Route as Route Consumer
     participant Stream as Redis Stream
-    participant Target as Target Realtime
-    participant Receiver as Receiver Client
+    participant RTB as Realtime B
+    participant Receiver as Receiver
 
-    Sender->>RT: WebSocket message + clientMessageId
-    RT->>RPC: validate sender and session
-    RPC-->>RT: allowed
-    RT->>Kafka: publish message-topic
-    par Persistence
-        Kafka-->>Store: relayim-message-store-v1
-        Store->>DB: idempotent message insert
-    and Online routing
-        Kafka-->>Route: relayim-message-route-v1
-        Route->>Stream: XADD target node delivery
-        Stream-->>Target: XREADGROUP
-        Target->>Target: enqueue bounded writePump
-        alt enqueue succeeds
-            Target->>Stream: XACK and XDEL
-            Target-->>Receiver: messageId + createdTime
-        else unavailable or queue pressure
-            Target-->>Stream: keep Pending for recovery
-        end
+    Sender->>RTA: Send message
+    RTA->>RPC: Authentication and business validation
+    RPC-->>RTA: Allowed
+    RTA->>Kafka: Publish canonical event
+    Kafka-->>RTA: Publish succeeds
+    RTA-->>Sender: Return message ACK
+
+    par Persistence path
+        Kafka->>Store: Store Group consumes
+        Store->>DB: Idempotent insert
+    and Online delivery path
+        Kafka->>Route: Route Group consumes
+        Route->>Route: Resolve receiver's online route
+        Route->>Stream: Append to target-node Stream
+        Stream->>RTB: Consume Pending entry
+        RTB->>RTB: Enqueue to writePump
+        RTB->>Stream: ACK after successful enqueue
+        RTB-->>Receiver: Send asynchronously
     end
 ```
 
-1. Store and Route use different consumer groups so persistence and online delivery advance independently instead of sharing one failure boundary.
-2. Per-node Redis Streams decouple routing from in-process connections; Pending entries and XAUTOCLAIM provide a recovery point after node failure or queue pressure.
-3. The system uses at-least-once processing. `messageId`, `clientMessageId`, and MySQL unique constraints turn duplicate transport into idempotent business effects.
+1. Store and Route use independent consumer groups, allowing persistence and online delivery to proceed separately.
+2. Redis Streams provide Pending entries, ACK, and XAUTOCLAIM for cross-node pending recovery. An entry is ACKed after successful enqueue to the target connection, not as a client delivery acknowledgement.
+3. The system uses at-least-once processing. `messageId`, `clientMessageId`, and database unique constraints produce idempotent business effects.
 
 ## Three engineering challenges
 
@@ -162,6 +168,20 @@ sequenceDiagram
 **Outcome:** The design avoids distributed transactions and Exactly Once claims. At-least-once work and idempotent barriers produce single-credit and single-refund business effects.
 
 ## Observability
+
+```mermaid
+flowchart LR
+    Apps["RelayIM Services<br/>8 Metrics Endpoints"]
+    KafkaExporter["Kafka Exporter"]
+    RedisExporter["Redis Exporter"]
+    Prometheus["Prometheus<br/>10 / 10 Targets"]
+    Grafana["Grafana<br/>2 Dashboards"]
+
+    Apps -->|"/metrics"| Prometheus
+    KafkaExporter -->|"Kafka Lag"| Prometheus
+    RedisExporter -->|"Redis Status"| Prometheus
+    Prometheus --> Grafana
+```
 
 Grafana provisions `RelayIM / System Overview` and `RelayIM / Messaging and Reliability` at startup. Prometheus scrapes eight application endpoints plus the Kafka and Redis exporters, for 10 targets in total.
 

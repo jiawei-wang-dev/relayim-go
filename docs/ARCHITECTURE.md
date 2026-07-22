@@ -57,6 +57,8 @@ flowchart LR
     RT2 -. lease .-> E
 ```
 
+This diagram shows the complete service dependencies. The README uses a simplified business architecture so readers can understand the core path quickly.
+
 ## Service responsibilities
 
 | Service | Responsibility | Must not do |
