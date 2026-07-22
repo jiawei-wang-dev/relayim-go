@@ -1,0 +1,35 @@
+global:
+  scrape_interval: 10s
+  scrape_timeout: 5s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: relayim-applications
+    metrics_path: /metrics
+    static_configs:
+      - targets: [relayim-gateway:8080]
+        labels: {service: gateway, node: gateway}
+      - targets: [relayim-user-api:8081]
+        labels: {service: user-api, node: user-api}
+      - targets: [relayim-user-rpc:9091]
+        labels: {service: user-rpc, node: user-rpc}
+      - targets: [relayim-realtime-a:8083]
+        labels: {service: realtime, node: realtime-a}
+      - targets: [relayim-realtime-b:8083]
+        labels: {service: realtime, node: realtime-b}
+      - targets: [relayim-message-worker:8084]
+        labels: {service: message-worker, node: message-worker}
+      - targets: [relayim-offline:8085]
+        labels: {service: offline, node: offline}
+      - targets: [relayim-redpacket:8086]
+        labels: {service: redpacket, node: redpacket}
+
+  - job_name: kafka-exporter
+    static_configs:
+      - targets: [kafka-exporter:9308]
+        labels: {service: kafka, node: kafka-exporter}
+
+  - job_name: redis-exporter
+    static_configs:
+      - targets: [redis-exporter:9121]
+        labels: {service: redis, node: redis-exporter}

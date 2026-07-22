@@ -6,7 +6,7 @@ COMPOSE_ENV_FILE ?= .env
 COMPOSE_PROJECT_NAME ?= relayim
 GO_FILES := $(shell find . -type f -name '*.go' -not -path './.git/*')
 
-.PHONY: bootstrap fmt tidy verify test test-race vet check compose-config compose-up compose-down compose-reset logs health clean migrate run-gateway run-user run-user-rpc run-realtime run-message-worker run-offline run-redpacket replay-redpacket-outbox e2e e2e-phase4 e2e-phase5 e2e-phase6 e2e-phase7 e2e-phase8 tools generate generate-api generate-rpc generate-model
+.PHONY: bootstrap fmt tidy verify test test-race vet check compose-config compose-up compose-down compose-reset logs health observability-up observability-down observability-health observability-smoke clean migrate run-gateway run-user run-user-rpc run-realtime run-message-worker run-offline run-redpacket replay-redpacket-outbox e2e e2e-phase4 e2e-phase5 e2e-phase6 e2e-phase7 e2e-phase8 tools generate generate-api generate-rpc generate-model
 
 TOOLS_DIR ?= $(CURDIR)/.tools
 
@@ -48,6 +48,18 @@ logs:
 
 health:
 	./scripts/compose.sh health $(COMPOSE_ENV_FILE) $(COMPOSE_PROJECT_NAME)
+
+observability-up:
+	./scripts/observability.sh up $(COMPOSE_ENV_FILE) $(COMPOSE_PROJECT_NAME)
+
+observability-down:
+	./scripts/observability.sh down $(COMPOSE_ENV_FILE) $(COMPOSE_PROJECT_NAME)
+
+observability-health:
+	./scripts/observability.sh health $(COMPOSE_ENV_FILE) $(COMPOSE_PROJECT_NAME)
+
+observability-smoke:
+	./scripts/observability-smoke.sh $(COMPOSE_ENV_FILE) $(COMPOSE_PROJECT_NAME)
 
 e2e:
 	./scripts/e2e_full.sh
