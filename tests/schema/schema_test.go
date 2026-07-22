@@ -18,7 +18,7 @@ func TestDomainMigrationDefinesRequiredTablesAndIndexes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(migrations) != 4 || migrations[0].Version != 1 || migrations[1].Version != 2 || migrations[2].Version != 3 || migrations[3].Version != 4 {
+	if len(migrations) != 5 || migrations[0].Version != 1 || migrations[1].Version != 2 || migrations[2].Version != 3 || migrations[3].Version != 4 || migrations[4].Version != 5 {
 		t.Fatalf("migration order mismatch: %#v", migrations)
 	}
 	schema := migrations[1].SQL
@@ -60,6 +60,10 @@ func TestDomainMigrationDefinesRequiredTablesAndIndexes(t *testing.T) {
 	reliabilitySchema := migrations[3].SQL
 	for _, required := range []string{"client_request_id VARCHAR(64)", "message_id BIGINT", "uk_red_packet_sender_request", "uk_red_packet_message", "locked_by VARCHAR(128)", "locked_until DATETIME(3)", "idx_outbox_claim", "uk_balance_log_business_effect"} {
 		assertContains(t, reliabilitySchema, required)
+	}
+	recoverySchema := migrations[4].SQL
+	for _, required := range []string{"CREATE TABLE IF NOT EXISTS `red_packet_claim_failure`", "PRIMARY KEY (`claim_id`)", "original_stream_id", "retry_reason", "retry_count", "idx_red_packet_claim_failure_replay"} {
+		assertContains(t, recoverySchema, required)
 	}
 }
 

@@ -115,7 +115,11 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	relay, err := redpacket.NewClaimRelay(redisClient, keys, publishers, redpacket.ClaimRelayConfig{ConsumerName: config.NodeID, ReadBlock: config.ReadBlock, ClaimIdle: config.ClaimIdle, BatchSize: config.BatchSize, MaxDeliveries: config.RelayMaxDeliveries})
+	relay, err := redpacket.NewClaimRelay(redisClient, keys, publishers, store, redpacket.ClaimRelayConfig{ConsumerName: config.NodeID, ReadBlock: config.ReadBlock, ClaimIdle: config.ClaimIdle, BatchSize: config.BatchSize, MaxDeliveries: config.RelayMaxDeliveries})
+	if err != nil {
+		return err
+	}
+	claimReplayer, err := redpacket.NewClaimFailureReplayer(store, publishers, config.NodeID, config.RunnerInterval, config.OutboxClaimTTL, int(config.BatchSize))
 	if err != nil {
 		return err
 	}
@@ -132,7 +136,7 @@ func run(ctx context.Context) error {
 		return err
 	}
 	ready := func() bool {
-		return outboxRunner.Ready() && relay.Ready() && settlementConsumer.Ready() && expiration.Ready()
+		return outboxRunner.Ready() && relay.Ready() && claimReplayer.Ready() && settlementConsumer.Ready() && expiration.Ready()
 	}
 	handler, err := redpacket.NewHandler(service, signer, ready)
 	if err != nil {
@@ -145,9 +149,10 @@ func run(ctx context.Context) error {
 	}
 	defer registrar.Close()
 	workerCtx, cancelWorkers := context.WithCancel(ctx)
-	errorsChannel := make(chan error, 5)
+	errorsChannel := make(chan error, 6)
 	go func() { errorsChannel <- outboxRunner.Run(workerCtx) }()
 	go func() { errorsChannel <- relay.Run(workerCtx) }()
+	go func() { errorsChannel <- claimReplayer.Run(workerCtx) }()
 	go func() { errorsChannel <- settlementConsumer.Run(workerCtx) }()
 	go func() { errorsChannel <- expiration.Run(workerCtx) }()
 	go func() { errorsChannel <- server.ListenAndServe() }()
@@ -168,7 +173,7 @@ func run(ctx context.Context) error {
 	defer cancelShutdown()
 	serverErr := server.Shutdown(shutdownCtx)
 	consumerErr := settlementConsumer.Close()
-	for completed < 5 {
+	for completed < 6 {
 		select {
 		case stopped := <-errorsChannel:
 			completed++

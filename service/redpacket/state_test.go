@@ -2,10 +2,12 @@ package redpacket
 
 import (
 	"context"
-	"github.com/alicebob/miniredis/v2"
-	redis "github.com/redis/go-redis/v9"
 	"testing"
 	"time"
+
+	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/alicebob/miniredis/v2"
+	redis "github.com/redis/go-redis/v9"
 )
 
 func newTestState(t *testing.T) (*RedisState, *redis.Client) {
@@ -84,6 +86,46 @@ func TestExpirationProcessingAndReaperNeverDropWork(t *testing.T) {
 	ids, err = state.MoveExpired(context.Background(), 10, now.Add(8*time.Second))
 	if err != nil || len(ids) != 1 {
 		t.Fatalf("recovered ids=%v err=%v", ids, err)
+	}
+}
+
+func TestExpirationWaitsForUnsettledReplayThenDoesNotRefundCompletedPacket(t *testing.T) {
+	state, client := newTestState(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	state.now = func() time.Time { return now }
+	if err := state.Initialize(ctx, 7, now.Add(time.Hour), []int64{5}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.Claim(ctx, 7, 8, "claim-pending-replay"); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.ZAdd(ctx, state.keys.Expire(), redis.Z{Score: float64(now.Add(-time.Second).UnixMilli()), Member: "7"}).Err(); err != nil {
+		t.Fatal(err)
+	}
+	store, mock, cleanup := newRPStore(t)
+	defer cleanup()
+	lock, _ := NewRedisLock(client, state.keys.Lock(), "node-a", 2*time.Millisecond)
+	runner, _ := NewExpirationRunner(store, state, lock, ExpirationConfig{Interval: time.Millisecond, LockTTL: 2 * time.Millisecond, ProcessingTimeout: 3 * time.Millisecond, BatchSize: 10})
+	packetColumns := []string{"red_packet_id", "sender_id", "session_id", "message_id", "session_type", "red_packet_wrapper_text", "red_packet_type", "total_amount", "total_count", "received_amount", "received_count", "refunded_amount", "status", "version", "expires_time", "created_time"}
+	mock.ExpectQuery("FROM red_packet WHERE red_packet_id=\\?").WithArgs(int64(7)).WillReturnRows(sqlmock.NewRows(packetColumns).AddRow(7, 1, 9, 10, 0, "", TypeNormal, 5, 1, 0, 0, 0, StatusActive, 0, now.Add(-time.Second), now.Add(-time.Hour)))
+	if err := runner.runOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if client.Exists(ctx, state.keys.Meta(7)).Val() != 1 {
+		t.Fatal("expiration cleaned state while a durable claim still required replay")
+	}
+	state.now = func() time.Time { return now.Add(time.Hour) }
+	mock.ExpectQuery("FROM red_packet WHERE red_packet_id=\\?").WithArgs(int64(7)).WillReturnRows(sqlmock.NewRows(packetColumns).AddRow(7, 1, 9, 10, 0, "", TypeNormal, 5, 1, 5, 1, 0, StatusCompleted, 1, now.Add(-time.Second), now.Add(-time.Hour)))
+	expireColumns := []string{"red_packet_id", "sender_id", "total_amount", "total_count", "received_amount", "received_count", "refunded_amount", "status", "version", "expires_time"}
+	mock.ExpectBegin()
+	mock.ExpectQuery("FROM red_packet WHERE red_packet_id=\\? FOR UPDATE").WithArgs(int64(7)).WillReturnRows(sqlmock.NewRows(expireColumns).AddRow(7, 1, 5, 1, 5, 1, 0, StatusCompleted, 1, now.Add(-time.Second)))
+	mock.ExpectCommit()
+	if err := runner.runOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }
 func TestRedisLockCannotReleaseOrRenewAnotherOwner(t *testing.T) {

@@ -24,15 +24,16 @@ type ClaimRelay struct {
 	client    redis.UniversalClient
 	keys      KeyBuilder
 	publisher MessagePublisher
+	failures  ClaimFailurePersister
 	config    ClaimRelayConfig
 	ready     atomic.Bool
 }
 
-func NewClaimRelay(client redis.UniversalClient, keys KeyBuilder, publisher MessagePublisher, config ClaimRelayConfig) (*ClaimRelay, error) {
-	if client == nil || publisher == nil || strings.TrimSpace(config.ConsumerName) == "" || config.ReadBlock <= 0 || config.ClaimIdle <= config.ReadBlock || config.BatchSize < 1 || config.BatchSize > 500 || config.MaxDeliveries < 1 {
+func NewClaimRelay(client redis.UniversalClient, keys KeyBuilder, publisher MessagePublisher, failures ClaimFailurePersister, config ClaimRelayConfig) (*ClaimRelay, error) {
+	if client == nil || publisher == nil || failures == nil || strings.TrimSpace(config.ConsumerName) == "" || config.ReadBlock <= 0 || config.ClaimIdle <= config.ReadBlock || config.BatchSize < 1 || config.BatchSize > 500 || config.MaxDeliveries < 1 {
 		return nil, errors.New("invalid red packet claim relay configuration")
 	}
-	return &ClaimRelay{client: client, keys: keys, publisher: publisher, config: config}, nil
+	return &ClaimRelay{client: client, keys: keys, publisher: publisher, failures: failures, config: config}, nil
 }
 func (r *ClaimRelay) Ready() bool { return r.ready.Load() }
 func (r *ClaimRelay) Initialize(ctx context.Context) error {
@@ -113,14 +114,21 @@ func (r *ClaimRelay) process(ctx context.Context, message redis.XMessage) error 
 			return errors.Join(fmt.Errorf("publish red packet claim: %w", err), pendingErr)
 		}
 		if len(pending) > 0 && pending[0].RetryCount >= r.config.MaxDeliveries {
-			return r.deadLetter(ctx, message.ID, "KAFKA_RETRY_EXHAUSTED")
+			failure := ClaimFailure{ClaimID: payload.ClaimID, RedPacketID: payload.RedPacketID, ReceiverID: payload.ReceiverID, Amount: payload.Amount, ReceivedAt: payload.ReceivedAt, EventVersion: event.RedPacketEventVersion, OriginalStreamID: message.ID, RetryReason: "KAFKA_RETRY_EXHAUSTED", RetryCount: pending[0].RetryCount}
+			if saveErr := r.failures.SaveClaimFailure(ctx, failure); saveErr != nil {
+				return errors.Join(fmt.Errorf("publish red packet claim: %w", err), fmt.Errorf("persist replayable red packet claim: %w", saveErr))
+			}
+			return r.ackAndDelete(ctx, message.ID)
 		}
 		return fmt.Errorf("publish red packet claim: %w", err)
 	}
-	if err = r.client.XAck(ctx, r.keys.ReceiveStream(), ClaimRelayGroup, message.ID).Err(); err != nil {
+	return r.ackAndDelete(ctx, message.ID)
+}
+func (r *ClaimRelay) ackAndDelete(ctx context.Context, messageID string) error {
+	if err := r.client.XAck(ctx, r.keys.ReceiveStream(), ClaimRelayGroup, messageID).Err(); err != nil {
 		return fmt.Errorf("ACK red packet claim stream: %w", err)
 	}
-	return r.client.XDel(ctx, r.keys.ReceiveStream(), message.ID).Err()
+	return r.client.XDel(ctx, r.keys.ReceiveStream(), messageID).Err()
 }
 func (r *ClaimRelay) deadLetter(ctx context.Context, messageID, reason string) error {
 	pipe := r.client.TxPipeline()
