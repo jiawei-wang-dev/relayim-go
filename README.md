@@ -20,7 +20,7 @@ RelayIM-Go 是一个基于 Go 和 go-zero 构建的分布式即时通信后端�
 |---|---:|
 | HTTP 路由 | 43 |
 | User RPC 方法 | 6 |
-| 核心业务表 | 13 |
+| 数据库表 | 18 |
 | Realtime 节点 | 2 |
 | Prometheus Target | 10 |
 | Grafana Dashboard | 2 |
@@ -79,7 +79,6 @@ flowchart LR
     RedPacket --> MySQL
     RedPacket --> Redis
     RedPacket --> Kafka
-    RedPacket -->|"领取事件"| Stream
     MySQL --> Canal
     Canal --> Redis
     Gateway -. "服务发现" .-> Etcd
@@ -90,7 +89,7 @@ flowchart LR
 |---|---|
 | Gateway | 校验会话、注入可信身份，并通过 etcd 发现将 HTTP 请求代理到业务服务。 |
 | User API / RPC | 负责认证、资料、好友、群组、会话与消息权限校验。 |
-| Realtime | 管理 WebSocket 生命周期，完成消息校验、Kafka 发布和节点 Stream 投递。 |
+| Realtime | 管理 WebSocket 生命周期，完成消息校验与 Kafka 发布，并消费本节点 Redis Stream，将消息放入在线连接的发送队列。 |
 | Message Worker | 消费独立 Route Group，解析在线路由并写入目标节点 Redis Stream。 |
 | Offline | 消费 Store Group 写入消息与通知，提供 Pull、ACK、历史查询和 Canal 热缓存投影。 |
 | RedPacket | 负责红包发送、领取、Outbox 发布、异步结算、重放与过期退款。 |

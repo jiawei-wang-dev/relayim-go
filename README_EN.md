@@ -20,7 +20,7 @@ The project focuses on multi-node routing, duplicate delivery, offline cursor co
 |---|---:|
 | HTTP routes | 43 |
 | User RPC methods | 6 |
-| Core business tables | 13 |
+| Database tables | 18 |
 | Realtime nodes | 2 |
 | Prometheus targets | 10 |
 | Grafana dashboards | 2 |
@@ -79,7 +79,6 @@ flowchart LR
     RedPacket --> MySQL
     RedPacket --> Redis
     RedPacket --> Kafka
-    RedPacket -->|"Claim events"| Stream
     MySQL --> Canal
     Canal --> Redis
     Gateway -. "Service discovery" .-> Etcd
@@ -90,7 +89,7 @@ flowchart LR
 |---|---|
 | Gateway | Validates sessions, injects trusted identity, and proxies HTTP traffic through etcd discovery. |
 | User API / RPC | Owns authentication, profiles, friends, groups, sessions, and message authorization. |
-| Realtime | Owns WebSocket lifecycle, message validation, Kafka publication, and node Stream delivery. |
+| Realtime | Owns the WebSocket lifecycle, validates and publishes inbound messages to Kafka, and consumes the node-specific Redis Stream before enqueueing deliveries to active connections. |
 | Message Worker | Consumes the Route group, resolves online routes, and appends work to target-node Redis Streams. |
 | Offline | Consumes the Store group, persists messages and notifications, serves Pull/ACK/history, and maintains the Canal hot projection. |
 | RedPacket | Owns send, claim, Outbox publication, settlement, replay, expiry, and refund workflows. |
