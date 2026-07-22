@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jiawei-wang-dev/relayim-go/common/event"
+	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
 	"github.com/jiawei-wang-dev/relayim-go/service/message"
 )
 
@@ -14,20 +15,29 @@ type NotificationStore interface {
 	InsertNotification(context.Context, event.NotificationPayload) (bool, error)
 }
 type NotificationStoreHandler struct {
-	store NotificationStore
-	dlq   message.DeadLetterRecorder
+	store   NotificationStore
+	dlq     message.DeadLetterRecorder
+	metrics *relaymetrics.Metrics
 }
 
-func NewNotificationStoreHandler(store NotificationStore, dlq message.DeadLetterRecorder) (*NotificationStoreHandler, error) {
+func NewNotificationStoreHandler(store NotificationStore, dlq message.DeadLetterRecorder, metric ...*relaymetrics.Metrics) (*NotificationStoreHandler, error) {
 	if store == nil || dlq == nil {
 		return nil, errors.New("notification store handler dependencies are required")
 	}
-	return &NotificationStoreHandler{store: store, dlq: dlq}, nil
+	h := &NotificationStoreHandler{store: store, dlq: dlq}
+	if len(metric) > 0 {
+		h.metrics = metric[0]
+	}
+	return h, nil
 }
 func (h *NotificationStoreHandler) Handle(ctx context.Context, payload []byte) error {
 	notification, err := event.DecodeNotification(payload)
 	if err != nil {
-		return h.dlq.Record(ctx, message.DeadLetter{Source: "notification-store", Topic: event.NotificationTopic, Group: event.NotificationStoreGroup, EventType: event.NotificationEventType, EventVersion: event.NotificationEventVersion, ErrorCode: "INVALID_EVENT", ErrorMessage: "canonical notification event rejected", Payload: payload})
+		err = h.dlq.Record(ctx, message.DeadLetter{Source: "notification-store", Topic: event.NotificationTopic, Group: event.NotificationStoreGroup, EventType: event.NotificationEventType, EventVersion: event.NotificationEventVersion, ErrorCode: "INVALID_EVENT", ErrorMessage: "canonical notification event rejected", Payload: payload})
+		if h.metrics != nil && err == nil {
+			h.metrics.DeadLetter(event.NotificationEventType, "invalid_payload")
+		}
+		return err
 	}
 	if _, err = h.store.InsertNotification(ctx, notification.Payload); err != nil {
 		return fmt.Errorf("store canonical notification: %w", err)

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jiawei-wang-dev/relayim-go/common/event"
+	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
 	"github.com/jiawei-wang-dev/relayim-go/common/txctx"
 )
 
@@ -124,13 +125,18 @@ type ClaimFailureReplayer struct {
 	interval, claimTTL time.Duration
 	batchSize          int
 	ready              atomic.Bool
+	metrics            *relaymetrics.Metrics
 }
 
-func NewClaimFailureReplayer(store ClaimFailureReplayStore, publisher MessagePublisher, owner string, interval, claimTTL time.Duration, batchSize int) (*ClaimFailureReplayer, error) {
+func NewClaimFailureReplayer(store ClaimFailureReplayStore, publisher MessagePublisher, owner string, interval, claimTTL time.Duration, batchSize int, metric ...*relaymetrics.Metrics) (*ClaimFailureReplayer, error) {
 	if store == nil || publisher == nil || strings.TrimSpace(owner) == "" || interval <= 0 || claimTTL <= interval || batchSize < 1 || batchSize > 500 {
 		return nil, errors.New("invalid red packet claim failure replayer configuration")
 	}
-	return &ClaimFailureReplayer{store: store, publisher: publisher, owner: owner, interval: interval, claimTTL: claimTTL, batchSize: batchSize}, nil
+	r := &ClaimFailureReplayer{store: store, publisher: publisher, owner: owner, interval: interval, claimTTL: claimTTL, batchSize: batchSize}
+	if len(metric) > 0 {
+		r.metrics = metric[0]
+	}
+	return r, nil
 }
 
 func (r *ClaimFailureReplayer) Ready() bool { return r.ready.Load() }
@@ -157,6 +163,9 @@ func (r *ClaimFailureReplayer) runBatch(ctx context.Context) error {
 	now := time.Now().UTC()
 	rows, err := r.store.ClaimReplayFailures(ctx, r.owner, now, r.claimTTL, r.batchSize)
 	if err != nil {
+		if r.metrics != nil {
+			r.metrics.RedPacketReplay("claim", "failed")
+		}
 		return fmt.Errorf("claim durable red packet failures: %w", err)
 	}
 	for _, row := range rows {
@@ -170,13 +179,22 @@ func (r *ClaimFailureReplayer) runBatch(ctx context.Context) error {
 			return encodeErr
 		}
 		if err = r.publisher.KPushBytes(ctx, event.RedPacketClaimedTopic, claimed.KafkaKey(), encoded); err != nil {
+			if r.metrics != nil {
+				r.metrics.RedPacketReplay("claim", "failed")
+			}
 			if retryErr := r.store.RetryClaimReplay(ctx, row.ClaimID, r.owner, now.Add(outboxBackoff(row.RetryCount)), "KAFKA_FAILED"); retryErr != nil {
 				return errors.Join(err, retryErr)
 			}
 			continue
 		}
 		if err = r.store.CompleteClaimReplay(ctx, row.ClaimID, r.owner); err != nil {
+			if r.metrics != nil {
+				r.metrics.RedPacketReplay("claim", "failed")
+			}
 			return fmt.Errorf("complete durable red packet claim replay: %w", err)
+		}
+		if r.metrics != nil {
+			r.metrics.RedPacketReplay("claim", "success")
 		}
 	}
 	return nil

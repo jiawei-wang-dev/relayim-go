@@ -14,6 +14,7 @@ import (
 	"github.com/jiawei-wang-dev/relayim-go/common/idgen"
 	commonkafka "github.com/jiawei-wang-dev/relayim-go/common/kafka"
 	"github.com/jiawei-wang-dev/relayim-go/common/logsafe"
+	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
 	"github.com/jiawei-wang-dev/relayim-go/common/restserver"
 	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen"
 	"github.com/jiawei-wang-dev/relayim-go/service/message"
@@ -38,6 +39,10 @@ func main() {
 func run(ctx context.Context) error {
 	sqlx.DisableLog()
 	config, err := redpacket.LoadConfig()
+	if err != nil {
+		return err
+	}
+	metric, err := relaymetrics.NewRegistry("redpacket")
 	if err != nil {
 		return err
 	}
@@ -91,7 +96,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	service, err := redpacket.NewService(store, state, profiles, ids, config.ValidFor, redpacket.NewRandom(time.Now().UnixNano()))
+	service, err := redpacket.NewService(store, state, profiles, ids, config.ValidFor, redpacket.NewRandom(time.Now().UnixNano()), metric)
 	if err != nil {
 		return err
 	}
@@ -103,7 +108,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	settlementHandler, err := redpacket.NewSettlementHandler(store, state, dlq)
+	settlementHandler, err := redpacket.NewSettlementHandler(store, state, dlq, metric)
 	if err != nil {
 		return err
 	}
@@ -112,15 +117,17 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	outboxRunner, err := redpacket.NewOutboxRunner(store, state, publishers, config.NodeID, config.RunnerInterval, config.OutboxClaimTTL, config.MaxRetries)
+	settlementConsumer.SetMetrics("redpacket_settlement", metric)
+	outboxRunner, err := redpacket.NewOutboxRunner(store, state, publishers, config.NodeID, config.RunnerInterval, config.OutboxClaimTTL, config.MaxRetries, metric)
 	if err != nil {
 		return err
 	}
-	relay, err := redpacket.NewClaimRelay(redisClient, keys, publishers, store, redpacket.ClaimRelayConfig{ConsumerName: config.NodeID, ReadBlock: config.ReadBlock, ClaimIdle: config.ClaimIdle, BatchSize: config.BatchSize, MaxDeliveries: config.RelayMaxDeliveries})
+	relay, err := redpacket.NewClaimRelay(redisClient, keys, publishers, store, redpacket.ClaimRelayConfig{ConsumerName: config.NodeID, ReadBlock: config.ReadBlock, ClaimIdle: config.ClaimIdle, BatchSize: config.BatchSize, MaxDeliveries: config.RelayMaxDeliveries}, metric)
 	if err != nil {
 		return err
 	}
-	claimReplayer, err := redpacket.NewClaimFailureReplayer(store, publishers, config.NodeID, config.RunnerInterval, config.OutboxClaimTTL, int(config.BatchSize))
+	relaymetrics.RunStreamPendingCollector(ctx, metric, redisClient, []relaymetrics.StreamGroup{{Stream: keys.ReceiveStream(), Group: redpacket.ClaimRelayGroup}}, 15*time.Second, logger)
+	claimReplayer, err := redpacket.NewClaimFailureReplayer(store, publishers, config.NodeID, config.RunnerInterval, config.OutboxClaimTTL, int(config.BatchSize), metric)
 	if err != nil {
 		return err
 	}
@@ -128,7 +135,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	expiration, err := redpacket.NewExpirationRunner(store, state, lock, redpacket.ExpirationConfig{Interval: config.ExpirationInterval, LockTTL: config.ExpirationLockTTL, ProcessingTimeout: config.ProcessingTimeout, BatchSize: int(config.BatchSize)})
+	expiration, err := redpacket.NewExpirationRunner(store, state, lock, redpacket.ExpirationConfig{Interval: config.ExpirationInterval, LockTTL: config.ExpirationLockTTL, ProcessingTimeout: config.ProcessingTimeout, BatchSize: int(config.BatchSize)}, metric)
 	if err != nil {
 		return err
 	}
@@ -148,6 +155,9 @@ func run(ctx context.Context) error {
 		return err
 	}
 	httpgen.Register(server.Server(), httpgen.ScopeRedPacket, handler)
+	if err = server.EnableMetrics(metric); err != nil {
+		return err
+	}
 	registrar, err := register.RegisterService(ctx, register.RegisterOptions{Endpoints: config.EtcdEndpoints, ServiceKey: "/relayim/services/redpacket-api", AdvertiseAddr: config.AdvertiseAddr, LeaseTTL: 10 * time.Second, DialTimeout: 5 * time.Second, ShutdownTimeout: config.ShutdownTimeout})
 	if err != nil {
 		return err

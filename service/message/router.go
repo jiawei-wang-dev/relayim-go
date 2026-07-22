@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jiawei-wang-dev/relayim-go/common/event"
+	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
 	"github.com/jiawei-wang-dev/relayim-go/service/user/rpc/pb"
 	redis "github.com/redis/go-redis/v9"
 )
@@ -126,38 +127,68 @@ type RouteHandler struct {
 	stream          DeliveryStream
 	dlq             DeadLetterRecorder
 	maxGroupMembers int
+	metrics         *relaymetrics.Metrics
 }
 
-func NewRouteHandler(routes RouteResolver, members GroupMemberSource, stream DeliveryStream, dlq DeadLetterRecorder, maxGroupMembers int) (*RouteHandler, error) {
+func NewRouteHandler(routes RouteResolver, members GroupMemberSource, stream DeliveryStream, dlq DeadLetterRecorder, maxGroupMembers int, metric ...*relaymetrics.Metrics) (*RouteHandler, error) {
 	if routes == nil || members == nil || stream == nil || dlq == nil || maxGroupMembers < 1 {
 		return nil, errors.New("message route handler dependencies are required")
 	}
-	return &RouteHandler{routes: routes, members: members, stream: stream, dlq: dlq, maxGroupMembers: maxGroupMembers}, nil
+	h := &RouteHandler{routes: routes, members: members, stream: stream, dlq: dlq, maxGroupMembers: maxGroupMembers}
+	if len(metric) > 0 {
+		h.metrics = metric[0]
+	}
+	return h, nil
 }
 
 func (h *RouteHandler) Handle(ctx context.Context, payload []byte) error {
 	messageEvent, err := event.DecodeMessage(payload)
 	if err != nil {
-		return h.dlq.Record(ctx, DeadLetter{Source: "message-route", Topic: event.MessageTopic, Group: event.RouteConsumerGroup, EventType: event.MessageEventType, EventVersion: event.MessageEventVersion, ErrorCode: "INVALID_EVENT", ErrorMessage: "canonical message event rejected", Payload: payload})
+		err = h.dlq.Record(ctx, DeadLetter{Source: "message-route", Topic: event.MessageTopic, Group: event.RouteConsumerGroup, EventType: event.MessageEventType, EventVersion: event.MessageEventVersion, ErrorCode: "INVALID_EVENT", ErrorMessage: "canonical message event rejected", Payload: payload})
+		if h.metrics != nil {
+			h.metrics.MessageRoute(map[bool]string{true: "dlq", false: "failed"}[err == nil])
+		}
+		return err
 	}
 	targets, err := h.targets(ctx, messageEvent.Payload)
 	if errors.Is(err, ErrGroupRoutingLimit) {
-		return h.dlq.Record(ctx, DeadLetter{Source: "message-route", Topic: event.MessageTopic, Group: event.RouteConsumerGroup, EventID: messageEvent.EventID, EventType: messageEvent.EventType, EventVersion: messageEvent.Version, ErrorCode: "GROUP_LIMIT", ErrorMessage: "group routing maximum exceeded", Payload: payload})
+		err = h.dlq.Record(ctx, DeadLetter{Source: "message-route", Topic: event.MessageTopic, Group: event.RouteConsumerGroup, EventID: messageEvent.EventID, EventType: messageEvent.EventType, EventVersion: messageEvent.Version, ErrorCode: "GROUP_LIMIT", ErrorMessage: "group routing maximum exceeded", Payload: payload})
+		if h.metrics != nil {
+			result := "failed"
+			if err == nil {
+				result = "dlq"
+				h.metrics.DeadLetter(messageEvent.EventType, "rate_limited")
+			}
+			h.metrics.MessageRoute(result)
+		}
+		return err
 	}
 	if err != nil {
+		if h.metrics != nil {
+			h.metrics.MessageRoute("failed")
+		}
 		return err
 	}
 	for _, userID := range targets {
 		route, online, resolveErr := h.routes.Resolve(ctx, userID)
 		if resolveErr != nil {
+			if h.metrics != nil {
+				h.metrics.MessageRoute("failed")
+			}
 			return resolveErr
 		}
 		if !online {
 			continue
 		}
 		if err = h.stream.Add(ctx, Delivery{MessageID: messageEvent.Payload.MessageID, UserID: userID, NodeID: route.NodeID, ConnectionID: route.ConnectionID, EventJSON: string(payload)}); err != nil {
+			if h.metrics != nil {
+				h.metrics.MessageRoute("failed")
+			}
 			return err
 		}
+	}
+	if h.metrics != nil {
+		h.metrics.MessageRoute("success")
 	}
 	return nil
 }

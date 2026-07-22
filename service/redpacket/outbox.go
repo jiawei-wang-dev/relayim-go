@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jiawei-wang-dev/relayim-go/common/event"
+	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
 	"github.com/jiawei-wang-dev/relayim-go/common/txctx"
 	"github.com/jiawei-wang-dev/relayim-go/service/model/generated"
 )
@@ -31,13 +32,18 @@ type OutboxRunner struct {
 	interval, claimTTL time.Duration
 	maxRetries         int
 	ready              atomic.Bool
+	metrics            *relaymetrics.Metrics
 }
 
-func NewOutboxRunner(store OutboxStore, state *RedisState, publisher MessagePublisher, owner string, interval, claimTTL time.Duration, maxRetries int) (*OutboxRunner, error) {
+func NewOutboxRunner(store OutboxStore, state *RedisState, publisher MessagePublisher, owner string, interval, claimTTL time.Duration, maxRetries int, metric ...*relaymetrics.Metrics) (*OutboxRunner, error) {
 	if store == nil || state == nil || publisher == nil || owner == "" || interval <= 0 || claimTTL <= interval || maxRetries < 1 {
 		return nil, errors.New("invalid red packet outbox runner configuration")
 	}
-	return &OutboxRunner{store: store, state: state, publisher: publisher, owner: owner, interval: interval, claimTTL: claimTTL, maxRetries: maxRetries}, nil
+	r := &OutboxRunner{store: store, state: state, publisher: publisher, owner: owner, interval: interval, claimTTL: claimTTL, maxRetries: maxRetries}
+	if len(metric) > 0 {
+		r.metrics = metric[0]
+	}
+	return r, nil
 }
 func (r *OutboxRunner) Ready() bool { return r.ready.Load() }
 func (r *OutboxRunner) Run(ctx context.Context) error {
@@ -61,6 +67,9 @@ func (r *OutboxRunner) runBatch(ctx context.Context) error {
 	now := time.Now().UTC()
 	rows, err := r.store.ClaimOutbox(ctx, r.owner, now, r.claimTTL, 100)
 	if err != nil {
+		if r.metrics != nil {
+			r.metrics.OutboxPublish(event.RedPacketCreatedType, "failed")
+		}
 		return fmt.Errorf("claim red packet outbox: %w", err)
 	}
 	for _, row := range rows {
@@ -72,6 +81,9 @@ func (r *OutboxRunner) runBatch(ctx context.Context) error {
 			continue
 		}
 		if err = r.state.Initialize(ctx, payload.RedPacketID, payload.ExpiresTime, payload.Amounts); err != nil {
+			if r.metrics != nil {
+				r.metrics.OutboxPublish(event.RedPacketCreatedType, "failed")
+			}
 			if markErr := r.store.RetryOutbox(ctx, row.EventId, r.owner, now.Add(outboxBackoff(row.RetryCount)), r.maxRetries, "REDIS_INIT_FAILED"); markErr != nil {
 				return errors.Join(err, markErr)
 			}
@@ -85,13 +97,22 @@ func (r *OutboxRunner) runBatch(ctx context.Context) error {
 			continue
 		}
 		if err = r.publisher.KPushBytes(ctx, event.MessageTopic, payload.Message.KafkaKey(), encoded); err != nil {
+			if r.metrics != nil {
+				r.metrics.OutboxPublish(event.RedPacketCreatedType, "failed")
+			}
 			if markErr := r.store.RetryOutbox(ctx, row.EventId, r.owner, now.Add(outboxBackoff(row.RetryCount)), r.maxRetries, "KAFKA_FAILED"); markErr != nil {
 				return errors.Join(err, markErr)
 			}
 			continue
 		}
 		if err = r.store.PublishOutbox(ctx, row.EventId, r.owner); err != nil {
+			if r.metrics != nil {
+				r.metrics.OutboxPublish(event.RedPacketCreatedType, "failed")
+			}
 			return fmt.Errorf("publish red packet outbox state: %w", err)
+		}
+		if r.metrics != nil {
+			r.metrics.OutboxPublish(event.RedPacketCreatedType, "success")
 		}
 	}
 	return nil

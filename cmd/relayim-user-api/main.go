@@ -13,6 +13,7 @@ import (
 	register "github.com/jiawei-wang-dev/relayim-go/common/etcd"
 	"github.com/jiawei-wang-dev/relayim-go/common/idgen"
 	"github.com/jiawei-wang-dev/relayim-go/common/logsafe"
+	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
 	"github.com/jiawei-wang-dev/relayim-go/common/restserver"
 	"github.com/jiawei-wang-dev/relayim-go/common/verification"
 	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen"
@@ -38,6 +39,10 @@ func main() {
 func run(ctx context.Context) error {
 	sqlx.DisableLog()
 	config, err := userconfig.Load()
+	if err != nil {
+		return err
+	}
+	metric, err := relaymetrics.NewRegistry("user-api")
 	if err != nil {
 		return err
 	}
@@ -129,6 +134,9 @@ func run(ctx context.Context) error {
 		return err
 	}
 	httpgen.Register(server.Server(), httpgen.ScopeUser, handler)
+	if err = server.EnableMetrics(metric); err != nil {
+		return err
+	}
 	serveErrors := server.Start()
 	logger.Info(ctx, "RelayIM User API started", logsafe.Field{Key: "address", Value: config.ListenAddr})
 	var triggerErr error

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jiawei-wang-dev/relayim-go/common/event"
+	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
 	"github.com/jiawei-wang-dev/relayim-go/service/user/rpc/pb"
 )
 
@@ -57,34 +58,57 @@ type MessageHandler struct {
 	rpcTimeout     time.Duration
 	now            func() time.Time
 	legacySequence atomic.Uint64
+	metrics        *relaymetrics.Metrics
 }
 
-func NewMessageHandler(validator MessageValidator, publisher MessagePublisher, ids MessageIDGenerator, rpcTimeout time.Duration) (*MessageHandler, error) {
+func NewMessageHandler(validator MessageValidator, publisher MessagePublisher, ids MessageIDGenerator, rpcTimeout time.Duration, metric ...*relaymetrics.Metrics) (*MessageHandler, error) {
 	if validator == nil || publisher == nil || ids == nil || rpcTimeout <= 0 {
 		return nil, errors.New("message handler dependencies are required")
 	}
-	return &MessageHandler{validator: validator, publisher: publisher, ids: ids, rpcTimeout: rpcTimeout, now: time.Now}, nil
+	h := &MessageHandler{validator: validator, publisher: publisher, ids: ids, rpcTimeout: rpcTimeout, now: time.Now}
+	if len(metric) > 0 {
+		h.metrics = metric[0]
+	}
+	return h, nil
 }
 
 func (h *MessageHandler) Handle(ctx context.Context, connection *Connection, payload []byte) []byte {
+	kind := "unknown"
 	decoder := json.NewDecoder(bytes.NewReader(payload))
 	decoder.DisallowUnknownFields()
 	var inbound inboundMessage
 	if err := decoder.Decode(&inbound); err != nil {
+		if h.metrics != nil {
+			h.metrics.MessageReceived(kind, "failed")
+		}
 		return marshalOutbound(Outbound{Type: "error", Success: false, Code: "INVALID_MESSAGE"})
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		if h.metrics != nil {
+			h.metrics.MessageReceived(kind, "failed")
+		}
 		return marshalOutbound(Outbound{Type: "error", Success: false, Code: "INVALID_MESSAGE"})
 	}
 	if inbound.SessionID <= 0 || (inbound.SessionType != SessionSingle && inbound.SessionType != SessionGroup) || len(strings.TrimSpace(inbound.Content)) == 0 || len(inbound.Content) > 65536 {
+		if h.metrics != nil {
+			h.metrics.MessageReceived(kind, "failed")
+		}
 		return marshalOutbound(Outbound{Type: "error", Success: false, Code: "INVALID_MESSAGE"})
+	}
+	if inbound.SessionType == SessionSingle {
+		kind = "single"
+	} else {
+		kind = "group"
 	}
 	clientID := strings.TrimSpace(inbound.ClientMessageID)
 	if clientID == "" {
 		clientID = fmt.Sprintf("legacy:%s:%d", connection.connectionID, h.legacySequence.Add(1))
 	}
 	if len(clientID) > 64 {
+		if h.metrics != nil {
+			h.metrics.MessageReceived(kind, "failed")
+		}
 		return marshalOutbound(Outbound{Type: "error", Success: false, Code: "INVALID_CLIENT_MESSAGE_ID"})
 	}
 	validationCtx, cancel := context.WithTimeout(ctx, h.rpcTimeout)
@@ -92,6 +116,9 @@ func (h *MessageHandler) Handle(ctx context.Context, connection *Connection, pay
 	if inbound.SessionType == SessionSingle {
 		if inbound.ReceiverID <= 0 || inbound.ReceiverID == connection.userID {
 			cancel()
+			if h.metrics != nil {
+				h.metrics.MessageReceived(kind, "failed")
+			}
 			return marshalOutbound(Outbound{Type: "error", Success: false, Code: "INVALID_RECEIVER"})
 		}
 		allowed, reason, err = h.validator.ValidateSingle(validationCtx, connection.userID, inbound.ReceiverID, inbound.SessionID)
@@ -100,17 +127,28 @@ func (h *MessageHandler) Handle(ctx context.Context, connection *Connection, pay
 	}
 	cancel()
 	if err != nil {
+		if h.metrics != nil {
+			h.metrics.MessageReceived(kind, "failed")
+		}
 		return marshalOutbound(Outbound{Type: "ack", Success: false, Code: "VALIDATION_UNAVAILABLE", ClientMessageID: clientID})
 	}
 	if !allowed {
+		if h.metrics != nil {
+			h.metrics.MessageReceived(kind, "failed")
+		}
 		return marshalOutbound(Outbound{Type: "ack", Success: false, Code: reason, ClientMessageID: clientID})
 	}
 	created := h.now().UTC()
 	message := CanonicalMessage{MessageID: h.ids.NextID(), ClientMessageID: clientID, SenderID: connection.userID, ReceiverID: inbound.ReceiverID, SessionID: inbound.SessionID, SessionType: inbound.SessionType, MessageType: inbound.Type, Content: inbound.Content, CreatedTime: created}
 	publishCtx, publishCancel := context.WithTimeout(ctx, h.rpcTimeout)
+	publishStart := time.Now()
 	accepted, duplicate, err := h.publisher.Publish(publishCtx, message)
 	publishCancel()
 	if err != nil {
+		if h.metrics != nil {
+			h.metrics.ObservePublish("failed", time.Since(publishStart))
+			h.metrics.MessageReceived(kind, "failed")
+		}
 		code := "PUBLISH_FAILED"
 		if errors.Is(err, ErrPublisherUnavailable) {
 			code = "PUBLISHER_UNAVAILABLE"
@@ -120,6 +158,10 @@ func (h *MessageHandler) Handle(ctx context.Context, connection *Connection, pay
 			code = "CLIENT_MESSAGE_ID_CONFLICT"
 		}
 		return marshalOutbound(Outbound{Type: "ack", Success: false, Code: code, ClientMessageID: clientID})
+	}
+	if h.metrics != nil {
+		h.metrics.ObservePublish("success", time.Since(publishStart))
+		h.metrics.MessageReceived(kind, "success")
 	}
 	code := ""
 	if duplicate {

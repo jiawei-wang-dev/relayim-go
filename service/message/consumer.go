@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
 	kafkago "github.com/segmentio/kafka-go"
 )
 
@@ -25,6 +26,8 @@ type Consumer struct {
 	minBackoff time.Duration
 	maxBackoff time.Duration
 	ready      atomic.Bool
+	metrics    *relaymetrics.Metrics
+	name       string
 }
 
 func NewConsumer(reader KafkaMessageReader, handler PayloadHandler, minBackoff, maxBackoff time.Duration) (*Consumer, error) {
@@ -35,6 +38,10 @@ func NewConsumer(reader KafkaMessageReader, handler PayloadHandler, minBackoff, 
 }
 
 func (c *Consumer) Ready() bool { return c.ready.Load() }
+func (c *Consumer) SetMetrics(name string, metric *relaymetrics.Metrics) {
+	c.name = name
+	c.metrics = metric
+}
 
 func (c *Consumer) Run(ctx context.Context) error {
 	c.ready.Store(true)
@@ -46,6 +53,9 @@ func (c *Consumer) Run(ctx context.Context) error {
 		}
 		message, err := c.reader.FetchMessage(ctx)
 		if err != nil {
+			if c.metrics != nil {
+				c.metrics.KafkaConsumer(c.name, "retry")
+			}
 			if ctx.Err() != nil {
 				return nil
 			}
@@ -61,6 +71,9 @@ func (c *Consumer) Run(ctx context.Context) error {
 			err = c.handler.Handle(ctx, message.Value)
 			if err == nil {
 				break
+			}
+			if c.metrics != nil {
+				c.metrics.KafkaConsumer(c.name, "retry")
 			}
 			if !waitContext(ctx, backoff) {
 				return nil
@@ -79,6 +92,9 @@ func (c *Consumer) Run(ctx context.Context) error {
 				return nil
 			}
 			backoff = nextBackoff(backoff, c.maxBackoff)
+		}
+		if c.metrics != nil {
+			c.metrics.KafkaConsumer(c.name, "success")
 		}
 	}
 }

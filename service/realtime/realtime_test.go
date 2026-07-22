@@ -1,6 +1,7 @@
 package realtime
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,9 @@ import (
 	"github.com/jiawei-wang-dev/relayim-go/common/auth"
 	"github.com/jiawei-wang-dev/relayim-go/common/event"
 	"github.com/jiawei-wang-dev/relayim-go/common/idgen"
+	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	redis "github.com/redis/go-redis/v9"
 )
 
@@ -156,6 +160,34 @@ func TestChannelManagerReplacementUsesCompareDelete(t *testing.T) {
 	}
 }
 
+func TestChannelManagerMetricsReplacementAndRollback(t *testing.T) {
+	registry := prometheus.NewRegistry()
+	metric, err := relaymetrics.New("relayim-realtime", registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager := NewChannelManager(metric)
+	routes := &fakeRoutes{}
+	old := testConnection(t, 7, "old-metric", newFakeSocket(), routes, 1)
+	next := testConnection(t, 7, "next-metric", newFakeSocket(), routes, 1)
+	manager.Register(old)
+	manager.Register(next)
+	if !manager.Rollback(7, "next-metric") {
+		t.Fatal("rollback did not remove current connection")
+	}
+	expected := `
+# HELP relayim_websocket_connections Current registered WebSocket connections.
+# TYPE relayim_websocket_connections gauge
+relayim_websocket_connections{node="node-a"} 0
+# HELP relayim_websocket_disconnect_total WebSocket disconnects by bounded reason.
+# TYPE relayim_websocket_disconnect_total counter
+relayim_websocket_disconnect_total{node="node-a",reason="replaced"} 1
+`
+	if err = testutil.GatherAndCompare(registry, bytes.NewBufferString(expected), "relayim_websocket_connections", "relayim_websocket_disconnect_total"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestWritePumpIsOnlyWriterUnderConcurrentEnqueue(t *testing.T) {
 	socket := newFakeSocket()
 	connection := testConnection(t, 8, "writer", socket, &fakeRoutes{leases: map[int64]RouteLease{8: {UserID: 8, ConnectionID: "writer"}}}, 512)
@@ -257,6 +289,33 @@ func TestMessageHandlerBindsSenderAndNeverFakesPublishSuccess(t *testing.T) {
 	}
 	if validator.sender != 42 || publisher.message.SenderID != 42 {
 		t.Fatalf("trusted sender was not used: validator=%d publisher=%d", validator.sender, publisher.message.SenderID)
+	}
+}
+
+func TestMessageHandlerMetricsPublishSuccessAndFailure(t *testing.T) {
+	registry := prometheus.NewRegistry()
+	metric, err := relaymetrics.New("relayim-realtime", registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection := testConnection(t, 42, "metric-message", newFakeSocket(), &fakeRoutes{}, 1)
+	payload := []byte(`{"clientMessageId":"metric-1","receiverId":43,"sessionId":50,"sessionType":0,"type":1,"content":"hello"}`)
+	failed, _ := NewMessageHandler(&validatorStub{allowed: true}, &publisherStub{err: errors.New("Kafka unavailable")}, &sequenceIDs{}, time.Second, metric)
+	failed.Handle(context.Background(), connection, payload)
+	succeeded, _ := NewMessageHandler(&validatorStub{allowed: true}, &publisherStub{}, &sequenceIDs{}, time.Second, metric)
+	succeeded.Handle(context.Background(), connection, payload)
+	expected := `
+# HELP relayim_message_publish_total Canonical message publication attempts.
+# TYPE relayim_message_publish_total counter
+relayim_message_publish_total{result="failed"} 1
+relayim_message_publish_total{result="success"} 1
+# HELP relayim_message_received_total Inbound message frames.
+# TYPE relayim_message_received_total counter
+relayim_message_received_total{message_type="single",result="failed"} 1
+relayim_message_received_total{message_type="single",result="success"} 1
+`
+	if err = testutil.GatherAndCompare(registry, bytes.NewBufferString(expected), "relayim_message_publish_total", "relayim_message_received_total"); err != nil {
+		t.Fatal(err)
 	}
 }
 

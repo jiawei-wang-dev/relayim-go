@@ -14,6 +14,7 @@ import (
 	"github.com/jiawei-wang-dev/relayim-go/common/idgen"
 	commonkafka "github.com/jiawei-wang-dev/relayim-go/common/kafka"
 	"github.com/jiawei-wang-dev/relayim-go/common/logsafe"
+	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
 	"github.com/jiawei-wang-dev/relayim-go/common/restserver"
 	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen"
 	"github.com/jiawei-wang-dev/relayim-go/service/message"
@@ -34,6 +35,10 @@ func main() {
 func run(ctx context.Context) error {
 	sqlx.DisableLog()
 	config, err := offline.LoadConfig()
+	if err != nil {
+		return err
+	}
+	metric, err := relaymetrics.NewRegistry("offline")
 	if err != nil {
 		return err
 	}
@@ -62,7 +67,7 @@ func run(ctx context.Context) error {
 	}
 	defer publishers.Close()
 	cache, _ := offline.NewRedisHotCache(redisClient, config.RedisNamespace, config.HotCacheTTL)
-	service, _ := offline.NewService(repository, cache)
+	service, _ := offline.NewService(repository, cache, metric)
 	signer, err := auth.NewIdentitySigner(config.IdentitySecret, time.Minute)
 	if err != nil {
 		return err
@@ -75,23 +80,26 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	relaymetrics.RunSQLStateCollector(ctx, metric, conn, 15*time.Second, logger)
 	dlq, err := message.NewSQLDeadLetterRecorder(baseStore, ids)
 	if err != nil {
 		return err
 	}
 	messageStore, _ := message.NewSQLMessageStore(conn)
-	messageHandler, _ := message.NewStoreHandler(messageStore, dlq)
+	messageHandler, _ := message.NewStoreHandler(messageStore, dlq, metric)
 	messageReader := message.NewKafkaReader(config.KafkaBrokers, event.MessageTopic, event.StoreConsumerGroup, config.KafkaMaxBytes)
 	messageConsumer, _ := offline.NewMessageStoreConsumer(messageReader, messageHandler, config.ConsumeMinBackoff, config.ConsumeMaxBackoff)
-	notificationHandler, _ := offline.NewNotificationStoreHandler(repository, dlq)
+	messageConsumer.SetMetrics("message_store", metric)
+	notificationHandler, _ := offline.NewNotificationStoreHandler(repository, dlq, metric)
 	notificationReader := message.NewKafkaReader(config.KafkaBrokers, event.NotificationTopic, event.NotificationStoreGroup, config.KafkaMaxBytes)
 	notificationConsumer, _ := offline.NewNotificationStoreConsumer(notificationReader, notificationHandler, config.ConsumeMinBackoff, config.ConsumeMaxBackoff)
+	notificationConsumer.SetMetrics("notification_store", metric)
 	canalRecorder, _ := offline.NewSQLCanalErrorRecorder(conn, ids)
-	canalRunner, err := offline.NewCanalRunner(config.Canal, offline.NewCanalFactory(config.Canal), cache, canalRecorder)
+	canalRunner, err := offline.NewCanalRunner(config.Canal, offline.NewCanalFactory(config.Canal), cache, canalRecorder, metric)
 	if err != nil {
 		return err
 	}
-	outboxRunner, err := offline.NewNotificationOutboxRunner(repository, publishers, 200*time.Millisecond)
+	outboxRunner, err := offline.NewNotificationOutboxRunner(repository, publishers, 200*time.Millisecond, metric)
 	if err != nil {
 		return err
 	}
@@ -104,6 +112,9 @@ func run(ctx context.Context) error {
 		return err
 	}
 	httpgen.Register(server.Server(), httpgen.ScopeOffline, handler)
+	if err = server.EnableMetrics(metric); err != nil {
+		return err
+	}
 	registrar, err := register.RegisterService(ctx, register.RegisterOptions{Endpoints: config.EtcdEndpoints, ServiceKey: "/relayim/services/offline-api", AdvertiseAddr: config.AdvertiseAddr, LeaseTTL: 10 * time.Second, DialTimeout: 5 * time.Second, ShutdownTimeout: config.ShutdownTimeout})
 	if err != nil {
 		return err

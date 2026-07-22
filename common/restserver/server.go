@@ -13,6 +13,8 @@ import (
 	"github.com/zeromicro/go-zero/core/proc"
 	"github.com/zeromicro/go-zero/core/service"
 	"github.com/zeromicro/go-zero/rest"
+
+	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
 )
 
 type Runtime struct {
@@ -57,6 +59,17 @@ func New(name, listenAddr string, timeout time.Duration) (*Runtime, error) {
 }
 
 func (r *Runtime) Server() *rest.Server { return r.server }
+
+func (r *Runtime) EnableMetrics(metrics *relaymetrics.Metrics) error {
+	if metrics == nil {
+		return errors.New("metrics registry is required")
+	}
+	r.server.AddRoute(rest.Route{Method: http.MethodGet, Path: "/metrics", Handler: metrics.Handler().ServeHTTP})
+	r.server.Use(func(next http.HandlerFunc) http.HandlerFunc {
+		return metrics.HTTPMiddleware(next).ServeHTTP
+	})
+	return nil
+}
 
 func (r *Runtime) Start() <-chan error {
 	r.startOnce.Do(func() {

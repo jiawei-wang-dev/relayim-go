@@ -14,6 +14,7 @@ import (
 
 type Config struct {
 	ListenAddr      string
+	MetricsAddr     string
 	AdvertiseAddr   string
 	MySQLDSN        string
 	RedisAddr       string
@@ -36,6 +37,7 @@ func Load() (Config, error) {
 	}
 	c := Config{
 		ListenAddr:      env("RELAYIM_USER_RPC_LISTEN_ADDR", "127.0.0.1:8082"),
+		MetricsAddr:     env("RELAYIM_USER_RPC_METRICS_ADDR", "127.0.0.1:9091"),
 		AdvertiseAddr:   os.Getenv("RELAYIM_USER_RPC_ADVERTISE_ADDR"),
 		MySQLDSN:        os.Getenv("RELAYIM_MYSQL_DSN"),
 		RedisAddr:       os.Getenv("RELAYIM_REDIS_ADDR"),
@@ -55,6 +57,9 @@ func Load() (Config, error) {
 func (c Config) Validate() error {
 	if _, _, err := net.SplitHostPort(c.ListenAddr); err != nil {
 		return fmt.Errorf("user RPC listen address: %w", err)
+	}
+	if _, _, err := net.SplitHostPort(c.MetricsAddr); err != nil {
+		return fmt.Errorf("user RPC metrics address: %w", err)
 	}
 	if _, _, err := net.SplitHostPort(c.AdvertiseAddr); err != nil {
 		return fmt.Errorf("user RPC advertise address: %w", err)

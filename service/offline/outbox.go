@@ -11,6 +11,7 @@ import (
 
 	"github.com/jiawei-wang-dev/relayim-go/common/event"
 	commonkafka "github.com/jiawei-wang-dev/relayim-go/common/kafka"
+	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
 	"github.com/jiawei-wang-dev/relayim-go/service/model/generated"
 )
 
@@ -27,13 +28,18 @@ type NotificationOutboxRunner struct {
 	publisher CanonicalPublisher
 	interval  time.Duration
 	ready     atomic.Bool
+	metrics   *relaymetrics.Metrics
 }
 
-func NewNotificationOutboxRunner(store NotificationOutboxStore, publisher CanonicalPublisher, interval time.Duration) (*NotificationOutboxRunner, error) {
+func NewNotificationOutboxRunner(store NotificationOutboxStore, publisher CanonicalPublisher, interval time.Duration, metric ...*relaymetrics.Metrics) (*NotificationOutboxRunner, error) {
 	if store == nil || publisher == nil || interval <= 0 {
 		return nil, errors.New("notification outbox dependencies are required")
 	}
-	return &NotificationOutboxRunner{store: store, publisher: publisher, interval: interval}, nil
+	r := &NotificationOutboxRunner{store: store, publisher: publisher, interval: interval}
+	if len(metric) > 0 {
+		r.metrics = metric[0]
+	}
+	return r, nil
 }
 func (r *NotificationOutboxRunner) Ready() bool { return r.ready.Load() }
 func (r *NotificationOutboxRunner) Run(ctx context.Context) error {
@@ -56,6 +62,9 @@ func (r *NotificationOutboxRunner) Run(ctx context.Context) error {
 func (r *NotificationOutboxRunner) publishBatch(ctx context.Context) error {
 	rows, err := r.store.PendingNotifications(ctx, 100)
 	if err != nil {
+		if r.metrics != nil {
+			r.metrics.OutboxPublish(event.NotificationEventType, "failed")
+		}
 		return fmt.Errorf("load notification outbox: %w", err)
 	}
 	for _, row := range rows {
@@ -81,13 +90,22 @@ func (r *NotificationOutboxRunner) publishBatch(ctx context.Context) error {
 			continue
 		}
 		if err = r.publisher.KPushBytes(ctx, event.NotificationTopic, notification.KafkaKey(), encoded); err != nil {
+			if r.metrics != nil {
+				r.metrics.OutboxPublish(event.NotificationEventType, "failed")
+			}
 			if markErr := r.store.MarkOutboxRetry(ctx, row.EventId, time.Now().UTC().Add(time.Second), "PUBLISH_FAILED"); markErr != nil {
 				return errors.Join(err, markErr)
 			}
 			continue
 		}
 		if err = r.store.MarkOutboxPublished(ctx, row.EventId); err != nil {
+			if r.metrics != nil {
+				r.metrics.OutboxPublish(event.NotificationEventType, "failed")
+			}
 			return fmt.Errorf("mark notification outbox published: %w", err)
+		}
+		if r.metrics != nil {
+			r.metrics.OutboxPublish(event.NotificationEventType, "success")
 		}
 	}
 	return nil

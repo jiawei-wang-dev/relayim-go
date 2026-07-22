@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
 	redis "github.com/redis/go-redis/v9"
 )
 
@@ -50,18 +51,23 @@ type ExpirationConfig struct {
 	BatchSize                            int
 }
 type ExpirationRunner struct {
-	store  *Store
-	state  *RedisState
-	lock   *RedisLock
-	config ExpirationConfig
-	ready  atomic.Bool
+	store   *Store
+	state   *RedisState
+	lock    *RedisLock
+	config  ExpirationConfig
+	ready   atomic.Bool
+	metrics *relaymetrics.Metrics
 }
 
-func NewExpirationRunner(store *Store, state *RedisState, lock *RedisLock, config ExpirationConfig) (*ExpirationRunner, error) {
+func NewExpirationRunner(store *Store, state *RedisState, lock *RedisLock, config ExpirationConfig, metric ...*relaymetrics.Metrics) (*ExpirationRunner, error) {
 	if store == nil || state == nil || lock == nil || config.Interval <= 0 || config.LockTTL <= config.Interval || config.ProcessingTimeout <= config.LockTTL || config.BatchSize < 1 || config.BatchSize > 500 {
 		return nil, errors.New("invalid expiration runner configuration")
 	}
-	return &ExpirationRunner{store: store, state: state, lock: lock, config: config}, nil
+	r := &ExpirationRunner{store: store, state: state, lock: lock, config: config}
+	if len(metric) > 0 {
+		r.metrics = metric[0]
+	}
+	return r, nil
 }
 func (r *ExpirationRunner) Ready() bool { return r.ready.Load() }
 func (r *ExpirationRunner) Run(ctx context.Context) error {
@@ -121,7 +127,13 @@ func (r *ExpirationRunner) runOnce(ctx context.Context) error {
 			continue
 		}
 		if _, err = r.store.Expire(ctx, id, time.Now().UTC()); err != nil {
+			if r.metrics != nil {
+				r.metrics.RedPacketRefund("failed")
+			}
 			return fmt.Errorf("refund expired red packet: %w", err)
+		}
+		if r.metrics != nil {
+			r.metrics.RedPacketRefund("success")
 		}
 		if err = r.state.Cleanup(ctx, id); err != nil {
 			return fmt.Errorf("cleanup expired red packet: %w", err)

@@ -13,6 +13,7 @@ import (
 	"github.com/jiawei-wang-dev/relayim-go/common/idgen"
 	commonkafka "github.com/jiawei-wang-dev/relayim-go/common/kafka"
 	"github.com/jiawei-wang-dev/relayim-go/common/logsafe"
+	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
 	"github.com/jiawei-wang-dev/relayim-go/service/message"
 	basemodel "github.com/jiawei-wang-dev/relayim-go/service/model"
 	"github.com/jiawei-wang-dev/relayim-go/service/user/rpc/pb"
@@ -37,6 +38,10 @@ func run(ctx context.Context) error {
 	// logging so canonical payloads never enter application logs.
 	sqlx.DisableLog()
 	config, err := message.LoadConfig()
+	if err != nil {
+		return err
+	}
+	metric, err := relaymetrics.NewRegistry("message-worker")
 	if err != nil {
 		return err
 	}
@@ -88,12 +93,13 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	routeHandler, err := message.NewRouteHandler(routeResolver, members, deliveryStream, dlq, config.MaxGroupMembers)
+	routeHandler, err := message.NewRouteHandler(routeResolver, members, deliveryStream, dlq, config.MaxGroupMembers, metric)
 	if err != nil {
 		return err
 	}
 	routeReader := message.NewKafkaReader(config.KafkaBrokers, event.MessageTopic, event.RouteConsumerGroup, config.KafkaMaxBytes)
 	routeConsumer, _ := message.NewConsumer(routeReader, routeHandler, config.ConsumeMinBackoff, config.ConsumeMaxBackoff)
+	routeConsumer.SetMetrics("message_route", metric)
 	workerCtx, cancelWorker := context.WithCancel(ctx)
 	defer cancelWorker()
 	errorsChannel := make(chan error, 1)
@@ -112,7 +118,8 @@ func run(ctx context.Context) error {
 		writer.WriteHeader(http.StatusOK)
 		_, _ = writer.Write([]byte(`{"status":"ready"}`))
 	})
-	httpServer := &http.Server{Addr: config.ListenAddr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
+	mux.Handle("GET /metrics", metric.Handler())
+	httpServer := &http.Server{Addr: config.ListenAddr, Handler: metric.HTTPMiddleware(mux), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
 	httpErrors := make(chan error, 1)
 	go func() { httpErrors <- httpServer.ListenAndServe() }()
 	logger.Info(ctx, "RelayIM message worker started", logsafe.Field{Key: "address", Value: config.ListenAddr})

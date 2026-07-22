@@ -5,32 +5,57 @@ import (
 	"errors"
 	"time"
 
+	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
 	"github.com/jiawei-wang-dev/relayim-go/service/model/generated"
 )
 
 type Service struct {
 	repository Repository
 	cache      HotCache
+	metrics    *relaymetrics.Metrics
 }
 
-func NewService(repository Repository, cache HotCache) (*Service, error) {
+func NewService(repository Repository, cache HotCache, metric ...*relaymetrics.Metrics) (*Service, error) {
 	if repository == nil || cache == nil {
 		return nil, errors.New("offline service dependencies are required")
 	}
-	return &Service{repository: repository, cache: cache}, nil
+	s := &Service{repository: repository, cache: cache}
+	if len(metric) > 0 {
+		s.metrics = metric[0]
+	}
+	return s, nil
 }
 
 func (s *Service) Pull(ctx context.Context, userID, sessionID int64, limit int) ([]generated.Message, int64, error) {
+	started := time.Now()
 	ack, err := s.repository.Membership(ctx, userID, sessionID)
 	if err != nil {
+		if s.metrics != nil {
+			s.metrics.ObserveOfflinePull("failed", 0, time.Since(started))
+		}
 		return nil, 0, err
 	}
 	rows, err := s.repository.MessagesAfter(ctx, sessionID, ack, limit)
+	if s.metrics != nil {
+		result := "success"
+		if err != nil {
+			result = "failed"
+		}
+		s.metrics.ObserveOfflinePull(result, len(rows), time.Since(started))
+	}
 	return rows, ack, err
 }
 
 func (s *Service) ACK(ctx context.Context, userID, sessionID, messageID int64) (int64, error) {
-	return s.repository.AdvanceACK(ctx, userID, sessionID, messageID)
+	value, err := s.repository.AdvanceACK(ctx, userID, sessionID, messageID)
+	if s.metrics != nil {
+		result := "success"
+		if err != nil {
+			result = "failed"
+		}
+		s.metrics.OfflineACK(result)
+	}
+	return value, err
 }
 
 func (s *Service) History(ctx context.Context, userID, sessionID int64, before time.Time, beforeID int64, limit int) ([]generated.Message, error) {

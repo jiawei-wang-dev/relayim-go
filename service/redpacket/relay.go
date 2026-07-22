@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jiawei-wang-dev/relayim-go/common/event"
+	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
 	redis "github.com/redis/go-redis/v9"
 )
 
@@ -27,13 +28,18 @@ type ClaimRelay struct {
 	failures  ClaimFailurePersister
 	config    ClaimRelayConfig
 	ready     atomic.Bool
+	metrics   *relaymetrics.Metrics
 }
 
-func NewClaimRelay(client redis.UniversalClient, keys KeyBuilder, publisher MessagePublisher, failures ClaimFailurePersister, config ClaimRelayConfig) (*ClaimRelay, error) {
+func NewClaimRelay(client redis.UniversalClient, keys KeyBuilder, publisher MessagePublisher, failures ClaimFailurePersister, config ClaimRelayConfig, metric ...*relaymetrics.Metrics) (*ClaimRelay, error) {
 	if client == nil || publisher == nil || failures == nil || strings.TrimSpace(config.ConsumerName) == "" || config.ReadBlock <= 0 || config.ClaimIdle <= config.ReadBlock || config.BatchSize < 1 || config.BatchSize > 500 || config.MaxDeliveries < 1 {
 		return nil, errors.New("invalid red packet claim relay configuration")
 	}
-	return &ClaimRelay{client: client, keys: keys, publisher: publisher, failures: failures, config: config}, nil
+	r := &ClaimRelay{client: client, keys: keys, publisher: publisher, failures: failures, config: config}
+	if len(metric) > 0 {
+		r.metrics = metric[0]
+	}
+	return r, nil
 }
 func (r *ClaimRelay) Ready() bool { return r.ready.Load() }
 func (r *ClaimRelay) Initialize(ctx context.Context) error {
@@ -85,11 +91,21 @@ func (r *ClaimRelay) claimPending(ctx context.Context) error {
 	for {
 		messages, next, err := r.client.XAutoClaim(ctx, &redis.XAutoClaimArgs{Stream: r.keys.ReceiveStream(), Group: ClaimRelayGroup, Consumer: r.config.ConsumerName, MinIdle: r.config.ClaimIdle, Start: start, Count: r.config.BatchSize}).Result()
 		if err != nil && !errors.Is(err, redis.Nil) {
+			if r.metrics != nil {
+				r.metrics.StreamClaim(r.keys.ReceiveStream(), "failed")
+			}
 			return fmt.Errorf("reclaim red packet claims: %w", err)
 		}
 		for _, message := range messages {
 			if err = r.process(ctx, message); err != nil {
 				return err
+			}
+		}
+		if r.metrics != nil {
+			if len(messages) == 0 {
+				r.metrics.StreamClaim(r.keys.ReceiveStream(), "empty")
+			} else {
+				r.metrics.StreamClaim(r.keys.ReceiveStream(), "success")
 			}
 		}
 		if len(messages) == 0 || next == "0-0" || next == start {

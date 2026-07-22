@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jiawei-wang-dev/relayim-go/common/event"
+	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
 	redis "github.com/redis/go-redis/v9"
 )
 
@@ -38,9 +39,10 @@ type DeliveryConsumer struct {
 	stream  string
 	dlq     string
 	ready   atomic.Bool
+	metrics *relaymetrics.Metrics
 }
 
-func NewDeliveryConsumer(client redis.UniversalClient, manager *ChannelManager, config DeliveryConsumerConfig) (*DeliveryConsumer, error) {
+func NewDeliveryConsumer(client redis.UniversalClient, manager *ChannelManager, config DeliveryConsumerConfig, metric ...*relaymetrics.Metrics) (*DeliveryConsumer, error) {
 	if client == nil || manager == nil {
 		return nil, errors.New("Realtime delivery consumer dependencies are required")
 	}
@@ -52,10 +54,15 @@ func NewDeliveryConsumer(client redis.UniversalClient, manager *ChannelManager, 
 	if err != nil {
 		return nil, err
 	}
-	return &DeliveryConsumer{client: client, manager: manager, routes: routes, config: config, stream: prefix + config.NodeID, dlq: prefix + "dlq:" + config.NodeID}, nil
+	c := &DeliveryConsumer{client: client, manager: manager, routes: routes, config: config, stream: prefix + config.NodeID, dlq: prefix + "dlq:" + config.NodeID}
+	if len(metric) > 0 {
+		c.metrics = metric[0]
+	}
+	return c, nil
 }
 
-func (c *DeliveryConsumer) Ready() bool { return c.ready.Load() }
+func (c *DeliveryConsumer) Ready() bool        { return c.ready.Load() }
+func (c *DeliveryConsumer) StreamName() string { return c.stream }
 
 func (c *DeliveryConsumer) Initialize(ctx context.Context) error {
 	if err := c.client.XGroupCreateMkStream(ctx, c.stream, DeliveryConsumerGroup, "0").Err(); err != nil && !strings.Contains(err.Error(), "BUSYGROUP") {
@@ -108,11 +115,21 @@ func (c *DeliveryConsumer) claimPending(ctx context.Context) error {
 	for {
 		messages, next, err := c.client.XAutoClaim(ctx, &redis.XAutoClaimArgs{Stream: c.stream, Group: DeliveryConsumerGroup, Consumer: c.config.ConsumerName, MinIdle: c.config.ClaimIdle, Start: start, Count: c.config.BatchSize}).Result()
 		if err != nil && !errors.Is(err, redis.Nil) {
+			if c.metrics != nil {
+				c.metrics.StreamClaim(c.stream, "failed")
+			}
 			return fmt.Errorf("claim pending Realtime deliveries: %w", err)
 		}
 		for _, message := range messages {
 			if err = c.process(ctx, message); err != nil {
 				return err
+			}
+		}
+		if c.metrics != nil {
+			if len(messages) == 0 {
+				c.metrics.StreamClaim(c.stream, "empty")
+			} else {
+				c.metrics.StreamClaim(c.stream, "success")
 			}
 		}
 		if len(messages) == 0 || next == "0-0" || next == start {
@@ -123,10 +140,14 @@ func (c *DeliveryConsumer) claimPending(ctx context.Context) error {
 }
 
 func (c *DeliveryConsumer) process(ctx context.Context, message redis.XMessage) error {
+	started := time.Now()
 	delivery, err := parseStreamDelivery(message.Values)
 	if err != nil {
 		if dlqErr := c.deadLetterAndAck(ctx, message, 0, "INVALID_STREAM_ENTRY"); dlqErr != nil {
 			return dlqErr
+		}
+		if c.metrics != nil {
+			c.metrics.ObserveDelivery(c.config.NodeID, "failed", time.Since(started))
 		}
 		return nil
 	}
@@ -134,24 +155,55 @@ func (c *DeliveryConsumer) process(ctx context.Context, message redis.XMessage) 
 	if !online || connection.ID() != delivery.ConnectionID {
 		owned, ownershipErr := c.routes.Owned(ctx, delivery.UserID, delivery.ConnectionID)
 		if ownershipErr != nil {
+			if c.metrics != nil {
+				c.metrics.ObserveDelivery(c.config.NodeID, "failed", time.Since(started))
+			}
 			return fmt.Errorf("inspect Realtime route ownership: %w", ownershipErr)
 		}
 		if owned {
 			// Route publication is the final handshake step. Keep the delivery
 			// Pending until the matching local connection becomes ready.
+			if c.metrics != nil {
+				c.metrics.ObserveDelivery(c.config.NodeID, "pending", time.Since(started))
+			}
 			return nil
 		}
-		return c.ack(ctx, message.ID)
+		err = c.ack(ctx, message.ID)
+		if c.metrics != nil {
+			if err == nil {
+				c.metrics.ObserveDelivery(c.config.NodeID, "offline", time.Since(started))
+			} else {
+				c.metrics.ObserveDelivery(c.config.NodeID, "failed", time.Since(started))
+			}
+		}
+		return err
 	}
 	if err = connection.Enqueue([]byte(delivery.EventJSON)); err == nil {
-		return c.ack(ctx, message.ID)
+		err = c.ack(ctx, message.ID)
+		if c.metrics != nil {
+			if err == nil {
+				c.metrics.ObserveDelivery(c.config.NodeID, "success", time.Since(started))
+			} else {
+				c.metrics.ObserveDelivery(c.config.NodeID, "failed", time.Since(started))
+			}
+		}
+		return err
 	}
 	pending, pendingErr := c.client.XPendingExt(ctx, &redis.XPendingExtArgs{Stream: c.stream, Group: DeliveryConsumerGroup, Start: message.ID, End: message.ID, Count: 1}).Result()
 	if pendingErr != nil {
+		if c.metrics != nil {
+			c.metrics.ObserveDelivery(c.config.NodeID, "failed", time.Since(started))
+		}
 		return fmt.Errorf("inspect pending Realtime delivery: %w", pendingErr)
 	}
 	if len(pending) > 0 && pending[0].RetryCount >= c.config.MaxDeliveries {
+		if c.metrics != nil {
+			c.metrics.ObserveDelivery(c.config.NodeID, "failed", time.Since(started))
+		}
 		return c.deadLetterAndAck(ctx, message, delivery.MessageID, "DELIVERY_RETRY_EXHAUSTED")
+	}
+	if c.metrics != nil {
+		c.metrics.ObserveDelivery(c.config.NodeID, "pending", time.Since(started))
 	}
 	return nil
 }

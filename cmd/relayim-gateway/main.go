@@ -11,6 +11,7 @@ import (
 	"github.com/jiawei-wang-dev/relayim-go/common/auth"
 	"github.com/jiawei-wang-dev/relayim-go/common/discovery"
 	"github.com/jiawei-wang-dev/relayim-go/common/logsafe"
+	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
 	"github.com/jiawei-wang-dev/relayim-go/common/restserver"
 	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen"
 	"github.com/jiawei-wang-dev/relayim-go/service/gateway"
@@ -28,6 +29,10 @@ func main() {
 }
 func run(ctx context.Context) error {
 	config, err := gatewayconfig.Load()
+	if err != nil {
+		return err
+	}
+	metric, err := relaymetrics.NewRegistry("gateway")
 	if err != nil {
 		return err
 	}
@@ -71,6 +76,9 @@ func run(ctx context.Context) error {
 		return err
 	}
 	httpgen.Register(server.Server(), httpgen.ScopeGateway, handler)
+	if err = server.EnableMetrics(metric); err != nil {
+		return err
+	}
 	serveErrors := server.Start()
 	logger := logsafe.New(os.Stdout, logsafe.Options{Secrets: []string{config.RedisPassword, config.JWT.SigningKey, config.IdentitySecret}})
 	logger.Info(ctx, "RelayIM Gateway started", logsafe.Field{Key: "address", Value: config.ListenAddr})

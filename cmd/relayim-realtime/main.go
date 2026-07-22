@@ -15,6 +15,7 @@ import (
 	"github.com/jiawei-wang-dev/relayim-go/common/idgen"
 	commonkafka "github.com/jiawei-wang-dev/relayim-go/common/kafka"
 	"github.com/jiawei-wang-dev/relayim-go/common/logsafe"
+	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
 	"github.com/jiawei-wang-dev/relayim-go/service/realtime"
 	"github.com/jiawei-wang-dev/relayim-go/service/user/rpc/pb"
 	redis "github.com/redis/go-redis/v9"
@@ -34,6 +35,10 @@ func main() {
 
 func run(ctx context.Context) (runErr error) {
 	config, err := realtime.LoadConfig()
+	if err != nil {
+		return err
+	}
+	metric, err := relaymetrics.NewRegistry("realtime")
 	if err != nil {
 		return err
 	}
@@ -99,22 +104,23 @@ func run(ctx context.Context) (runErr error) {
 	if err != nil {
 		return err
 	}
-	messageHandler, err := realtime.NewMessageHandler(validator, publisher, generator, config.RPCTimeout)
+	messageHandler, err := realtime.NewMessageHandler(validator, publisher, generator, config.RPCTimeout, metric)
 	if err != nil {
 		return err
 	}
-	manager := realtime.NewChannelManager()
-	deliveryConsumer, err := realtime.NewDeliveryConsumer(redisClient, manager, realtime.DeliveryConsumerConfig{Namespace: config.RedisNamespace, NodeID: config.NodeID, ConsumerName: config.DeliveryConsumerName, ReadBlock: config.DeliveryReadBlock, ClaimIdle: config.DeliveryClaimIdle, BatchSize: config.DeliveryBatchSize, MaxDeliveries: config.DeliveryMaxAttempts})
+	manager := realtime.NewChannelManager(metric)
+	deliveryConsumer, err := realtime.NewDeliveryConsumer(redisClient, manager, realtime.DeliveryConsumerConfig{Namespace: config.RedisNamespace, NodeID: config.NodeID, ConsumerName: config.DeliveryConsumerName, ReadBlock: config.DeliveryReadBlock, ClaimIdle: config.DeliveryClaimIdle, BatchSize: config.DeliveryBatchSize, MaxDeliveries: config.DeliveryMaxAttempts}, metric)
 	if err != nil {
 		return err
 	}
+	relaymetrics.RunStreamPendingCollector(ctx, metric, redisClient, []relaymetrics.StreamGroup{{Stream: deliveryConsumer.StreamName(), Group: realtime.DeliveryConsumerGroup}}, 15*time.Second, logger)
 	initializeCtx, initializeCancel := context.WithTimeout(ctx, 5*time.Second)
 	err = deliveryConsumer.Initialize(initializeCtx)
 	initializeCancel()
 	if err != nil {
 		return err
 	}
-	realtimeServer, err := realtime.NewServer(config, authenticator, manager, routes, messageHandler, generator)
+	realtimeServer, err := realtime.NewServer(config, authenticator, manager, routes, messageHandler, generator, metric)
 	if err != nil {
 		return err
 	}

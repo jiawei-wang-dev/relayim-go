@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -11,6 +14,7 @@ import (
 	register "github.com/jiawei-wang-dev/relayim-go/common/etcd"
 	"github.com/jiawei-wang-dev/relayim-go/common/idgen"
 	"github.com/jiawei-wang-dev/relayim-go/common/logsafe"
+	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
 	userrpc "github.com/jiawei-wang-dev/relayim-go/service/user/rpc"
 	rpcconfig "github.com/jiawei-wang-dev/relayim-go/service/user/rpc/config"
 	"github.com/jiawei-wang-dev/relayim-go/service/user/rpc/pb"
@@ -35,6 +39,10 @@ func main() {
 func run(ctx context.Context) error {
 	sqlx.DisableLog()
 	config, err := rpcconfig.Load()
+	if err != nil {
+		return err
+	}
+	metric, err := relaymetrics.NewRegistry("user-rpc")
 	if err != nil {
 		return err
 	}
@@ -84,6 +92,27 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	rpcServer.AddUnaryInterceptors(metric.UnaryServerInterceptor)
+	metricsListener, err := net.Listen("tcp", config.MetricsAddr)
+	if err != nil {
+		return fmt.Errorf("user RPC metrics listener initialization failed: %w", err)
+	}
+	metricsMux := http.NewServeMux()
+	metricsMux.Handle("GET /metrics", metric.Handler())
+	metricsMux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	metricsServer := &http.Server{Handler: metric.HTTPMiddleware(metricsMux), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
+	metricsErr := make(chan error, 1)
+	go func() {
+		if serveErr := metricsServer.Serve(metricsListener); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			metricsErr <- fmt.Errorf("user RPC metrics server stopped: %w", serveErr)
+			proc.Shutdown()
+		}
+	}()
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), config.ShutdownTimeout)
+		defer cancel()
+		_ = metricsServer.Shutdown(shutdownCtx)
+	}()
 	proc.SetTimeToForceQuit(config.ShutdownTimeout)
 	done := make(chan struct{})
 	go func() {
@@ -96,5 +125,10 @@ func run(ctx context.Context) error {
 	defer close(done)
 	logsafe.New(os.Stdout, logsafe.Options{Secrets: []string{config.RedisPassword}}).Info(ctx, "RelayIM User RPC started", logsafe.Field{Key: "address", Value: config.ListenAddr})
 	rpcServer.Start()
-	return nil
+	select {
+	case err = <-metricsErr:
+		return err
+	default:
+		return nil
+	}
 }

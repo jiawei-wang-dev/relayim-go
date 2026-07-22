@@ -14,6 +14,7 @@ import (
 	entry "github.com/withlin/canal-go/protocol/entry"
 	"google.golang.org/protobuf/proto"
 
+	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
 	"github.com/jiawei-wang-dev/relayim-go/service/model/generated"
 )
 
@@ -56,16 +57,21 @@ type CanalRunner struct {
 	recorder  PermanentCanalErrorRecorder
 	ready     atomic.Bool
 	lagMillis atomic.Int64
+	metrics   *relaymetrics.Metrics
 }
 
-func NewCanalRunner(config CanalConfig, factory CanalFactory, cache HotCache, recorder PermanentCanalErrorRecorder) (*CanalRunner, error) {
+func NewCanalRunner(config CanalConfig, factory CanalFactory, cache HotCache, recorder PermanentCanalErrorRecorder, metric ...*relaymetrics.Metrics) (*CanalRunner, error) {
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}
 	if factory == nil || cache == nil || recorder == nil {
 		return nil, errors.New("Canal runner dependencies are required")
 	}
-	return &CanalRunner{config: config, factory: factory, cache: cache, recorder: recorder}, nil
+	r := &CanalRunner{config: config, factory: factory, cache: cache, recorder: recorder}
+	if len(metric) > 0 {
+		r.metrics = metric[0]
+	}
+	return r, nil
 }
 func (r *CanalRunner) Ready() bool { return r.ready.Load() }
 func (r *CanalRunner) Lag() time.Duration {
@@ -145,12 +151,18 @@ func (r *CanalRunner) process(ctx context.Context, message *protocol.Message) er
 		for _, row := range change.GetRowDatas() {
 			parsed, err := messageFromColumns(row.GetAfterColumns())
 			if err != nil {
+				if r.metrics != nil {
+					r.metrics.CanalEvent("message", "insert", "failed", time.Time{})
+				}
 				if recordErr := r.recorder.RecordCanalError(ctx, message.Id, "invalid message columns"); recordErr != nil {
 					return recordErr
 				}
 				continue
 			}
 			if err = r.cache.Put(ctx, parsed); err != nil {
+				if r.metrics != nil {
+					r.metrics.CanalEvent("message", "insert", "failed", time.Time{})
+				}
 				return err
 			}
 			lag := time.Since(parsed.CreatedTime)
@@ -158,6 +170,9 @@ func (r *CanalRunner) process(ctx context.Context, message *protocol.Message) er
 				lag = 0
 			}
 			r.lagMillis.Store(lag.Milliseconds())
+			if r.metrics != nil {
+				r.metrics.CanalEvent("message", "insert", "success", parsed.CreatedTime)
+			}
 		}
 	}
 	return nil
