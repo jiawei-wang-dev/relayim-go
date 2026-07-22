@@ -43,7 +43,7 @@ type LoginResponse {
 
 type UserIdRequest {
 	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
-	UserId int64 `json:"userId" form:"userId"`
+	UserId int64 `json:"userId,optional" form:"userId,optional"`
 }
 
 type UserIdPathRequest {
@@ -282,15 +282,26 @@ type MessageBody {
 	RedPacketWrapperText string `json:"redPacketWrapperText"`
 }
 
-type OfflineHistoryMessageResponse {
+type OfflineMessageResponse {
 	MessageId       int64       `json:"messageId"`
 	ClientMessageId string      `json:"clientMessageId,optional"`
-	Type            int32       `json:"type"`
+	SessionId       int64       `json:"sessionId"`
 	SenderId        int64       `json:"senderId"`
-	Avatar          string      `json:"avatar"`
-	Name            string      `json:"name"`
+	Type            int64       `json:"type"`
+	Content         string      `json:"content"`
+	ReplyId         int64       `json:"replyId,optional"`
+	SessionType     int64       `json:"sessionType"`
 	CreatedTime     string      `json:"createdTime"`
-	Body            MessageBody `json:"body"`
+}
+
+type OfflinePullResponse {
+	Messages           []OfflineMessageResponse `json:"messages"`
+	LastAckMessageId   int64                    `json:"lastAckMessageId"`
+	UnreadOfflineCount int                      `json:"unreadOfflineCount"`
+}
+
+type OfflineAckResponse {
+	LastAckMessageId int64 `json:"lastAckMessageId"`
 }
 
 type GetUnreadNotificationsReq {
@@ -326,6 +337,18 @@ type CountResponse {
 	Count int64 `json:"count"`
 }
 
+type NotificationResponse {
+	NotificationId int64  `json:"notificationId"`
+	MessageId      string `json:"messageId"`
+	Type           int64  `json:"type"`
+	Content        interface{} `json:"content"`
+	CreatedTime    string `json:"createdTime"`
+}
+
+type NotificationMarkResponse {
+	Updated int64 `json:"updated"`
+}
+
 type RedPacketSendRequestBody {
 	RedPacketType        int32  `json:"redPacketType"`
 	TotalAmount          string `json:"totalAmount"`
@@ -335,7 +358,7 @@ type RedPacketSendRequestBody {
 
 type RedPacketSendRequest {
 	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
-	SenderId    int64  `json:"senderId"`
+	SenderId    int64  `json:"senderId,optional"`
 	SessionId   int64  `json:"sessionId"`
 	SessionType int32  `json:"sessionType"`
 	ReceiverId  *int64 `json:"receiverId,optional"`
@@ -352,7 +375,7 @@ type RedPacketSendVO {
 
 type RedPacketReceiveRequest {
 	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
-	UserId      int64 `json:"userId"`
+	UserId      int64 `json:"userId,optional"`
 	RedPacketId int64 `json:"redPacketId"`
 }
 
@@ -493,31 +516,31 @@ service relayim-api {
 }
 
 @server (
-	prefix:  /api/group
+	prefix:  /api
 	group:   group
 	timeout: 10s
 )
 service relayim-api {
 	@handler createGroup
-	post / (CreateGroupRequest)
+	post /group (CreateGroupRequest)
 
 	@handler inviteGroup
-	post /invite (InviteGroupRequest) returns (InviteGroupResponse)
+	post /group/invite (InviteGroupRequest) returns (InviteGroupResponse)
 
 	@handler kickGroupMembers
-	post /kick (KickGroupMembersRequest) returns (KickGroupMembersResponse)
+	post /group/kick (KickGroupMembersRequest) returns (KickGroupMembersResponse)
 
 	@handler exitGroup
-	post /exit (GroupExitRequest) returns (bool)
+	post /group/exit (GroupExitRequest) returns (bool)
 
 	@handler getGroupMembers
-	get /:sessionId/members (GetGroupMembersReq)
+	get /group/:sessionId/members (GetGroupMembersReq)
 
 	@handler getUserGroups
-	get /user/:userId (GetUserGroupsReq)
+	get /group/user/:userId (GetUserGroupsReq)
 
 	@handler getGroupMemberCount
-	get /:sessionId/count (SessionIdPathReq)
+	get /group/:sessionId/count (SessionIdPathReq)
 }
 
 @server (
@@ -530,13 +553,13 @@ service relayim-api {
 	get /data (OfflineDataReq) returns ([]OfflineDataResponse)
 
 	@handler offlineMessage
-	post /messages (OfflineMessageRequest) returns ([]OfflineHistoryMessageResponse)
+	post /messages (OfflineMessageRequest) returns (OfflinePullResponse)
 
 	@handler acknowledgeOfflineMessages
-	post /messages/ack (OfflineAckRequest)
+	post /messages/ack (OfflineAckRequest) returns (OfflineAckResponse)
 
 	@handler historicalMessage
-	post /historical/messages (HistoryMessageRequest) returns ([]OfflineHistoryMessageResponse)
+	post /historical/messages (HistoryMessageRequest) returns ([]OfflineMessageResponse)
 }
 
 @server (
@@ -546,36 +569,36 @@ service relayim-api {
 )
 service relayim-api {
 	@handler getUnreadNotifications
-	get /:userId/unread (GetUnreadNotificationsReq)
+	get /:userId/unread (GetUnreadNotificationsReq) returns ([]NotificationResponse)
 
 	@handler getUnreadCount
-	get /:userId/unread/count (GetUnreadCountReq)
+	get /:userId/unread/count (GetUnreadCountReq) returns (CountResponse)
 
 	@handler markAsRead
-	post /:userId/read/:notificationId (MarkAsReadReq) returns (bool)
+	post /:userId/read/:notificationId (MarkAsReadReq) returns (NotificationMarkResponse)
 
 	@handler markAsReadBatch
-	post /:userId/read/batch (MarkAsReadBatchReq) returns (int32)
+	post /:userId/read/batch (MarkAsReadBatchReq) returns (NotificationMarkResponse)
 
 	@handler markAllAsRead
-	post /:userId/read/all (MarkAllAsReadReq) returns (int)
+	post /:userId/read/all (MarkAllAsReadReq) returns (NotificationMarkResponse)
 }
 
 @server (
-	prefix:  /api/chat/redPacket
+	prefix:  /api/chat
 	group:   redpacket
 	timeout: 10s
 )
 service relayim-api {
 	@handler sendRedPacket
-	post /send (RedPacketSendRequest) returns (RedPacketSendVO)
+	post /redPacket/send (RedPacketSendRequest) returns (RedPacketSendVO)
 
 	@handler receiveRedPacket
-	post /receive (RedPacketReceiveRequest) returns (ReceiveResultVO)
+	post /redPacket/receive (RedPacketReceiveRequest) returns (ReceiveResultVO)
 
 	@handler getRedPacketDetail
-	get / (RedPacketDetailRequest) returns (RedPacketDetailVO)
+	get /redPacket (RedPacketDetailRequest) returns (RedPacketDetailVO)
 
 	@handler getRedPacketBasicInfo
-	get /basic (RedPacketBasicRequest) returns (RedPacketBasicVO)
+	get /redPacket/basic (RedPacketBasicRequest) returns (RedPacketBasicVO)
 }

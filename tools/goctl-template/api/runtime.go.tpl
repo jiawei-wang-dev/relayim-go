@@ -10,11 +10,16 @@ import (
 	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/config"
 	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/handler"
 	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/svc"
+	contracttypes "github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/types"
 	"github.com/zeromicro/go-zero/core/service"
 	"github.com/zeromicro/go-zero/rest"
 )
 
 type Scope string
+
+type OfflineMessageResponse = contracttypes.OfflineMessageResponse
+type OfflinePullResponse = contracttypes.OfflinePullResponse
+type NotificationMarkResponse = contracttypes.NotificationMarkResponse
 
 const (
 	ScopeUser      Scope = "user"

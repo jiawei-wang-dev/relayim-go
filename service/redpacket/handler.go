@@ -30,7 +30,7 @@ func NewHandler(service *Service, signer *auth.IdentitySigner, ready func() bool
 	mux.HandleFunc("GET /readyz", h.readiness)
 	mux.Handle("POST /api/chat/redPacket/send", h.protected(http.HandlerFunc(h.send)))
 	mux.Handle("POST /api/chat/redPacket/receive", h.protected(http.HandlerFunc(h.receive)))
-	mux.Handle("GET /api/chat/redPacket/", h.protected(http.HandlerFunc(h.detail)))
+	mux.Handle("GET /api/chat/redPacket", h.protected(http.HandlerFunc(h.detail)))
 	mux.Handle("GET /api/chat/redPacket/basic", h.protected(http.HandlerFunc(h.basic)))
 	return mux, nil
 }

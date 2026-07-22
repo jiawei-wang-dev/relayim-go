@@ -34,14 +34,14 @@ func TestHTTPRoutesPreserveBaselineAndAddACK(t *testing.T) {
 		"GET /api/contact/:userId/apply", "GET /api/contact/:userId/applyCount",
 		"DELETE /api/contact/:userId/friend/:receiveuserId", "POST /api/contact/:userId/block/:receiveuserId",
 		"DELETE /api/contact/:userId/block/:receiveuserId", "POST /api/contact/:userId/application/:status",
-		"GET /api/contact/:userId/friend/:friendId", "POST /api/group/", "POST /api/group/invite",
+		"GET /api/contact/:userId/friend/:friendId", "POST /api/group", "POST /api/group/invite",
 		"POST /api/group/kick", "POST /api/group/exit", "GET /api/group/:sessionId/members",
 		"GET /api/group/user/:userId", "GET /api/group/:sessionId/count", "GET /api/offline/data",
 		"POST /api/offline/messages", "POST /api/offline/messages/ack", "POST /api/offline/historical/messages",
 		"GET /api/offline/notification/:userId/unread", "GET /api/offline/notification/:userId/unread/count",
 		"POST /api/offline/notification/:userId/read/:notificationId",
 		"POST /api/offline/notification/:userId/read/batch", "POST /api/offline/notification/:userId/read/all",
-		"POST /api/chat/redPacket/send", "POST /api/chat/redPacket/receive", "GET /api/chat/redPacket/",
+		"POST /api/chat/redPacket/send", "POST /api/chat/redPacket/receive", "GET /api/chat/redPacket",
 		"GET /api/chat/redPacket/basic",
 	}
 	sort.Strings(expected)

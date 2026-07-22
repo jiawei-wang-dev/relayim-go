@@ -181,8 +181,24 @@ type ModifyFriendApplicationStatusReq struct {
 	ReceiveuserIds []string `json:"receiveuserIds"`
 }
 
+type NotificationMarkResponse struct {
+	Updated int64 `json:"updated"`
+}
+
+type NotificationResponse struct {
+	NotificationId int64       `json:"notificationId"`
+	MessageId      string      `json:"messageId"`
+	Type           int64       `json:"type"`
+	Content        interface{} `json:"content"`
+	CreatedTime    string      `json:"createdTime"`
+}
+
 type OfflineAckRequest struct {
 	SessionId        int64 `json:"sessionId"`
+	LastAckMessageId int64 `json:"lastAckMessageId"`
+}
+
+type OfflineAckResponse struct {
 	LastAckMessageId int64 `json:"lastAckMessageId"`
 }
 
@@ -202,21 +218,28 @@ type OfflineDataResponse struct {
 	Count          int32  `json:"count"`
 }
 
-type OfflineHistoryMessageResponse struct {
-	MessageId       int64       `json:"messageId"`
-	ClientMessageId string      `json:"clientMessageId,optional"`
-	Type            int32       `json:"type"`
-	SenderId        int64       `json:"senderId"`
-	Avatar          string      `json:"avatar"`
-	Name            string      `json:"name"`
-	CreatedTime     string      `json:"createdTime"`
-	Body            MessageBody `json:"body"`
-}
-
 type OfflineMessageRequest struct {
 	SessionId          int64 `json:"sessionId"`
 	UnreadOfflineCount int32 `json:"unreadOfflineCount,optional"`
 	LastAckMessageId   int64 `json:"lastAckMessageId,optional"`
+}
+
+type OfflineMessageResponse struct {
+	MessageId       int64  `json:"messageId"`
+	ClientMessageId string `json:"clientMessageId,optional"`
+	SessionId       int64  `json:"sessionId"`
+	SenderId        int64  `json:"senderId"`
+	Type            int64  `json:"type"`
+	Content         string `json:"content"`
+	ReplyId         int64  `json:"replyId,optional"`
+	SessionType     int64  `json:"sessionType"`
+	CreatedTime     string `json:"createdTime"`
+}
+
+type OfflinePullResponse struct {
+	Messages           []OfflineMessageResponse `json:"messages"`
+	LastAckMessageId   int64                    `json:"lastAckMessageId"`
+	UnreadOfflineCount int                      `json:"unreadOfflineCount"`
 }
 
 type ReceiveResultVO struct {
@@ -265,7 +288,7 @@ type RedPacketDetailVO struct {
 }
 
 type RedPacketReceiveRequest struct {
-	UserId      int64 `json:"userId"`
+	UserId      int64 `json:"userId,optional"`
 	RedPacketId int64 `json:"redPacketId"`
 }
 
@@ -278,7 +301,7 @@ type RedPacketReceiveVO struct {
 }
 
 type RedPacketSendRequest struct {
-	SenderId        int64                    `json:"senderId"`
+	SenderId        int64                    `json:"senderId,optional"`
 	SessionId       int64                    `json:"sessionId"`
 	SessionType     int32                    `json:"sessionType"`
 	ReceiverId      *int64                   `json:"receiverId,optional"`
@@ -348,7 +371,7 @@ type UserIdPathRequest struct {
 }
 
 type UserIdRequest struct {
-	UserId int64 `json:"userId" form:"userId"`
+	UserId int64 `json:"userId,optional" form:"userId,optional"`
 }
 
 type UserInfoResponse struct {

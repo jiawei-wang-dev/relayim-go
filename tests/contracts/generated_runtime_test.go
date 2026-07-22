@@ -1,13 +1,21 @@
 package contracts_test
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/jiawei-wang-dev/relayim-go/common/restserver"
 	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen"
 )
 
@@ -42,6 +50,122 @@ func TestGeneratedRoutesUseRuntimeLogicAdapter(t *testing.T) {
 	}
 	if response.Code != http.StatusNoContent {
 		t.Fatalf("status = %d, want %d", response.Code, http.StatusNoContent)
+	}
+}
+
+func TestGeneratedOfflinePullAcceptsStoredCursorDefaults(t *testing.T) {
+	called := false
+	adapter := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusNoContent)
+	})
+	var target http.Handler
+	for _, route := range httpgen.Routes(httpgen.ScopeOffline, adapter) {
+		if route.Method == http.MethodPost && route.Path == "/api/offline/messages" {
+			target = route.Handler
+			break
+		}
+	}
+	if target == nil {
+		t.Fatal("generated offline pull route is missing")
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/offline/messages", strings.NewReader(`{"sessionId":726913028331520000}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	target.ServeHTTP(response, request)
+	if !called {
+		t.Fatalf("minimal offline pull did not reach runtime adapter: status=%d body=%s", response.Code, response.Body.String())
+	}
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusNoContent)
+	}
+}
+
+func TestGeneratedHistoryAcceptsMaxInt64BoundaryCursor(t *testing.T) {
+	called := false
+	adapter := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusNoContent)
+	})
+	var target http.Handler
+	for _, route := range httpgen.Routes(httpgen.ScopeOffline, adapter) {
+		if route.Method == http.MethodPost && route.Path == "/api/offline/historical/messages" {
+			target = route.Handler
+			break
+		}
+	}
+	if target == nil {
+		t.Fatal("generated offline history route is missing")
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/offline/historical/messages", strings.NewReader(`{"sessionId":726913028331520000,"beforeCreatedTime":"2099-01-01T00:00:00Z","beforeMessageId":9223372036854775807,"limit":100}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	target.ServeHTTP(response, request)
+	if !called {
+		t.Fatalf("boundary history request did not reach runtime adapter: status=%d body=%s", response.Code, response.Body.String())
+	}
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusNoContent)
+	}
+}
+
+func TestGeneratedRedPacketRoutesAcceptGatewayAuthoritativeIdentity(t *testing.T) {
+	for _, test := range []struct {
+		path string
+		body string
+	}{
+		{path: "/api/chat/redPacket/send", body: `{"sessionId":726913028331520000,"sessionType":1,"clientMessageId":"contract-identity","body":{"redPacketType":0,"totalAmount":"0.02","totalCount":1}}`},
+		{path: "/api/chat/redPacket/receive", body: `{"redPacketId":726913028331520001}`},
+	} {
+		t.Run(test.path, func(t *testing.T) {
+			called := false
+			adapter := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				called = true
+				w.WriteHeader(http.StatusNoContent)
+			})
+			var target http.Handler
+			for _, route := range httpgen.Routes(httpgen.ScopeRedPacket, adapter) {
+				if route.Method == http.MethodPost && route.Path == test.path {
+					target = route.Handler
+					break
+				}
+			}
+			if target == nil {
+				t.Fatalf("generated route %s is missing", test.path)
+			}
+			request := httptest.NewRequest(http.MethodPost, test.path, strings.NewReader(test.body))
+			request.Header.Set("Content-Type", "application/json")
+			response := httptest.NewRecorder()
+			target.ServeHTTP(response, request)
+			if !called {
+				t.Fatalf("request without legacy identity hint did not reach runtime adapter: status=%d body=%s", response.Code, response.Body.String())
+			}
+		})
+	}
+}
+
+func TestGeneratedLogoutAcceptsGatewayAuthoritativeIdentity(t *testing.T) {
+	called := false
+	adapter := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusNoContent)
+	})
+	var target http.Handler
+	for _, route := range httpgen.Routes(httpgen.ScopeUser, adapter) {
+		if route.Method == http.MethodPost && route.Path == "/api/user/logout" {
+			target = route.Handler
+			break
+		}
+	}
+	if target == nil {
+		t.Fatal("generated logout route is missing")
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/user/logout", strings.NewReader(`{}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	target.ServeHTTP(response, request)
+	if !called {
+		t.Fatalf("logout without legacy userId did not reach runtime adapter: status=%d body=%s", response.Code, response.Body.String())
 	}
 }
 
@@ -100,4 +224,189 @@ func TestHTTPEntrypointsUseGoZeroREST(t *testing.T) {
 			t.Errorf("%s does not wire the generated contract into go-zero REST", command)
 		}
 	}
+}
+
+func TestAPIFileRoutesEqualGeneratedRuntimeRoutes(t *testing.T) {
+	declared := parseRoutes(t, repositoryPath(t, "api", "relayim.api"))
+	adapter := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+	runtimeRoutes := httpgen.Routes(httpgen.ScopeGateway, adapter)
+	actual := make([]string, 0, len(runtimeRoutes))
+	for _, route := range runtimeRoutes {
+		actual = append(actual, route.Method+" "+route.Path)
+	}
+	sort.Strings(actual)
+	if strings.Join(declared, "\n") != strings.Join(actual, "\n") {
+		t.Fatalf(".api and generated live routes differ\ndeclared:\n%s\nruntime:\n%s", strings.Join(declared, "\n"), strings.Join(actual, "\n"))
+	}
+}
+
+func TestGroupCreationUsesOneNoTrailingSlashPath(t *testing.T) {
+	adapter := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+	canonical := false
+	trailing := false
+	for _, route := range httpgen.Routes(httpgen.ScopeGateway, adapter) {
+		if route.Method != http.MethodPost {
+			continue
+		}
+		canonical = canonical || route.Path == "/api/group"
+		trailing = trailing || route.Path == "/api/group/"
+	}
+	if !canonical || trailing {
+		t.Fatalf("group creation paths canonical=%t trailing=%t", canonical, trailing)
+	}
+}
+
+func TestOfflineContractPayloadShapesMatchRuntime(t *testing.T) {
+	pull := httpgen.OfflinePullResponse{
+		Messages:           []httpgen.OfflineMessageResponse{},
+		LastAckMessageId:   7,
+		UnreadOfflineCount: 2,
+	}
+	if pull.Messages == nil || pull.LastAckMessageId != 7 || pull.UnreadOfflineCount != 2 {
+		t.Fatal("offline pull contract lost its runtime envelope fields")
+	}
+	mark := httpgen.NotificationMarkResponse{Updated: 3}
+	if mark.Updated != 3 {
+		t.Fatal("notification mark contract lost updated count")
+	}
+}
+
+func TestAll43RoutesReachGeneratedHandlerLogicRuntimeOverHTTP(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := listener.Addr().String()
+	if err = listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reached := make(chan string, 64)
+	adapter := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached <- r.Method + " " + r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNoContent)
+	})
+	runtime, err := restserver.New("relayim-contract-live-test", address, 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpgen.Register(runtime.Server(), httpgen.ScopeGateway, adapter)
+	serveErrors := runtime.Start()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if shutdownErr := runtime.Shutdown(ctx); shutdownErr != nil {
+			t.Errorf("shutdown live contract runtime: %v", shutdownErr)
+		}
+	})
+
+	baseURL := "http://" + address
+	waitForLiveRuntime(t, baseURL+"/healthz")
+	select {
+	case <-reached:
+	case <-time.After(time.Second):
+		t.Fatal("health request did not reach runtime adapter")
+	}
+
+	routes := httpgen.Routes(httpgen.ScopeGateway, adapter)
+	seen := make(map[string]bool, len(routes))
+	client := &http.Client{Timeout: 5 * time.Second}
+	for _, route := range routes {
+		path := materializeRoute(route.Path)
+		request, requestErr := http.NewRequest(route.Method, baseURL+path+contractQuery(), bytes.NewReader(contractBody(route.Path)))
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		request.Header.Set("Content-Type", "application/json")
+		response, requestErr := client.Do(request)
+		if requestErr != nil {
+			t.Fatalf("%s %s: %v", route.Method, route.Path, requestErr)
+		}
+		_ = response.Body.Close()
+		if response.StatusCode != http.StatusNoContent {
+			t.Fatalf("%s %s live status=%d, want 204", route.Method, route.Path, response.StatusCode)
+		}
+		select {
+		case call := <-reached:
+			seen[call] = true
+		case <-time.After(time.Second):
+			t.Fatalf("%s %s did not reach generated Handler -> Logic -> runtime", route.Method, route.Path)
+		}
+	}
+	if len(seen) != 43 {
+		t.Fatalf("unique live runtime calls=%d, want 43", len(seen))
+	}
+	trailingRequest, err := http.NewRequest(http.MethodPost, baseURL+"/api/group/", bytes.NewReader(contractBody("/api/group")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	trailingRequest.Header.Set("Content-Type", "application/json")
+	trailingResponse, err := client.Do(trailingRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = trailingResponse.Body.Close()
+	if trailingResponse.StatusCode != http.StatusNoContent {
+		t.Fatalf("compatible POST /api/group/ status=%d, want 204", trailingResponse.StatusCode)
+	}
+	select {
+	case <-reached:
+	case <-time.After(time.Second):
+		t.Fatal("compatible trailing-slash request did not reach canonical group handler")
+	}
+	select {
+	case serveErr := <-serveErrors:
+		t.Fatalf("live runtime stopped early: %v", serveErr)
+	default:
+	}
+}
+
+func waitForLiveRuntime(t *testing.T, url string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		response, err := http.Get(url)
+		if err == nil {
+			_ = response.Body.Close()
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("live contract runtime did not start at %s", url)
+}
+
+func materializeRoute(path string) string {
+	parts := strings.Split(path, "/")
+	for index, part := range parts {
+		if strings.HasPrefix(part, ":") {
+			parts[index] = "1"
+		}
+	}
+	return strings.Join(parts, "/")
+}
+
+func contractQuery() string {
+	return "?account=a%40example.test&purpose=register&fileName=avatar.png&fileSize=10&pageNum=1&pageSize=20&keyword=a&redPacketId=1&userId=1"
+}
+
+func contractBody(path string) []byte {
+	values := map[string]any{
+		"account": "a@example.test", "password": "Password123!", "confirmPassword": "Password123!",
+		"code": "123456", "nickname": "relay", "refreshToken": "refresh", "userId": int64(1),
+		"uri": "avatars/1.png", "msg": "hello", "receiveuserIds": []string{"2"}, "creatorId": int64(1),
+		"memberIds": []int64{2}, "sessionId": int64(1), "inviterId": int64(1), "inviteeIds": []int64{2},
+		"operatorId": int64(1), "lastAckMessageId": int64(1), "time": "2026-07-22T01:02:03Z",
+		"notificationIds": []int64{1}, "senderId": int64(1), "sessionType": int32(0), "receiverId": int64(2),
+		"clientMessageId": "contract-1", "redPacketId": int64(1),
+		"body": map[string]any{"redPacketType": 1, "totalAmount": "1.00", "totalCount": 1},
+	}
+	if path == "/api/group/kick" {
+		values["sessionId"] = "1"
+	}
+	body, err := json.Marshal(values)
+	if err != nil {
+		panic(fmt.Sprintf("marshal contract fixture: %v", err))
+	}
+	return body
 }

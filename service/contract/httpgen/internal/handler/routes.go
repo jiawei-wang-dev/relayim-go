@@ -80,41 +80,41 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 		[]rest.Route{
 			{
 				Method:  http.MethodPost,
-				Path:    "/",
+				Path:    "/group",
 				Handler: group.CreateGroupHandler(serverCtx),
 			},
 			{
 				Method:  http.MethodGet,
-				Path:    "/:sessionId/count",
+				Path:    "/group/:sessionId/count",
 				Handler: group.GetGroupMemberCountHandler(serverCtx),
 			},
 			{
 				Method:  http.MethodGet,
-				Path:    "/:sessionId/members",
+				Path:    "/group/:sessionId/members",
 				Handler: group.GetGroupMembersHandler(serverCtx),
 			},
 			{
 				Method:  http.MethodPost,
-				Path:    "/exit",
+				Path:    "/group/exit",
 				Handler: group.ExitGroupHandler(serverCtx),
 			},
 			{
 				Method:  http.MethodPost,
-				Path:    "/invite",
+				Path:    "/group/invite",
 				Handler: group.InviteGroupHandler(serverCtx),
 			},
 			{
 				Method:  http.MethodPost,
-				Path:    "/kick",
+				Path:    "/group/kick",
 				Handler: group.KickGroupMembersHandler(serverCtx),
 			},
 			{
 				Method:  http.MethodGet,
-				Path:    "/user/:userId",
+				Path:    "/group/user/:userId",
 				Handler: group.GetUserGroupsHandler(serverCtx),
 			},
 		},
-		rest.WithPrefix("/api/group"),
+		rest.WithPrefix("/api"),
 		rest.WithTimeout(10000*time.Millisecond),
 	)
 
@@ -181,26 +181,26 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 		[]rest.Route{
 			{
 				Method:  http.MethodGet,
-				Path:    "/",
+				Path:    "/redPacket",
 				Handler: redpacket.GetRedPacketDetailHandler(serverCtx),
 			},
 			{
 				Method:  http.MethodGet,
-				Path:    "/basic",
+				Path:    "/redPacket/basic",
 				Handler: redpacket.GetRedPacketBasicInfoHandler(serverCtx),
 			},
 			{
 				Method:  http.MethodPost,
-				Path:    "/receive",
+				Path:    "/redPacket/receive",
 				Handler: redpacket.ReceiveRedPacketHandler(serverCtx),
 			},
 			{
 				Method:  http.MethodPost,
-				Path:    "/send",
+				Path:    "/redPacket/send",
 				Handler: redpacket.SendRedPacketHandler(serverCtx),
 			},
 		},
-		rest.WithPrefix("/api/chat/redPacket"),
+		rest.WithPrefix("/api/chat"),
 		rest.WithTimeout(10000*time.Millisecond),
 	)
 

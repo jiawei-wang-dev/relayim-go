@@ -17,6 +17,7 @@ type fakeRepository struct {
 	memberErr     error
 	advances      []int64
 	beforeCalls   int
+	beforeID      int64
 }
 
 func (f *fakeRepository) Membership(context.Context, int64, int64) (int64, error) {
@@ -34,8 +35,9 @@ func (f *fakeRepository) MessagesAfter(_ context.Context, _ int64, after int64, 
 	}
 	return rows, nil
 }
-func (f *fakeRepository) MessagesBefore(context.Context, int64, time.Time, int64, int) ([]generated.Message, error) {
+func (f *fakeRepository) MessagesBefore(_ context.Context, _ int64, _ time.Time, beforeID int64, _ int) ([]generated.Message, error) {
 	f.beforeCalls++
+	f.beforeID = beforeID
 	return append([]generated.Message(nil), f.messages...), nil
 }
 func (f *fakeRepository) MessageExists(_ context.Context, _ int64, id int64) (bool, error) {

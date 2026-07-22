@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"time"
@@ -124,8 +125,12 @@ func (h *Handler) history(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	raw := body.BeforeCreatedTime
+	beforeMessageID := body.BeforeMessageID
 	if raw == "" {
 		raw = body.Time
+		if raw != "" && beforeMessageID == 0 {
+			beforeMessageID = math.MaxInt64
+		}
 	}
 	before, err := time.Parse(time.RFC3339Nano, raw)
 	if err != nil {
@@ -135,7 +140,7 @@ func (h *Handler) history(w http.ResponseWriter, r *http.Request) {
 	if body.Limit == 0 {
 		body.Limit = 50
 	}
-	rows, err := h.service.History(r.Context(), id.UserID, body.SessionID, before, body.BeforeMessageID, body.Limit)
+	rows, err := h.service.History(r.Context(), id.UserID, body.SessionID, before, beforeMessageID, body.Limit)
 	respond(w, messageViews(rows), err)
 }
 func (h *Handler) pathOwner(r *http.Request) (auth.Identity, bool) {
