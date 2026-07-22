@@ -115,7 +115,7 @@ func TestACKIsMonotonicAndRejectsUnknownBoundary(t *testing.T) {
 	repository := &fakeRepository{messages: []generated.Message{{MessageId: 11}, {MessageId: 12}}}
 	cache := &fakeCache{}
 	service, _ := NewService(repository, cache)
-	if got, err := service.ACK(context.Background(), 3, 9, 12); err != nil || got != 12 || cache.removed != 12 {
+	if got, err := service.ACK(context.Background(), 3, 9, 12); err != nil || got != 12 || cache.removed != 0 {
 		t.Fatalf("ACK=%d removed=%d err=%v", got, cache.removed, err)
 	}
 	if got, err := service.ACK(context.Background(), 3, 9, 11); err != nil || got != 12 {
@@ -126,11 +126,11 @@ func TestACKIsMonotonicAndRejectsUnknownBoundary(t *testing.T) {
 	}
 }
 
-func TestACKReturnsCacheCleanupFailureAfterDurableAdvance(t *testing.T) {
+func TestACKDoesNotDependOnSharedCacheAvailability(t *testing.T) {
 	repository := &fakeRepository{messages: []generated.Message{{MessageId: 12}}}
 	service, _ := NewService(repository, &fakeCache{err: errors.New("redis down")})
 	current, err := service.ACK(context.Background(), 3, 9, 12)
-	if err == nil || current != 12 || repository.ack != 12 {
+	if err != nil || current != 12 || repository.ack != 12 {
 		t.Fatalf("current=%d durable=%d err=%v", current, repository.ack, err)
 	}
 }

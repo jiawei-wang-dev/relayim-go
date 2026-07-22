@@ -30,14 +30,7 @@ func (s *Service) Pull(ctx context.Context, userID, sessionID int64, limit int) 
 }
 
 func (s *Service) ACK(ctx context.Context, userID, sessionID, messageID int64) (int64, error) {
-	current, err := s.repository.AdvanceACK(ctx, userID, sessionID, messageID)
-	if err != nil {
-		return current, err
-	}
-	if err = s.cache.RemoveThrough(ctx, sessionID, current); err != nil {
-		return current, errors.New("offline ACK committed but hot-cache cleanup failed")
-	}
-	return current, nil
+	return s.repository.AdvanceACK(ctx, userID, sessionID, messageID)
 }
 
 func (s *Service) History(ctx context.Context, userID, sessionID int64, before time.Time, beforeID int64, limit int) ([]generated.Message, error) {

@@ -19,7 +19,6 @@ const HotRetention = 7 * 24 * time.Hour
 type HotCache interface {
 	Put(context.Context, generated.Message) error
 	Before(context.Context, int64, time.Time, int64, int) ([]generated.Message, error)
-	RemoveThrough(context.Context, int64, int64) error
 }
 
 type RedisHotCache struct {
@@ -109,34 +108,6 @@ func (c *RedisHotCache) Before(ctx context.Context, sessionID int64, before time
 	return rows, nil
 }
 
-func (c *RedisHotCache) RemoveThrough(ctx context.Context, sessionID, messageID int64) error {
-	if sessionID <= 0 || messageID <= 0 {
-		return ErrInvalidCursor
-	}
-	idsKey, payloadKey := c.keys(sessionID)
-	members, err := c.client.ZRange(ctx, idsKey, 0, -1).Result()
-	if err != nil {
-		return err
-	}
-	remove := make([]any, 0)
-	fields := make([]string, 0)
-	for _, member := range members {
-		id, e := strconv.ParseInt(member, 10, 64)
-		if e == nil && id <= messageID {
-			remove = append(remove, member)
-			fields = append(fields, member)
-		}
-	}
-	if len(remove) == 0 {
-		return nil
-	}
-	pipe := c.client.TxPipeline()
-	pipe.ZRem(ctx, idsKey, remove...)
-	pipe.HDel(ctx, payloadKey, fields...)
-	_, err = pipe.Exec(ctx)
-	return err
-}
-
 func sortMessages(rows []generated.Message) {
 	sort.Slice(rows, func(i, j int) bool {
 		if rows[i].CreatedTime.Equal(rows[j].CreatedTime) {
@@ -152,4 +123,3 @@ func (CacheFallback) Put(context.Context, generated.Message) error { return nil 
 func (CacheFallback) Before(context.Context, int64, time.Time, int64, int) ([]generated.Message, error) {
 	return nil, errors.New("hot cache unavailable")
 }
-func (CacheFallback) RemoveThrough(context.Context, int64, int64) error { return nil }

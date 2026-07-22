@@ -40,3 +40,26 @@ func TestRedisHotCachePrunesSevenDayBoundary(t *testing.T) {
 		t.Fatalf("rows=%v err=%v", ids(rows), err)
 	}
 }
+
+func TestGroupMemberACKPreservesSharedHotHistoryForOtherMembers(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	cache, _ := NewRedisHotCache(client, "relayim-test", 8*24*time.Hour)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	cache.now = func() time.Time { return now }
+	message := generated.Message{MessageId: 12, SenderId: 1, SessionId: 9, Type: 1, Content: "group", SessionType: 1, CreatedTime: now}
+	if err := cache.Put(context.Background(), message); err != nil {
+		t.Fatal(err)
+	}
+	repository := &fakeRepository{messages: []generated.Message{message}}
+	service, _ := NewService(repository, cache)
+	if _, err := service.ACK(context.Background(), 2, 9, 12); err != nil {
+		t.Fatal(err)
+	}
+	for _, memberID := range []int64{1, 3} {
+		rows, err := service.History(context.Background(), memberID, 9, now.Add(time.Second), 99, 1)
+		if err != nil || len(rows) != 1 || rows[0].MessageId != 12 || repository.beforeCalls != 0 {
+			t.Fatalf("member=%d hot history=%v cold_calls=%d err=%v", memberID, ids(rows), repository.beforeCalls, err)
+		}
+	}
+}

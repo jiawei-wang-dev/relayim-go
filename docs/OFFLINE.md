@@ -15,7 +15,10 @@ client durably saves the response it calls `POST /api/offline/messages/ack`.
 ACK verifies that the target message exists in that session, uses
 `GREATEST(last_ack_message_id, ?)` under a membership predicate, and returns the
 stored value. A smaller/repeated ACK is successful, concurrent ACKs converge on
-the maximum, and an unknown forward boundary is rejected.
+the maximum, and an unknown forward boundary is rejected. ACK updates only the
+authenticated member's `user_session` row. It never deletes the session-wide
+Redis history used by other members; the shared ZSet/Hash is pruned solely by
+the seven-day retention boundary during projection writes.
 
 Because summaries and unread counts are recomputed from MySQL and reads do not
 delete state, a process/client failure after reading but before returning or
