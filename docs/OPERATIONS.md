@@ -48,3 +48,26 @@ No local single-node component provides production redundancy. Production
 planning still needs multi-broker Kafka, replicated MySQL/Redis/etcd/object
 storage, secret management, TLS, backups, resource limits, alerting, and tested
 restore procedures.
+
+## RedPacket terminal Outbox recovery
+
+An Outbox row reaches terminal status only after its configured retry budget is
+exhausted. Inspect the row, its packet, send ledger, dependency health, and
+`last_error` before replay. After correcting the dependency, use a unique
+Snowflake pair and an accountable operator identifier:
+
+```bash
+EVENT_ID=123 OPERATOR=oncall-a make replay-redpacket-outbox
+```
+
+The command locks the terminal RedPacket event, requires `status=2`, writes
+`red_packet_outbox_replay_audit`, then conditionally returns it to pending.
+Repeated invocation while it is pending/published is rejected. Redis
+initialization and canonical publication retain their existing idempotency
+barriers; the command never debits money or edits packet state directly.
+
+Valid claim relay failures have a separate automatic recovery path. Before the
+source Redis Stream entry is ACKed, its complete validated payload is inserted
+into `red_packet_claim_failure`. The supervised replayer republishes the
+original `claimId`; settlement uniqueness prevents a second credit/counter
+effect. Invalid poison entries remain digest-only and are not treated as money.

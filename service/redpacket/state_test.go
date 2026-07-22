@@ -55,6 +55,36 @@ func TestRedisPoolInitializationAndClaimAreAtomicIdempotent(t *testing.T) {
 		t.Fatalf("claimed count=%d total=%d err=%v", count, total, err)
 	}
 }
+
+func TestClaimRecordsReceiveRetentionWithoutRetryExtension(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	keys, _ := NewKeyBuilder("relayim-test")
+	state, _ := NewRedisState(client, keys, 48*time.Hour, 24*time.Hour)
+	now := time.Now().UTC()
+	state.now = func() time.Time { return now }
+	if err := state.Initialize(context.Background(), 7, now.Add(time.Hour), []int64{2, 3}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.Claim(context.Background(), 7, 8, "claim-1"); err != nil {
+		t.Fatal(err)
+	}
+	first := client.TTL(context.Background(), state.keys.Records(7)).Val()
+	if first <= 0 || first > state.claimRetention {
+		t.Fatalf("first claim records TTL=%s", first)
+	}
+	server.FastForward(time.Hour)
+	if _, err := state.Claim(context.Background(), 7, 8, "duplicate"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.Claim(context.Background(), 7, 9, "claim-2"); err != nil {
+		t.Fatal(err)
+	}
+	remaining := client.TTL(context.Background(), state.keys.Records(7)).Val()
+	if remaining <= 0 || remaining >= first {
+		t.Fatalf("claim retry/new claim extended records TTL: first=%s remaining=%s", first, remaining)
+	}
+}
 func TestRedisClaimRejectsExpiredBeforePop(t *testing.T) {
 	state, client := newTestState(t)
 	now := time.Now().UTC()

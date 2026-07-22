@@ -36,6 +36,7 @@ var (
 	ErrRedPacketNotFound   = errors.New("red packet not found")
 	ErrRedPacketClosed     = errors.New("red packet is closed")
 	ErrSettlementConflict  = errors.New("red packet settlement conflict")
+	ErrOutboxNotTerminal   = errors.New("red packet outbox is not terminal")
 )
 
 type IDGenerator interface{ NextID() int64 }

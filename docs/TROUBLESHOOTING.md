@@ -32,6 +32,15 @@ balances. Replaying the same request/event is safe only with its original
 client/event identity. The system promises a single-refund business effect,
 not Kafka Exactly Once.
 
+If a valid claim exhausted its Stream relay budget, query
+`red_packet_claim_failure`; do not delete its Redis records or expiration work.
+The automatic replayer keeps the original claim identity until Kafka accepts
+it. If a send Outbox row is `status=2`, first repair Redis/Kafka, verify the row
+belongs to `relayim.redpacket.created`, then follow the audited
+`replay-redpacket-outbox` procedure in `docs/OPERATIONS.md`. Direct balance,
+packet, Outbox, or retry-count edits bypass the safety invariants and are not a
+supported recovery method.
+
 ## Canal does not project
 
 Verify MySQL `binlog_format=ROW`, `binlog_row_image=FULL`, server ID, the

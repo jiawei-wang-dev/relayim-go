@@ -90,6 +90,7 @@ if status=='depleted' then return {'EMPTY','0','0'} end
 if status~='active' or tonumber(redis.call('HGET',KEYS[3],'expiresAt'))<=tonumber(ARGV[3]) then return {'EXPIRED','0','0'} end
 local amount=redis.call('LPOP',KEYS[1]);if not amount then return {'EMPTY','0','0'} end
 redis.call('HSET',KEYS[2],ARGV[1],amount)
+if redis.call('PTTL',KEYS[2]) < 0 then redis.call('PEXPIRE',KEYS[2],ARGV[5]) end
 local completed=0;if redis.call('LLEN',KEYS[1])==0 then completed=1;redis.call('HSET',KEYS[3],'status','depleted') end
 redis.call('XADD',KEYS[4],'*','claimId',ARGV[2],'redPacketId',ARGV[4],'receiverId',ARGV[1],'amount',amount,'receivedAt',ARGV[3])
 return {'OK',amount,tostring(completed)}`)
@@ -105,7 +106,7 @@ func (s *RedisState) Claim(ctx context.Context, id, userID int64, claimID string
 		return ClaimResult{}, ErrInvalidRequest
 	}
 	now := s.now().UTC()
-	result, err := claimScript.Run(ctx, s.client, []string{s.keys.Pool(id), s.keys.Records(id), s.keys.Meta(id), s.keys.ReceiveStream()}, userID, claimID, now.UnixMilli(), id).Slice()
+	result, err := claimScript.Run(ctx, s.client, []string{s.keys.Pool(id), s.keys.Records(id), s.keys.Meta(id), s.keys.ReceiveStream()}, userID, claimID, now.UnixMilli(), id, s.claimRetention.Milliseconds()).Slice()
 	if err != nil {
 		return ClaimResult{}, fmt.Errorf("claim red packet: %w", err)
 	}

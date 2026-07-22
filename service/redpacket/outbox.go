@@ -2,9 +2,11 @@ package redpacket
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -146,4 +148,41 @@ func (s *Store) RetryOutbox(ctx context.Context, id int64, owner string, next ti
 		return ErrSettlementConflict
 	}
 	return nil
+}
+
+func (s *Store) ReplayTerminalOutbox(ctx context.Context, id int64, operator string) error {
+	operator = strings.TrimSpace(operator)
+	if id <= 0 || len(operator) < 3 || len(operator) > 64 {
+		return ErrInvalidRequest
+	}
+	now := s.now().UTC()
+	return txctx.WithTransaction(ctx, s.conn, func(tx context.Context) error {
+		var row struct {
+			Status     int64          `db:"status"`
+			RetryCount int64          `db:"retry_count"`
+			LastError  sql.NullString `db:"last_error"`
+			EventType  string         `db:"event_type"`
+		}
+		if err := s.executor(tx).QueryRowCtx(tx, &row, `SELECT status,retry_count,last_error,event_type FROM outbox_event WHERE event_id=? FOR UPDATE`, id); err != nil {
+			return err
+		}
+		if row.Status != 2 || row.EventType != event.RedPacketCreatedType {
+			return ErrOutboxNotTerminal
+		}
+		if _, err := s.executor(tx).ExecCtx(tx, `INSERT INTO red_packet_outbox_replay_audit(replay_id,event_id,requested_by,previous_retry_count,previous_error,created_time) VALUES(?,?,?,?,?,?)`, s.ids.NextID(), id, operator, row.RetryCount, row.LastError.String, now); err != nil {
+			return err
+		}
+		result, err := s.executor(tx).ExecCtx(tx, `UPDATE outbox_event SET status=0,retry_count=0,next_retry_at=?,last_error=?,locked_by=NULL,locked_until=NULL,updated_time=? WHERE event_id=? AND status=2`, now, "REPLAY_REQUESTED", now, id)
+		if err != nil {
+			return err
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if affected != 1 {
+			return ErrSettlementConflict
+		}
+		return nil
+	})
 }

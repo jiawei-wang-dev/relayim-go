@@ -6,7 +6,7 @@ COMPOSE_ENV_FILE ?= .env
 COMPOSE_PROJECT_NAME ?= relayim
 GO_FILES := $(shell find . -type f -name '*.go' -not -path './.git/*')
 
-.PHONY: bootstrap fmt tidy verify test test-race vet check compose-config compose-up compose-down compose-reset logs health clean migrate run-gateway run-user run-user-rpc run-realtime run-message-worker run-offline run-redpacket e2e e2e-phase4 e2e-phase5 e2e-phase6 e2e-phase7 e2e-phase8 tools generate generate-api generate-rpc generate-model
+.PHONY: bootstrap fmt tidy verify test test-race vet check compose-config compose-up compose-down compose-reset logs health clean migrate run-gateway run-user run-user-rpc run-realtime run-message-worker run-offline run-redpacket replay-redpacket-outbox e2e e2e-phase4 e2e-phase5 e2e-phase6 e2e-phase7 e2e-phase8 tools generate generate-api generate-rpc generate-model
 
 TOOLS_DIR ?= $(CURDIR)/.tools
 
@@ -109,6 +109,10 @@ e2e-phase7:
 
 run-redpacket:
 	GOTOOLCHAIN=$(GOTOOLCHAIN) GOCACHE=$(GOCACHE) $(GO) run ./cmd/relayim-redpacket
+
+replay-redpacket-outbox:
+	test -n "$(EVENT_ID)" && test -n "$(OPERATOR)"
+	GOTOOLCHAIN=$(GOTOOLCHAIN) GOCACHE=$(GOCACHE) $(GO) run ./cmd/relayim-redpacket-outbox-replay -event-id "$(EVENT_ID)" -operator "$(OPERATOR)"
 
 e2e-phase8:
 	./scripts/e2e_phase8.sh

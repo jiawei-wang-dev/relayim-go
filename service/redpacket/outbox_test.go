@@ -114,3 +114,27 @@ func TestOutboxClaimUsesOwnerLeaseAndExpiredClaimIsRecoverable(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTerminalOutboxReplayIsLockedAuditedAndConditional(t *testing.T) {
+	store, mock, cleanup := newRPStore(t)
+	defer cleanup()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	store.now = func() time.Time { return now }
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT status,retry_count,last_error,event_type FROM outbox_event.*FOR UPDATE").WithArgs(int64(7)).WillReturnRows(sqlmock.NewRows([]string{"status", "retry_count", "last_error", "event_type"}).AddRow(2, 20, "KAFKA_FAILED", event.RedPacketCreatedType))
+	mock.ExpectExec("INSERT INTO red_packet_outbox_replay_audit").WithArgs(sqlmock.AnyArg(), int64(7), "operator-a", int64(20), "KAFKA_FAILED", now).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("UPDATE outbox_event SET status=0").WithArgs(now, "REPLAY_REQUESTED", now, int64(7)).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+	if err := store.ReplayTerminalOutbox(context.Background(), 7, "operator-a"); err != nil {
+		t.Fatal(err)
+	}
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT status,retry_count,last_error,event_type FROM outbox_event.*FOR UPDATE").WithArgs(int64(7)).WillReturnRows(sqlmock.NewRows([]string{"status", "retry_count", "last_error", "event_type"}).AddRow(0, 0, "REPLAY_REQUESTED", event.RedPacketCreatedType))
+	mock.ExpectRollback()
+	if err := store.ReplayTerminalOutbox(context.Background(), 7, "operator-a"); !errors.Is(err, ErrOutboxNotTerminal) {
+		t.Fatalf("repeat replay error=%v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
