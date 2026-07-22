@@ -33,6 +33,7 @@ func (c DeliveryConsumerConfig) Validate() error {
 type DeliveryConsumer struct {
 	client  redis.UniversalClient
 	manager *ChannelManager
+	routes  RouteStore
 	config  DeliveryConsumerConfig
 	stream  string
 	dlq     string
@@ -47,7 +48,11 @@ func NewDeliveryConsumer(client redis.UniversalClient, manager *ChannelManager, 
 		return nil, err
 	}
 	prefix := strings.Trim(config.Namespace, ":") + ":realtime:deliver:"
-	return &DeliveryConsumer{client: client, manager: manager, config: config, stream: prefix + config.NodeID, dlq: prefix + "dlq:" + config.NodeID}, nil
+	routes, err := NewRedisRouteStore(client, config.Namespace)
+	if err != nil {
+		return nil, err
+	}
+	return &DeliveryConsumer{client: client, manager: manager, routes: routes, config: config, stream: prefix + config.NodeID, dlq: prefix + "dlq:" + config.NodeID}, nil
 }
 
 func (c *DeliveryConsumer) Ready() bool { return c.ready.Load() }
@@ -127,6 +132,15 @@ func (c *DeliveryConsumer) process(ctx context.Context, message redis.XMessage) 
 	}
 	connection, online := c.manager.Get(delivery.UserID)
 	if !online || connection.ID() != delivery.ConnectionID {
+		owned, ownershipErr := c.routes.Owned(ctx, delivery.UserID, delivery.ConnectionID)
+		if ownershipErr != nil {
+			return fmt.Errorf("inspect Realtime route ownership: %w", ownershipErr)
+		}
+		if owned {
+			// Route publication is the final handshake step. Keep the delivery
+			// Pending until the matching local connection becomes ready.
+			return nil
+		}
 		return c.ack(ctx, message.ID)
 	}
 	if err = connection.Enqueue([]byte(delivery.EventJSON)); err == nil {

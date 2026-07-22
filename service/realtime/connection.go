@@ -118,6 +118,10 @@ func (c *Connection) readPump() {
 		if messageType != websocket.TextMessage && messageType != websocket.BinaryMessage {
 			continue
 		}
+		owned, ownershipErr := c.routes.Owned(c.ctx, c.userID, c.connectionID)
+		if ownershipErr != nil || !owned {
+			return
+		}
 		response := c.handler.Handle(c.ctx, c, payload)
 		if len(response) > 0 {
 			if err = c.Enqueue(response); err != nil {

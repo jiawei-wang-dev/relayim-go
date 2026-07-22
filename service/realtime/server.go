@@ -69,29 +69,25 @@ func (s *Server) serveWS(writer http.ResponseWriter, request *http.Request) {
 	}
 	connectionID := connectionID(s.config.NodeID, s.ids.NextID())
 	lease := RouteLease{UserID: identity.UserID, NodeID: s.config.NodeID, ConnectionID: connectionID, SessionID: identity.SessionID, ExpiresAt: time.Now().Add(s.config.LeaseTTL).UTC().UnixMilli()}
-	leaseCtx, cancel := context.WithTimeout(request.Context(), s.config.RPCTimeout)
-	err = s.routes.Register(leaseCtx, lease, s.config.LeaseTTL)
-	cancel()
-	if err != nil {
-		http.Error(writer, "routing dependency unavailable", http.StatusServiceUnavailable)
-		return
-	}
 	socket, err := s.upgrader.Upgrade(writer, request, nil)
 	if err != nil {
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(request.Context()), s.config.RPCTimeout)
-		_ = s.routes.Delete(cleanupCtx, identity.UserID, connectionID)
-		cleanupCancel()
 		return
 	}
 	connection, err := NewConnection(request.Context(), ConnectionOptions{UserID: identity.UserID, SessionID: identity.SessionID, ConnectionID: connectionID, NodeID: s.config.NodeID, Socket: socket, Routes: s.routes, Handler: s.handler, SendQueueSize: s.config.SendQueueSize, WriteWait: s.config.WriteWait, PongWait: s.config.PongWait, PingPeriod: s.config.PingPeriod, LeaseTTL: s.config.LeaseTTL, LeaseRenew: s.config.LeaseRenew, MaxMessageBytes: s.config.MaxMessageBytes})
 	if err != nil {
 		_ = socket.Close()
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(request.Context()), s.config.RPCTimeout)
-		_ = s.routes.Delete(cleanupCtx, identity.UserID, connectionID)
-		cleanupCancel()
 		return
 	}
 	s.manager.Register(connection)
+	leaseCtx, cancel := context.WithTimeout(request.Context(), s.config.RPCTimeout)
+	err = s.routes.Register(leaseCtx, lease, s.config.LeaseTTL)
+	cancel()
+	if err != nil {
+		s.manager.Remove(identity.UserID, connectionID)
+		connection.Close()
+		_ = socket.Close()
+		return
+	}
 	connection.Run()
 	s.manager.Remove(identity.UserID, connectionID)
 	cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(request.Context()), s.config.RPCTimeout)

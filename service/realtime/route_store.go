@@ -20,8 +20,23 @@ type RouteLease struct {
 
 type RouteStore interface {
 	Register(context.Context, RouteLease, time.Duration) error
+	Owned(context.Context, int64, string) (bool, error)
 	Renew(context.Context, int64, string, int64, time.Duration) error
 	Delete(context.Context, int64, string) error
+}
+
+func (s *RedisRouteStore) Owned(ctx context.Context, userID int64, connectionID string) (bool, error) {
+	if userID <= 0 || connectionID == "" {
+		return false, errors.New("invalid realtime route ownership query")
+	}
+	value, err := s.client.HGet(ctx, s.key(userID), "connectionId").Result()
+	if errors.Is(err, redis.Nil) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read realtime route ownership: %w", err)
+	}
+	return value == connectionID, nil
 }
 
 type RedisRouteStore struct {

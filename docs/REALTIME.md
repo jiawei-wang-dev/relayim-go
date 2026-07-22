@@ -21,7 +21,10 @@ one bounded send queue; one reader; one writer; and an idempotent cancellation
 boundary. `ChannelManager` keeps one active connection per user. Replacement
 stores the new connection before closing the old one. Both memory removal and
 Redis cleanup compare the connection ID, so delayed old cleanup cannot remove
-the replacement.
+the replacement. Before handling every client business frame, the read pump
+checks the current Redis route owner. A connection replaced on another node is
+therefore rejected on its next send instead of remaining authorized until its
+lease-renew interval.
 
 Only `writePump` calls the socket write API. Business frames, errors, ACKs,
 protocol Ping, and Close therefore cannot write concurrently. `readPump` owns
@@ -33,7 +36,10 @@ closes the slow client; business frames are never silently dropped.
 
 `<namespace>:ws:user:<userId>` is a Redis Hash owned by Realtime and consumed by
 the phase-6 router. Fields are `nodeId`, `connectionId`, `sessionId`, and
-`expiresAt`; the key also has a TTL. Lua atomically registers, compare-renews,
+`expiresAt`; the key also has a TTL. Handshake upgrades the socket, constructs
+and registers the local connection, and only then publishes the Redis route.
+A route-registration failure compare-removes and closes the local connection.
+Lua atomically registers, compare-renews,
 and compare-deletes the lease. An old connection cannot renew or delete a new
 owner. Redis failure fails the handshake or closes an established connection;
 online state is never treated as durable message truth.
@@ -54,7 +60,10 @@ Each node consumes `<namespace>:realtime:deliver:<nodeId>` with a unique
 consumer name. A Stream entry is delivered only when user and connection ID
 still match the local ChannelManager, and only through the bounded write pump.
 Successful enqueue precedes XACK; idle Pending entries use XAUTOCLAIM after a
-node failure.
+node failure. If Redis already advertises the exact local connection while its
+handshake has not yet reached local readiness, the consumer leaves the entry
+Pending; it ACKs only after delivery or after route ownership genuinely moves
+or expires.
 
 Shutdown first makes readiness fail, stops the node Stream consumer, cancels
 and closes all connections, waits for pumps through HTTP draining,

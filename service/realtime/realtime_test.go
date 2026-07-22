@@ -12,9 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gorilla/websocket"
 	"github.com/jiawei-wang-dev/relayim-go/common/auth"
+	"github.com/jiawei-wang-dev/relayim-go/common/event"
 	"github.com/jiawei-wang-dev/relayim-go/common/idgen"
+	redis "github.com/redis/go-redis/v9"
 )
 
 type sequenceIDs struct{ value atomic.Int64 }
@@ -22,24 +25,42 @@ type sequenceIDs struct{ value atomic.Int64 }
 func (g *sequenceIDs) NextID() int64 { return g.value.Add(1) }
 
 type fakeRoutes struct {
-	mu      sync.Mutex
-	leases  map[int64]RouteLease
-	renews  int
-	deletes []string
-	fail    error
+	mu                    sync.Mutex
+	leases                map[int64]RouteLease
+	renews                int
+	deletes               []string
+	fail                  error
+	manager               *ChannelManager
+	registerObservedLocal bool
 }
 
 func (r *fakeRoutes) Register(_ context.Context, lease RouteLease, _ time.Duration) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.manager != nil {
+		connection, ok := r.manager.Get(lease.UserID)
+		r.registerObservedLocal = ok && connection.ID() == lease.ConnectionID
+	}
 	if r.fail != nil {
 		return r.fail
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.leases == nil {
 		r.leases = map[int64]RouteLease{}
 	}
 	r.leases[lease.UserID] = lease
 	return nil
+}
+func (r *fakeRoutes) setFailure(err error) { r.mu.Lock(); r.fail = err; r.mu.Unlock() }
+func (r *fakeRoutes) observedLocal() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.registerObservedLocal
+}
+func (r *fakeRoutes) Owned(_ context.Context, userID int64, connectionID string) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	lease, ok := r.leases[userID]
+	return ok && lease.ConnectionID == connectionID, nil
 }
 func (r *fakeRoutes) Renew(_ context.Context, userID int64, connectionID string, expires int64, _ time.Duration) error {
 	r.mu.Lock()
@@ -286,6 +307,41 @@ func TestShutdownIsIdempotentAndStopsConnection(t *testing.T) {
 	}
 }
 
+func TestDeliveryVisibleRouteBeforeLocalReadyRemainsPending(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	manager := NewChannelManager()
+	consumer, err := NewDeliveryConsumer(client, manager, DeliveryConsumerConfig{Namespace: "relayim-test", NodeID: "node-a", ConsumerName: "consumer-a", ReadBlock: time.Millisecond, ClaimIdle: time.Second, BatchSize: 10, MaxDeliveries: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = consumer.Initialize(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	routes, _ := NewRedisRouteStore(client, "relayim-test")
+	if err = routes.Register(context.Background(), RouteLease{UserID: 7, NodeID: "node-a", ConnectionID: "initializing", SessionID: "s", ExpiresAt: time.Now().Add(time.Minute).UnixMilli()}, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	messageEvent := event.NewMessage("event-1", "", "", now, event.MessagePayload{MessageID: 11, ClientMessageID: "client-1", SessionID: 12, SessionType: 0, SenderID: 8, ReceiverID: 7, MessageType: 1, Content: "hello", CreatedTime: now})
+	encoded, _ := event.EncodeMessage(messageEvent)
+	id, err := client.XAdd(context.Background(), &redis.XAddArgs{Stream: consumer.stream, Values: map[string]any{"messageId": 11, "userId": 7, "connectionId": "initializing", "event": string(encoded)}}).Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	streams, err := client.XReadGroup(context.Background(), &redis.XReadGroupArgs{Group: DeliveryConsumerGroup, Consumer: "consumer-a", Streams: []string{consumer.stream, ">"}, Count: 1}).Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = consumer.process(context.Background(), streams[0].Messages[0]); err != nil {
+		t.Fatal(err)
+	}
+	pending := client.XPending(context.Background(), consumer.stream, DeliveryConsumerGroup).Val()
+	if pending.Count != 1 || client.XLen(context.Background(), consumer.stream).Val() != 1 {
+		t.Fatalf("initializing delivery was acknowledged: id=%s pending=%+v", id, pending)
+	}
+}
+
 func TestHandshakeAuthOriginAndRevocation(t *testing.T) {
 	config := validConfig()
 	managerTokens, err := auth.NewManager(config.JWT)
@@ -294,9 +350,10 @@ func TestHandshakeAuthOriginAndRevocation(t *testing.T) {
 	}
 	store := auth.NewMemoryStore()
 	authenticator, _ := NewAuthenticator(managerTokens, store, false)
-	routes := &fakeRoutes{}
+	manager := NewChannelManager()
+	routes := &fakeRoutes{manager: manager}
 	messageHandler, _ := NewMessageHandler(&validatorStub{allowed: true}, UnavailablePublisher{}, &sequenceIDs{}, time.Second)
-	server, err := NewServer(config, authenticator, NewChannelManager(), routes, messageHandler, &sequenceIDs{})
+	server, err := NewServer(config, authenticator, manager, routes, messageHandler, &sequenceIDs{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,12 +383,23 @@ func TestHandshakeAuthOriginAndRevocation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("valid handshake response=%v err=%v", response, err)
 	}
-	_ = connection.Close()
-	routes.fail = errors.New("Redis unavailable")
-	if _, response, _ = websocket.DefaultDialer.Dial(wsURL, headers); response == nil || response.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("route dependency failure status: %v", response)
+	if !routes.observedLocal() {
+		t.Fatal("Redis route became visible before local ChannelManager registration")
 	}
-	routes.fail = nil
+	_ = connection.Close()
+	routes.setFailure(errors.New("Redis unavailable"))
+	failed, response, dialErr := websocket.DefaultDialer.Dial(wsURL, headers)
+	if dialErr != nil {
+		t.Fatalf("route failure occurs after upgrade: response=%v err=%v", response, dialErr)
+	}
+	_ = failed.SetReadDeadline(time.Now().Add(time.Second))
+	if _, _, err = failed.ReadMessage(); err == nil {
+		t.Fatal("route registration failure left upgraded socket usable")
+	}
+	if manager.Count() != 0 {
+		t.Fatal("route registration failure left local connection registered")
+	}
+	routes.setFailure(nil)
 	if err = store.Revoke(context.Background(), 42, pair.Session.SessionID); err != nil {
 		t.Fatal(err)
 	}

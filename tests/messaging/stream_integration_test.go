@@ -44,6 +44,7 @@ type integrationRoutes struct{}
 func (integrationRoutes) Register(context.Context, realtime.RouteLease, time.Duration) error {
 	return nil
 }
+func (integrationRoutes) Owned(context.Context, int64, string) (bool, error) { return true, nil }
 func (integrationRoutes) Renew(context.Context, int64, string, int64, time.Duration) error {
 	return nil
 }
