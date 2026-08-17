@@ -142,6 +142,13 @@ func NewRouteHandler(routes RouteResolver, members GroupMemberSource, stream Del
 }
 
 func (h *RouteHandler) Handle(ctx context.Context, payload []byte) error {
+	eventType, typeErr := event.DecodeEventType(payload)
+	if typeErr == nil && (eventType == event.DeliveryAckEventType || eventType == event.ReadAckEventType) {
+		// Receipt notifications are routed only after the Store Group has
+		// persisted the receipt/cursor. The ordinary Route Group must not fan
+		// out the request event itself.
+		return nil
+	}
 	messageEvent, err := event.DecodeMessage(payload)
 	if err != nil {
 		err = h.dlq.Record(ctx, DeadLetter{Source: "message-route", Topic: event.MessageTopic, Group: event.RouteConsumerGroup, EventType: event.MessageEventType, EventVersion: event.MessageEventVersion, ErrorCode: "INVALID_EVENT", ErrorMessage: "canonical message event rejected", Payload: payload})

@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
+	"github.com/jiawei-wang-dev/relayim-go/common/event"
 	"github.com/jiawei-wang-dev/relayim-go/common/migrate"
+	messageService "github.com/jiawei-wang-dev/relayim-go/service/message"
 	"github.com/jiawei-wang-dev/relayim-go/service/model"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 )
@@ -78,6 +81,8 @@ func TestMySQL8MigrationIntegration(t *testing.T) {
 	assertSchemaColumnsAndIndexes(t, ctx, db)
 	assertUniqueConstraints(t, ctx, db)
 	assertMonotonicACK(t, ctx, db)
+	assertReceiptSchema(t, ctx, db)
+	assertConcurrentReceipts(t, ctx, db)
 
 	var applied int
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM relayim_schema_migrations").Scan(&applied); err != nil {
@@ -85,6 +90,68 @@ func TestMySQL8MigrationIntegration(t *testing.T) {
 	}
 	if applied != len(migrations) {
 		t.Fatalf("migration ledger has %d rows, want %d", applied, len(migrations))
+	}
+}
+
+func assertConcurrentReceipts(t *testing.T, ctx context.Context, db *sql.DB) {
+	t.Helper()
+	created := time.Now().UTC().Truncate(time.Millisecond)
+	if _, err := db.ExecContext(ctx, `INSERT INTO user_session (user_id,session_id,role) VALUES (501,600,0),(502,600,0)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO message (message_id,sender_id,receiver_id,session_id,client_message_id,type,content,session_type,created_time) VALUES (701,501,502,600,'receipt-701',1,'first',0,?),(702,501,502,600,'receipt-702',1,'second',0,?)`, created, created); err != nil {
+		t.Fatal(err)
+	}
+	store, err := messageService.NewSQLReceiptStore(sqlx.NewSqlConnFromDB(db))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wait sync.WaitGroup
+	errorsSeen := make(chan error, 4)
+	for range 2 {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			_, receiptErr := store.RecordDelivery(ctx, event.DeliveryAckPayload{MessageID: 701, SessionID: 600, ReceiverUserID: 502, AcknowledgedAt: created.Add(time.Second)})
+			errorsSeen <- receiptErr
+		}()
+	}
+	for _, messageID := range []int64{701, 702} {
+		wait.Add(1)
+		go func(id int64) {
+			defer wait.Done()
+			_, readErr := store.AdvanceRead(ctx, event.ReadAckPayload{MessageID: id, SessionID: 600, ReaderUserID: 502, AcknowledgedAt: created.Add(time.Second)})
+			errorsSeen <- readErr
+		}(messageID)
+	}
+	wait.Wait()
+	close(errorsSeen)
+	for err := range errorsSeen {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var receiptCount int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM message_delivery_receipt WHERE message_id=701 AND receiver_user_id=502`).Scan(&receiptCount); err != nil || receiptCount != 1 {
+		t.Fatalf("delivery receipt count=%d err=%v", receiptCount, err)
+	}
+	var readCursor int64
+	if err := db.QueryRowContext(ctx, `SELECT last_read_message_id FROM user_session WHERE user_id=502 AND session_id=600`).Scan(&readCursor); err != nil || readCursor != 702 {
+		t.Fatalf("read cursor=%d err=%v", readCursor, err)
+	}
+}
+
+func assertReceiptSchema(t *testing.T, ctx context.Context, db *sql.DB) {
+	t.Helper()
+	for _, item := range [][2]string{{"message", "receiver_id"}, {"user_session", "last_read_message_id"}, {"user_session", "last_read_message_created_time"}, {"user_session", "last_read_time"}} {
+		var count int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=? AND table_name=? AND column_name=?`, integrationDatabase, item[0], item[1]).Scan(&count); err != nil || count != 1 {
+			t.Fatalf("missing receipt column %s.%s: count=%d err=%v", item[0], item[1], count, err)
+		}
+	}
+	var tableCount int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=? AND table_name='message_delivery_receipt'`, integrationDatabase).Scan(&tableCount); err != nil || tableCount != 1 {
+		t.Fatalf("missing delivery receipt table: count=%d err=%v", tableCount, err)
 	}
 }
 
@@ -120,7 +187,7 @@ func assertDomainTables(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	tables := []string{
 		"user", "user_balance", "balance_log", "apply_friend", "friend", "session", "user_session",
-		"message", "system_notification", "red_packet", "red_packet_receive", "outbox_event", "dead_letter_event", "single_session_pair",
+		"message", "system_notification", "red_packet", "red_packet_receive", "outbox_event", "dead_letter_event", "single_session_pair", "message_delivery_receipt",
 	}
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(tables)), ",")
 	args := make([]any, 0, len(tables)+1)

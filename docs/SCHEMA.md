@@ -4,9 +4,11 @@
 
 Ordered immutable migrations are the domain-schema source. Migration 2 creates
 the baseline domain tables, migration 3 adds the phase-4 single-session
-invariant, and migration 4 adds RedPacket request/message uniqueness,
-recoverable Outbox claims, and balance-ledger business-effect uniqueness. The
-runner splits ordinary MySQL DDL without enabling the driver's
+invariant, migration 4 adds RedPacket request/message uniqueness, recoverable
+Outbox claims, and balance-ledger business-effect uniqueness, and migration 7
+adds message receiver identity, delivery receipts, and the independent
+composite read cursor. The runner splits ordinary MySQL DDL without enabling
+the driver's
 `multiStatements` option, serializes runners with an advisory lock, and records
 checksums. Applied migration files must never be edited.
 
@@ -23,8 +25,9 @@ UTC. JSON is used only for typed event/notification payloads, never for money.
 | `apply_friend` | One reusable application state per directed pair | unique `(sender_id,receiver_id)`; sender/receiver status indexes |
 | `friend` | Directed friendship state | unique `(user_id,friend_id)`; reverse and user/status indexes |
 | `session` | Single/group/robot-compatible metadata | PK `session_id`; type/status index |
-| `user_session` | Membership, role, and offline ACK | PK `(user_id,session_id)`; session/status/member and ACK indexes |
+| `user_session` | Membership, role, offline ACK, and read cursor | PK `(user_id,session_id)`; session/status/member, ACK, and read indexes |
 | `message` | Canonical persisted messages | PK `message_id`; unique sender/client key; composite history cursor |
+| `message_delivery_receipt` | Single-chat client receipt confirmation | PK `(message_id,receiver_user_id)`; receiver/time index |
 | `system_notification` | Durable notifications | unique `message_id`; receiver/read/time index |
 | `red_packet` | Monetary aggregate and conditional state | unique sender/request and message IDs; version, refund/complete/expire fields; status/expiry index |
 | `red_packet_receive` | Settled claims | unique `(red_packet_id,receiver_id)`; packet/time and receiver/time indexes |
@@ -60,6 +63,12 @@ cursor backward and concurrent ACKs converge on the maximum. Pull uses exact
 `message_id > last_ack_message_id`; history uses the indexed composite
 `(session_id,created_time,message_id)` predicate and order. Phase-7 MySQL E2E
 confirms `idx_message_session_cursor` in `EXPLAIN`.
+
+`last_read_message_id` is a separate cursor and starts at zero with a NULL
+message-created time. ReadAck locks the active membership row and advances only
+when the target `(created_time,message_id)` is later than the stored tuple.
+`last_read_time` records the server receive time for the winning cursor. It
+never reads or modifies `last_ack_message_id`.
 
 Friend acceptance inserts its `system_notification` and notification
 `outbox_event` in the same transaction. Outbox retries are at-least-once;

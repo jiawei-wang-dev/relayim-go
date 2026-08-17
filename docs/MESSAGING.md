@@ -24,8 +24,8 @@ business effects; it does not claim Kafka Exactly Once.
 
 | Consumer group | Responsibility |
 |---|---|
-| `relayim-message-store-v1` | Offline owns this group: validate and idempotently insert MySQL `message`; record permanent poison/conflict metadata in `dead_letter_event` |
-| `relayim-message-route-v1` | Resolve online targets and append per-node Redis Stream entries |
+| `relayim-message-store-v1` | Offline owns this group: validate and idempotently insert MySQL `message`; persist delivery receipts/read cursors after validation; record permanent poison/conflict metadata in `dead_letter_event` |
+| `relayim-message-route-v1` | Resolve online chat-message targets and append per-node Redis Stream entries; ACK request events are deliberately not fanned out |
 
 The groups each receive the same event. A transient MySQL, RPC, Redis, or Kafka
 error is returned and retried before offset commit. Permanent malformed events
@@ -65,6 +65,66 @@ deleted after XACK so the online transport does not grow forever. The
 operational DLQ Stream is approximately capped at 10,000 entries per node; it
 is not message truth, because the independent Store group persists MySQL first
 or continues retrying until it does.
+
+## Message ACK Semantics
+
+RelayIM keeps five independent confirmation boundaries. None implies a later
+boundary:
+
+| Boundary | Meaning | Does not mean |
+|---|---|---|
+| SendAck (`type: "ack"`) | Realtime successfully published the canonical message to Kafka | MySQL stored it, the receiver got it, or the receiver read it |
+| Redis Stream XACK | The target Realtime node successfully enqueued the payload into the matching Connection send queue | The WebSocket peer received or read it |
+| DeliverAck | A single-chat receiver client explicitly confirmed receipt | The user read it; group delivery state is not supported |
+| ReadAck | A session member explicitly confirmed reading through a validated message position | The client durably synchronized every message |
+| Offline ACK | A client confirmed how far it synchronized/persisted offline data | The user read through that position |
+
+Incoming receipt frames are separate protocol objects, never chat content:
+
+```json
+{"type":"deliver_ack","messageId":100,"sessionId":200}
+{"type":"read_ack","messageId":100,"sessionId":200}
+```
+
+Realtime immediately returns `deliver_ack_ack` or `read_ack_ack` only after the
+ACK request event is accepted by Kafka. The Store Group later sends
+`deliver_ack_result`/`read_ack_result` to the current requester after durable
+processing; business rejection results carry the stable DLQ error code. This
+keeps Kafka acceptance distinct from durable receipt/read state.
+
+Realtime ignores any client-supplied user/receiver identity and binds the ACK
+event to the authenticated Connection user. It publishes the versioned event
+to the existing `message-topic` with the same decimal `sessionId` key. This
+keeps the accepted message ahead of its later receipt event in that Kafka
+partition. The Store Group validates the stored message and membership before
+changing MySQL. Permanent invalid/nonexistent/mismatched/forbidden ACKs are
+recorded in the existing safe DLQ; transient storage/routing failures remain
+uncommitted and retry.
+
+DeliverAck is single-chat only. `message_delivery_receipt` has primary key
+`(message_id,receiver_user_id)`, preserves the first `delivered_at`, and makes
+duplicates/concurrent repeats idempotent. After persistence, an online sender
+notification uses Redis Route → node Stream → Realtime → Connection.Enqueue;
+an offline sender does not fail or undo the receipt.
+
+ReadAck supports single and group sessions. Each `user_session` row stores an
+independent `last_read_message_id`, its `last_read_message_created_time`, and
+`last_read_time`. The Store Group locks the membership row and compares the
+same `(created_time,message_id)` tuple used by History, so delayed and
+concurrent ACKs cannot move the cursor backward. A single-chat advance/repeat
+notifies the other member with the persisted current cursor. Group ReadAck only
+updates the reader's cursor: it does not fan out, count readers, or cache member
+lists.
+
+`last_ack_message_id` remains the Offline synchronization cursor and is not
+read or written by ReadAck. Therefore `offlineAck=M120` and `readCursor=M100`
+is valid and means M101–M120 are synchronized but unread.
+
+Current scope is one user/one current connection, single-chat DeliverAck, and
+single/group ReadAck with per-user cursors. It excludes multi-device ACK merge,
+group DeliverAck, group read aggregation/member lists, and a new conv-seq or
+sync-key system. Delivery remains at-least-once with idempotent business
+effects; RelayIM does not claim Exactly Once.
 
 ## Lifecycle and observability
 

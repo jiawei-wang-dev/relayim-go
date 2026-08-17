@@ -20,7 +20,7 @@ RelayIM-Go 是一个基于 Go 和 go-zero 构建的分布式即时通信后端�
 |---|---:|
 | HTTP 路由 | 43 |
 | User RPC 方法 | 6 |
-| 数据库表 | 18 |
+| 数据库表 | 19 |
 | Realtime 节点 | 2 |
 | Prometheus Target | 10 |
 | Grafana Dashboard | 2 |
@@ -139,6 +139,34 @@ sequenceDiagram
 1. Store 与 Route 使用不同 Consumer Group，使持久化和在线投递独立执行。
 2. Redis Stream 提供 Pending、ACK 和 XAUTOCLAIM，用于跨节点失败恢复；消息在成功放入目标连接的发送队列后 ACK，不代表接收客户端已完成业务确认。
 3. 系统采用 At-least-once processing，通过 `messageId`、`clientMessageId` 和数据库唯一约束实现幂等业务效果。
+
+## Message ACK Semantics
+
+| 确认边界 | 语义 |
+|---|---|
+| SendAck（现有 `type: "ack"`） | Kafka Publish 成功，服务端可靠接受发送 |
+| Redis Stream XACK | 目标节点已成功放入对应 Connection 发送队列 |
+| DeliverAck | 单聊接收客户端主动确认收到消息 |
+| ReadAck | 单聊或群聊用户主动确认已读到经验证的会话位置 |
+| Offline ACK | 客户端已同步/持久化到的位置 |
+
+这些状态彼此独立：SendAck 不代表送达，Stream XACK 不代表客户端收到，
+DeliverAck 不代表已读，Offline ACK 也不代表已读。ReadAck 使用每个
+`(userId, sessionId)` 独立的 `(createdTime, messageId)` 复合游标并在数据库
+行锁内单调推进；它不会读写现有 `last_ack_message_id`。单聊 ACK 持久化后
+通过 Redis Route → 节点 Stream → Realtime 通知另一方；发送方离线不会
+回滚已保存的 receipt/read cursor。群聊 ReadAck 只维护当前成员 cursor，
+不进行成员 fan-out。
+
+Realtime 的 `deliver_ack_ack` / `read_ack_ack` 只表示 ACK 事件已进入 Kafka；
+Store Group 完成持久化验证后，会向当前请求连接异步发送对应的
+`deliver_ack_result` / `read_ack_result`。群聊 DeliverAck 等业务拒绝会返回
+明确错误码，而不是静默忽略。
+
+当前仅支持单用户单当前连接、单聊 DeliverAck，以及单聊/群聊 ReadAck；
+不支持多设备 ACK、群聊逐成员 DeliverAck、群聊已读人数/成员列表聚合。
+系统仍是 At-least-once + 幂等，不宣称 Exactly Once。协议、时序和持久化
+细节见 [Messaging 文档](docs/MESSAGING.md#message-ack-semantics)。
 
 ## 三个核心技术难点
 

@@ -271,6 +271,7 @@ type Outbound struct {
 	Success         bool   `json:"success"`
 	Code            string `json:"code,omitempty"`
 	MessageID       int64  `json:"messageId,omitempty"`
+	SessionID       int64  `json:"sessionId,omitempty"`
 	CreatedTime     string `json:"createdTime,omitempty"`
 	ClientMessageID string `json:"clientMessageId,omitempty"`
 }

@@ -10,9 +10,10 @@ import (
 )
 
 type StoreHandler struct {
-	store   MessageStore
-	dlq     DeadLetterRecorder
-	metrics *relaymetrics.Metrics
+	store    MessageStore
+	receipts PayloadHandler
+	dlq      DeadLetterRecorder
+	metrics  *relaymetrics.Metrics
 }
 
 func NewStoreHandler(store MessageStore, dlq DeadLetterRecorder, metric ...*relaymetrics.Metrics) (*StoreHandler, error) {
@@ -26,7 +27,26 @@ func NewStoreHandler(store MessageStore, dlq DeadLetterRecorder, metric ...*rela
 	return h, nil
 }
 
+func NewStoreHandlerWithReceipts(store MessageStore, receipts PayloadHandler, dlq DeadLetterRecorder, metric ...*relaymetrics.Metrics) (*StoreHandler, error) {
+	if receipts == nil {
+		return nil, errors.New("message receipt handler is required")
+	}
+	handler, err := NewStoreHandler(store, dlq, metric...)
+	if err != nil {
+		return nil, err
+	}
+	handler.receipts = receipts
+	return handler, nil
+}
+
 func (h *StoreHandler) Handle(ctx context.Context, payload []byte) error {
+	eventType, typeErr := event.DecodeEventType(payload)
+	if typeErr == nil && (eventType == event.DeliveryAckEventType || eventType == event.ReadAckEventType) {
+		if h.receipts == nil {
+			return errors.New("message receipt handler is unavailable")
+		}
+		return h.receipts.Handle(ctx, payload)
+	}
 	messageEvent, err := event.DecodeMessage(payload)
 	if err != nil {
 		err = h.dlq.Record(ctx, DeadLetter{Source: "message-store", Topic: event.MessageTopic, Group: event.StoreConsumerGroup, EventType: event.MessageEventType, EventVersion: event.MessageEventVersion, ErrorCode: "INVALID_EVENT", ErrorMessage: "canonical message event rejected", Payload: payload})

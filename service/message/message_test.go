@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -27,13 +28,13 @@ func TestSQLMessageStoreInsertsAndTreatsSameIdentityAsIdempotent(t *testing.T) {
 	defer db.Close()
 	store, _ := NewSQLMessageStore(sqlx.NewSqlConnFromDB(db))
 	payload := testPayload()
-	mock.ExpectExec("INSERT INTO message").WithArgs(payload.MessageID, payload.SenderID, payload.SessionID, sql.NullString{String: payload.ClientMessageID, Valid: true}, payload.MessageType, payload.Content, sql.NullInt64{}, payload.SessionType, payload.CreatedTime).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO message").WithArgs(payload.MessageID, payload.SenderID, sql.NullInt64{Int64: payload.ReceiverID, Valid: true}, payload.SessionID, sql.NullString{String: payload.ClientMessageID, Valid: true}, payload.MessageType, payload.Content, sql.NullInt64{}, payload.SessionType, payload.CreatedTime).WillReturnResult(sqlmock.NewResult(0, 1))
 	inserted, err := store.InsertIdempotent(context.Background(), payload)
 	if err != nil || !inserted {
 		t.Fatalf("inserted=%v err=%v", inserted, err)
 	}
 	mock.ExpectExec("INSERT INTO message").WillReturnError(&mysql.MySQLError{Number: 1062, Message: "duplicate"})
-	mock.ExpectQuery("SELECT message_id").WithArgs(payload.MessageID, payload.SenderID, payload.ClientMessageID, payload.MessageID).WillReturnRows(sqlmock.NewRows([]string{"message_id", "sender_id", "session_id", "client_message_id", "type", "content", "reply_id", "session_type", "created_time"}).AddRow(payload.MessageID, payload.SenderID, payload.SessionID, payload.ClientMessageID, payload.MessageType, payload.Content, nil, payload.SessionType, payload.CreatedTime))
+	mock.ExpectQuery("SELECT message_id").WithArgs(payload.MessageID, payload.SenderID, payload.ClientMessageID, payload.MessageID).WillReturnRows(sqlmock.NewRows([]string{"message_id", "sender_id", "receiver_id", "session_id", "client_message_id", "type", "content", "reply_id", "session_type", "created_time"}).AddRow(payload.MessageID, payload.SenderID, payload.ReceiverID, payload.SessionID, payload.ClientMessageID, payload.MessageType, payload.Content, nil, payload.SessionType, payload.CreatedTime))
 	inserted, err = store.InsertIdempotent(context.Background(), payload)
 	if err != nil || inserted {
 		t.Fatalf("duplicate inserted=%v err=%v", inserted, err)
@@ -54,7 +55,7 @@ func TestSQLMessageStoreRetriesTransientErrorAndRejectsClientIdentityConflict(t 
 		t.Fatalf("temporary error was not returned: %v", err)
 	}
 	mock.ExpectExec("INSERT INTO message").WillReturnError(&mysql.MySQLError{Number: 1062, Message: "duplicate client"})
-	mock.ExpectQuery("SELECT message_id").WillReturnRows(sqlmock.NewRows([]string{"message_id", "sender_id", "session_id", "client_message_id", "type", "content", "reply_id", "session_type", "created_time"}).AddRow(int64(999), payload.SenderID, payload.SessionID, payload.ClientMessageID, payload.MessageType, payload.Content, nil, payload.SessionType, payload.CreatedTime))
+	mock.ExpectQuery("SELECT message_id").WillReturnRows(sqlmock.NewRows([]string{"message_id", "sender_id", "receiver_id", "session_id", "client_message_id", "type", "content", "reply_id", "session_type", "created_time"}).AddRow(int64(999), payload.SenderID, payload.ReceiverID, payload.SessionID, payload.ClientMessageID, payload.MessageType, payload.Content, nil, payload.SessionType, payload.CreatedTime))
 	if _, err := store.InsertIdempotent(context.Background(), payload); !errors.Is(err, ErrMessageIdentityConflict) {
 		t.Fatalf("identity conflict error: %v", err)
 	}
@@ -169,6 +170,25 @@ type successHandler struct{ calls atomic.Int64 }
 
 func (h *successHandler) Handle(context.Context, []byte) error { h.calls.Add(1); return nil }
 
+func TestStoreAndRouteHandlersDispatchReceiptEventsWithoutChatFanout(t *testing.T) {
+	receipts := &successHandler{}
+	store, _ := NewStoreHandlerWithReceipts(&fakeMessageStore{}, receipts, &fakeDLQ{})
+	now := time.Now().UTC()
+	payload, _ := event.EncodeReadAck(event.NewReadAck("read-1", now, event.ReadAckPayload{MessageID: 1, SessionID: 2, ReaderUserID: 3, AcknowledgedAt: now}))
+	if err := store.Handle(context.Background(), payload); err != nil || receipts.calls.Load() != 1 {
+		t.Fatalf("store receipt dispatch calls=%d err=%v", receipts.calls.Load(), err)
+	}
+	members := &fakeMembers{ids: []int64{1, 2}}
+	stream := &fakeStream{}
+	router, _ := NewRouteHandler(&fakeRoutes{}, members, stream, &fakeDLQ{}, 10)
+	if err := router.Handle(context.Background(), payload); err != nil {
+		t.Fatal(err)
+	}
+	if members.calls != 0 || len(stream.items) != 0 {
+		t.Fatalf("receipt request was fanned out: member calls=%d streams=%d", members.calls, len(stream.items))
+	}
+}
+
 func TestConsumerRecoversFetchAndCommitOutagesWithoutRefetching(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	reader := &outageReader{cancel: cancel}
@@ -206,11 +226,14 @@ func (m *fakeMembers) MemberIDs(context.Context, int64) ([]int64, error) {
 }
 
 type fakeStream struct {
+	mu    sync.Mutex
 	items []Delivery
 	errAt int
 }
 
 func (s *fakeStream) Add(_ context.Context, item Delivery) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.items = append(s.items, item)
 	if s.errAt > 0 && len(s.items) == s.errAt {
 		return errors.New("Redis XADD failed")

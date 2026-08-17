@@ -18,7 +18,7 @@ func TestDomainMigrationDefinesRequiredTablesAndIndexes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(migrations) != 6 || migrations[0].Version != 1 || migrations[1].Version != 2 || migrations[2].Version != 3 || migrations[3].Version != 4 || migrations[4].Version != 5 || migrations[5].Version != 6 {
+	if len(migrations) != 7 || migrations[0].Version != 1 || migrations[1].Version != 2 || migrations[2].Version != 3 || migrations[3].Version != 4 || migrations[4].Version != 5 || migrations[5].Version != 6 || migrations[6].Version != 7 {
 		t.Fatalf("migration order mismatch: %#v", migrations)
 	}
 	schema := migrations[1].SQL
@@ -68,6 +68,10 @@ func TestDomainMigrationDefinesRequiredTablesAndIndexes(t *testing.T) {
 	auditSchema := migrations[5].SQL
 	for _, required := range []string{"CREATE TABLE IF NOT EXISTS `red_packet_outbox_replay_audit`", "requested_by", "previous_retry_count", "idx_red_packet_outbox_replay_event"} {
 		assertContains(t, auditSchema, required)
+	}
+	receiptSchema := migrations[6].SQL
+	for _, required := range []string{"receiver_id BIGINT", "last_read_message_id BIGINT", "last_read_message_created_time DATETIME(3)", "last_read_time DATETIME(3)", "CREATE TABLE IF NOT EXISTS message_delivery_receipt", "PRIMARY KEY (message_id, receiver_user_id)", "idx_user_session_read"} {
+		assertContains(t, receiptSchema, required)
 	}
 }
 

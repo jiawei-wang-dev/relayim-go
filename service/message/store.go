@@ -17,6 +17,7 @@ var ErrMessageIdentityConflict = errors.New("stored message identity conflicts w
 type StoredMessage struct {
 	MessageID       int64          `db:"message_id"`
 	SenderID        int64          `db:"sender_id"`
+	ReceiverID      sql.NullInt64  `db:"receiver_id"`
 	SessionID       int64          `db:"session_id"`
 	ClientMessageID sql.NullString `db:"client_message_id"`
 	MessageType     int32          `db:"type"`
@@ -47,11 +48,12 @@ func (s *SQLMessageStore) Ping(ctx context.Context) error {
 func (s *SQLMessageStore) InsertIdempotent(ctx context.Context, message event.MessagePayload) (bool, error) {
 	clientID := sql.NullString{String: message.ClientMessageID, Valid: message.ClientMessageID != ""}
 	replyID := sql.NullInt64{Int64: message.ReplyMessageID, Valid: message.ReplyMessageID > 0}
+	receiverID := sql.NullInt64{Int64: message.ReceiverID, Valid: message.SessionType == 0 && message.ReceiverID > 0}
 	_, err := s.conn.ExecCtx(ctx, `
 INSERT INTO message
-    (message_id, sender_id, session_id, client_message_id, type, content, reply_id, session_type, created_time, updated_time)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))`,
-		message.MessageID, message.SenderID, message.SessionID, clientID, message.MessageType,
+    (message_id, sender_id, receiver_id, session_id, client_message_id, type, content, reply_id, session_type, created_time, updated_time)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))`,
+		message.MessageID, message.SenderID, receiverID, message.SessionID, clientID, message.MessageType,
 		message.Content, replyID, message.SessionType, message.CreatedTime.UTC())
 	if err == nil {
 		return true, nil
@@ -74,15 +76,16 @@ func (s *SQLMessageStore) findIdentity(ctx context.Context, messageID, senderID 
 	var stored StoredMessage
 	if clientID == "" {
 		return stored, s.conn.QueryRowCtx(ctx, &stored, `
-SELECT message_id,sender_id,session_id,client_message_id,type,content,reply_id,session_type,created_time
+SELECT message_id,sender_id,receiver_id,session_id,client_message_id,type,content,reply_id,session_type,created_time
 FROM message WHERE message_id=? LIMIT 1`, messageID)
 	}
 	return stored, s.conn.QueryRowCtx(ctx, &stored, `
-SELECT message_id,sender_id,session_id,client_message_id,type,content,reply_id,session_type,created_time
+SELECT message_id,sender_id,receiver_id,session_id,client_message_id,type,content,reply_id,session_type,created_time
 FROM message WHERE message_id=? OR (sender_id=? AND client_message_id=?)
 ORDER BY message_id=? DESC LIMIT 1`, messageID, senderID, clientID, messageID)
 }
 
 func sameStoredMessage(stored StoredMessage, message event.MessagePayload) bool {
-	return stored.MessageID == message.MessageID && stored.SenderID == message.SenderID && stored.SessionID == message.SessionID && stored.ClientMessageID.String == message.ClientMessageID && stored.MessageType == message.MessageType && stored.Content == message.Content && stored.ReplyMessageID.Int64 == message.ReplyMessageID && stored.SessionType == message.SessionType && stored.CreatedTime.UTC().Truncate(time.Millisecond).Equal(message.CreatedTime.UTC().Truncate(time.Millisecond))
+	expectedReceiver := sql.NullInt64{Int64: message.ReceiverID, Valid: message.SessionType == 0 && message.ReceiverID > 0}
+	return stored.MessageID == message.MessageID && stored.SenderID == message.SenderID && stored.ReceiverID == expectedReceiver && stored.SessionID == message.SessionID && stored.ClientMessageID.String == message.ClientMessageID && stored.MessageType == message.MessageType && stored.Content == message.Content && stored.ReplyMessageID.Int64 == message.ReplyMessageID && stored.SessionType == message.SessionType && stored.CreatedTime.UTC().Truncate(time.Millisecond).Equal(message.CreatedTime.UTC().Truncate(time.Millisecond))
 }

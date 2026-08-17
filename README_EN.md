@@ -20,7 +20,7 @@ The project focuses on multi-node routing, duplicate delivery, offline cursor co
 |---|---:|
 | HTTP routes | 43 |
 | User RPC methods | 6 |
-| Database tables | 18 |
+| Database tables | 19 |
 | Realtime nodes | 2 |
 | Prometheus targets | 10 |
 | Grafana dashboards | 2 |

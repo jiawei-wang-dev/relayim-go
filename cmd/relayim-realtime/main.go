@@ -108,6 +108,18 @@ func run(ctx context.Context) (runErr error) {
 	if err != nil {
 		return err
 	}
+	receiptPublisher, err := realtime.NewKafkaReceiptPublisher(pushers, generator, config.PublishTimeout)
+	if err != nil {
+		return err
+	}
+	receiptHandler, err := realtime.NewReceiptHandler(receiptPublisher)
+	if err != nil {
+		return err
+	}
+	frameDispatcher, err := realtime.NewFrameDispatcher(messageHandler, receiptHandler)
+	if err != nil {
+		return err
+	}
 	manager := realtime.NewChannelManager(metric)
 	deliveryConsumer, err := realtime.NewDeliveryConsumer(redisClient, manager, realtime.DeliveryConsumerConfig{Namespace: config.RedisNamespace, NodeID: config.NodeID, ConsumerName: config.DeliveryConsumerName, ReadBlock: config.DeliveryReadBlock, ClaimIdle: config.DeliveryClaimIdle, BatchSize: config.DeliveryBatchSize, MaxDeliveries: config.DeliveryMaxAttempts}, metric)
 	if err != nil {
@@ -120,7 +132,7 @@ func run(ctx context.Context) (runErr error) {
 	if err != nil {
 		return err
 	}
-	realtimeServer, err := realtime.NewServer(config, authenticator, manager, routes, messageHandler, generator, metric)
+	realtimeServer, err := realtime.NewServer(config, authenticator, manager, routes, frameDispatcher, generator, metric)
 	if err != nil {
 		return err
 	}

@@ -238,9 +238,8 @@ func parseStreamDelivery(values map[string]any) (streamDelivery, error) {
 	if err != nil || userID <= 0 || connectionID == "" {
 		return streamDelivery{}, errors.New("invalid delivery identity")
 	}
-	messageEvent, err := event.DecodeMessage([]byte(eventJSON))
-	if err != nil || messageEvent.Payload.MessageID != messageID {
-		return streamDelivery{}, errors.New("invalid canonical delivery event")
+	if err = event.ValidateRealtimeDelivery([]byte(eventJSON), messageID); err != nil {
+		return streamDelivery{}, errors.New("invalid Realtime delivery event")
 	}
 	return streamDelivery{MessageID: messageID, UserID: userID, ConnectionID: connectionID, EventJSON: eventJSON}, nil
 }

@@ -85,8 +85,24 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	routeResolver, err := message.NewRedisRouteResolver(redisClient, config.RedisNamespace)
+	if err != nil {
+		return err
+	}
+	deliveryStream, err := message.NewRedisDeliveryStream(redisClient, config.RedisNamespace)
+	if err != nil {
+		return err
+	}
+	receiptStore, err := message.NewSQLReceiptStore(conn)
+	if err != nil {
+		return err
+	}
+	receiptHandler, err := message.NewReceiptHandler(receiptStore, routeResolver, deliveryStream, dlq)
+	if err != nil {
+		return err
+	}
 	messageStore, _ := message.NewSQLMessageStore(conn)
-	messageHandler, _ := message.NewStoreHandler(messageStore, dlq, metric)
+	messageHandler, _ := message.NewStoreHandlerWithReceipts(messageStore, receiptHandler, dlq, metric)
 	messageReader := message.NewKafkaReader(config.KafkaBrokers, event.MessageTopic, event.StoreConsumerGroup, config.KafkaMaxBytes)
 	messageConsumer, _ := offline.NewMessageStoreConsumer(messageReader, messageHandler, config.ConsumeMinBackoff, config.ConsumeMaxBackoff)
 	messageConsumer.SetMetrics("message_store", metric)

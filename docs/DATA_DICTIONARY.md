@@ -13,8 +13,9 @@ UTC and SQL timestamps use `DATETIME(3)`. Exact DDL is authoritative in
 | `apply_friend` | directed application state | `apply_friend_id`; unique sender/receiver | sender/status, receiver/status |
 | `friend` | directed relationship/block state | unique user/friend | reverse and user/status |
 | `session` | single/group session | `session_id` | type/status |
-| `user_session` | membership, role, ACK | user/session | session/status and ACK |
-| `message` | durable accepted messages | `message_id`; unique sender/client ID | session composite cursor |
+| `user_session` | membership, offline ACK, and independent read cursor | user/session | session/status, offline ACK, composite read cursor |
+| `message` | durable accepted messages, including single receiver identity | `message_id`; unique sender/client ID | session composite cursor, receiver/time |
+| `message_delivery_receipt` | idempotent single-chat delivery fact | message/receiver | receiver/delivery time |
 | `system_notification` | durable notification | `id`; unique event `message_id` | receiver/read/time |
 | `red_packet` | packet aggregate in cents | `red_packet_id`; unique sender/request and message | session, sender, status/expiry |
 | `red_packet_receive` | settled claim | unique packet/receiver | packet/time, receiver/time |
@@ -30,6 +31,9 @@ two reliability tables counted in the phase-2 contract.
 
 - `user_session.last_ack_message_id` only advances and does not follow a client
   unread count.
+- `user_session.last_read_message_id` is independent from Offline ACK and is
+  ordered by `(last_read_message_created_time,last_read_message_id)` under a
+  locked membership row.
 - history ordering is `(created_time DESC,message_id DESC)` and uses the same
   composite index and cursor.
 - `client_message_id` is optional for legacy clients; when present, its
