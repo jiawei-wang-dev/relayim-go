@@ -2,7 +2,9 @@ package offline
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -15,12 +17,31 @@ var (
 	ErrForbidden             = errors.New("offline session access forbidden")
 	ErrInvalidCursor         = errors.New("offline cursor is invalid")
 	ErrACKBeyondKnownMessage = errors.New("offline ACK exceeds the verified message boundary")
+	ErrSingleSessionInvalid  = errors.New("single session peer membership is inconsistent")
 )
+
+type HistorySession struct {
+	SessionType int32
+	PeerUserID  int64
+}
+
+type DeliveryReceipt struct {
+	MessageID   int64     `db:"message_id"`
+	DeliveredAt time.Time `db:"delivered_at"`
+}
+
+type ReadPosition struct {
+	MessageID   int64
+	CreatedTime time.Time
+}
 
 type Repository interface {
 	Membership(context.Context, int64, int64) (int64, error)
+	HistorySession(context.Context, int64, int64) (HistorySession, error)
 	MessagesAfter(context.Context, int64, int64, int) ([]generated.Message, error)
 	MessagesBefore(context.Context, int64, time.Time, int64, int) ([]generated.Message, error)
+	DeliveryReceipts(context.Context, int64, []int64) (map[int64]DeliveryReceipt, error)
+	ReadCursor(context.Context, int64, int64) (ReadPosition, bool, error)
 	MessageExists(context.Context, int64, int64) (bool, error)
 	AdvanceACK(context.Context, int64, int64, int64) (int64, error)
 	Summaries(context.Context, int64, int) ([]Summary, error)
@@ -54,6 +75,36 @@ func (r *SQLRepository) Membership(ctx context.Context, userID, sessionID int64)
 	return ack, err
 }
 
+func (r *SQLRepository) HistorySession(ctx context.Context, userID, sessionID int64) (HistorySession, error) {
+	var rows []struct {
+		SessionType int32         `db:"session_type"`
+		PeerUserID  sql.NullInt64 `db:"peer_user_id"`
+	}
+	err := r.conn.QueryRowsCtx(ctx, &rows, `
+SELECT s.type AS session_type,peer.user_id AS peer_user_id
+FROM session s
+JOIN user_session member ON member.session_id=s.session_id AND member.user_id=? AND member.status=0
+LEFT JOIN user_session peer ON peer.session_id=s.session_id AND peer.user_id<>? AND peer.status=0
+WHERE s.session_id=? AND s.status=0
+ORDER BY peer.user_id
+LIMIT 2`, userID, userID, sessionID)
+	if err != nil {
+		return HistorySession{}, err
+	}
+	if len(rows) == 0 {
+		return HistorySession{}, ErrForbidden
+	}
+	result := HistorySession{SessionType: rows[0].SessionType}
+	if result.SessionType != 0 {
+		return result, nil
+	}
+	if len(rows) != 1 || !rows[0].PeerUserID.Valid || rows[0].PeerUserID.Int64 <= 0 {
+		return HistorySession{}, ErrSingleSessionInvalid
+	}
+	result.PeerUserID = rows[0].PeerUserID.Int64
+	return result, nil
+}
+
 func (r *SQLRepository) MessagesAfter(ctx context.Context, sessionID, messageID int64, limit int) ([]generated.Message, error) {
 	if limit < 1 || limit > 200 {
 		return nil, ErrInvalidCursor
@@ -70,6 +121,56 @@ func (r *SQLRepository) MessagesBefore(ctx context.Context, sessionID int64, bef
 	var rows []generated.Message
 	err := r.conn.QueryRowsCtx(ctx, &rows, `SELECT message_id,sender_id,session_id,client_message_id,type,content,reply_id,session_type,created_time,updated_time FROM message WHERE session_id=? AND (created_time<? OR (created_time=? AND message_id<?)) ORDER BY created_time DESC,message_id DESC LIMIT ?`, sessionID, before.UTC(), before.UTC(), messageID, limit)
 	return rows, err
+}
+
+func (r *SQLRepository) DeliveryReceipts(ctx context.Context, receiverUserID int64, messageIDs []int64) (map[int64]DeliveryReceipt, error) {
+	if receiverUserID <= 0 || len(messageIDs) > 100 {
+		return nil, ErrInvalidCursor
+	}
+	result := make(map[int64]DeliveryReceipt, len(messageIDs))
+	if len(messageIDs) == 0 {
+		return result, nil
+	}
+	marks := make([]string, len(messageIDs))
+	args := make([]any, 0, len(messageIDs)+1)
+	args = append(args, receiverUserID)
+	for index, messageID := range messageIDs {
+		if messageID <= 0 {
+			return nil, ErrInvalidCursor
+		}
+		marks[index] = "?"
+		args = append(args, messageID)
+	}
+	var rows []DeliveryReceipt
+	err := r.conn.QueryRowsCtx(ctx, &rows, `SELECT message_id,delivered_at FROM message_delivery_receipt WHERE receiver_user_id=? AND message_id IN (`+strings.Join(marks, ",")+`)`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query delivery receipts: %w", err)
+	}
+	for _, row := range rows {
+		result[row.MessageID] = row
+	}
+	return result, nil
+}
+
+func (r *SQLRepository) ReadCursor(ctx context.Context, userID, sessionID int64) (ReadPosition, bool, error) {
+	var row struct {
+		MessageID   int64        `db:"last_read_message_id"`
+		CreatedTime sql.NullTime `db:"last_read_message_created_time"`
+	}
+	err := r.conn.QueryRowCtx(ctx, &row, `SELECT last_read_message_id,last_read_message_created_time FROM user_session WHERE user_id=? AND session_id=? AND status=0 LIMIT 1`, userID, sessionID)
+	if err != nil {
+		if errors.Is(err, sqlx.ErrNotFound) {
+			return ReadPosition{}, false, ErrForbidden
+		}
+		return ReadPosition{}, false, fmt.Errorf("query peer read cursor: %w", err)
+	}
+	if row.MessageID == 0 && !row.CreatedTime.Valid {
+		return ReadPosition{}, false, nil
+	}
+	if row.MessageID <= 0 || !row.CreatedTime.Valid {
+		return ReadPosition{}, false, errors.New("peer read cursor is inconsistent")
+	}
+	return ReadPosition{MessageID: row.MessageID, CreatedTime: row.CreatedTime.Time.UTC()}, true, nil
 }
 
 func (r *SQLRepository) MessageExists(ctx context.Context, sessionID, messageID int64) (bool, error) {

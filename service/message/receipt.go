@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jiawei-wang-dev/relayim-go/common/event"
+	"github.com/jiawei-wang-dev/relayim-go/common/messagecursor"
 	"github.com/jiawei-wang-dev/relayim-go/common/txctx"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 )
@@ -136,7 +137,7 @@ func (s *SQLReceiptStore) AdvanceRead(ctx context.Context, ack event.ReadAckPayl
 		if current.MessageID > 0 && !current.MessageCreatedAt.Valid {
 			return errors.New("stored read cursor is inconsistent")
 		}
-		if current.MessageID > 0 && !cursorAfter(message.CreatedTime, message.MessageID, current.MessageCreatedAt.Time, current.MessageID) {
+		if current.MessageID > 0 && !messagecursor.After(message.CreatedTime, message.MessageID, current.MessageCreatedAt.Time, current.MessageID) {
 			cursor.MessageID = current.MessageID
 			cursor.MessageCreatedAt = current.MessageCreatedAt.Time.UTC()
 			if current.ReadAt.Valid {
@@ -151,12 +152,6 @@ func (s *SQLReceiptStore) AdvanceRead(ctx context.Context, ack event.ReadAckPayl
 		return ReadCursor{}, err
 	}
 	return cursor, nil
-}
-
-func cursorAfter(candidateTime time.Time, candidateID int64, currentTime time.Time, currentID int64) bool {
-	candidateTime = candidateTime.UTC().Truncate(time.Millisecond)
-	currentTime = currentTime.UTC().Truncate(time.Millisecond)
-	return candidateTime.After(currentTime) || (candidateTime.Equal(currentTime) && candidateID > currentID)
 }
 
 type ReceiptHandler struct {

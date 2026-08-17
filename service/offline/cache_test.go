@@ -58,8 +58,8 @@ func TestGroupMemberACKPreservesSharedHotHistoryForOtherMembers(t *testing.T) {
 	}
 	for _, memberID := range []int64{1, 3} {
 		rows, err := service.History(context.Background(), memberID, 9, now.Add(time.Second), 99, 1)
-		if err != nil || len(rows) != 1 || rows[0].MessageId != 12 || repository.beforeCalls != 0 {
-			t.Fatalf("member=%d hot history=%v cold_calls=%d err=%v", memberID, ids(rows), repository.beforeCalls, err)
+		if err != nil || len(rows) != 1 || rows[0].Message.MessageId != 12 || repository.beforeCalls != 0 {
+			t.Fatalf("member=%d hot history=%v cold_calls=%d err=%v", memberID, historyIDs(rows), repository.beforeCalls, err)
 		}
 	}
 }

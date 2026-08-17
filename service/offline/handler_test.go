@@ -86,6 +86,11 @@ func TestPullAndNotificationMarkJSONShapes(t *testing.T) {
 			t.Fatalf("message.%s kind=%s value=%v, want %s", field, jsonKind(value), value, kind)
 		}
 	}
+	for _, field := range []string{"delivered", "deliveredAt", "read", "readAt"} {
+		if _, present := message[field]; present {
+			t.Fatalf("Offline Pull must not expose History ACK field %s: %#v", field, message)
+		}
+	}
 	if jsonKind(pull.Data["lastAckMessageId"]) != "number" || jsonKind(pull.Data["unreadOfflineCount"]) != "number" {
 		t.Fatalf("pull cursor/count types: %#v", pull.Data)
 	}
@@ -143,5 +148,53 @@ func TestLegacyTimeOnlyHistoryUsesMaximumMessageIDCursor(t *testing.T) {
 	}
 	if repository.beforeID != math.MaxInt64 {
 		t.Fatalf("legacy cursor beforeMessageId=%d, want MaxInt64", repository.beforeID)
+	}
+}
+
+func TestSingleHistoryJSONIncludesOnlyApplicableAckState(t *testing.T) {
+	now := time.Date(2026, 8, 18, 1, 2, 3, 456000000, time.UTC)
+	deliveredAt := now.Add(time.Second)
+	repository := &fakeRepository{
+		historyConfigured: true,
+		historySession:    HistorySession{SessionType: 0, PeerUserID: 2},
+		messages: []generated.Message{
+			{MessageId: 100, SenderId: 1, SessionId: 9, SessionType: 0, Content: "outbound", CreatedTime: now},
+			{MessageId: 101, SenderId: 2, SessionId: 9, SessionType: 0, Content: "inbound", CreatedTime: now.Add(-time.Millisecond)},
+		},
+		receipts:        map[int64]DeliveryReceipt{100: {MessageID: 100, DeliveredAt: deliveredAt}},
+		readPosition:    ReadPosition{MessageID: 100, CreatedTime: now},
+		hasReadPosition: true,
+	}
+	service, _ := NewService(repository, &fakeCache{})
+	signer, _ := auth.NewIdentitySigner(strings.Repeat("s", 32), time.Minute)
+	handler, _ := NewHandler(service, signer, func() bool { return true })
+	response := httptest.NewRecorder()
+	body := `{"sessionId":9,"beforeCreatedTime":"2026-08-18T02:00:00Z","beforeMessageId":999}`
+	handler.ServeHTTP(response, signedRequest(t, signer, http.MethodPost, "/api/offline/historical/messages", body, 1))
+	if response.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	}
+	var value struct {
+		Data []map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &value); err != nil || len(value.Data) != 2 {
+		t.Fatalf("data=%#v err=%v", value.Data, err)
+	}
+	byID := make(map[int64]map[string]any, len(value.Data))
+	for _, message := range value.Data {
+		byID[int64(message["messageId"].(float64))] = message
+	}
+	outbound := byID[100]
+	if outbound["delivered"] != true || outbound["read"] != true || outbound["deliveredAt"] != deliveredAt.Format(time.RFC3339Nano) {
+		t.Fatalf("outbound ACK state=%#v", outbound)
+	}
+	if _, ok := outbound["readAt"]; ok {
+		t.Fatalf("per-message readAt must not be exposed: %#v", outbound)
+	}
+	inbound := byID[101]
+	for _, field := range []string{"delivered", "deliveredAt", "read"} {
+		if _, ok := inbound[field]; ok {
+			t.Fatalf("inbound message contains %s: %#v", field, inbound)
+		}
 	}
 }

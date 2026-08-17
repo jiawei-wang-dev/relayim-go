@@ -10,6 +10,7 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jiawei-wang-dev/relayim-go/common/event"
+	"github.com/jiawei-wang-dev/relayim-go/common/messagecursor"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 )
 
@@ -48,7 +49,7 @@ func (s *memoryReceiptStore) AdvanceRead(_ context.Context, ack event.ReadAckPay
 	key := [2]int64{ack.ReaderUserID, ack.SessionID}
 	candidate := ReadCursor{MessageID: ack.MessageID, SessionID: ack.SessionID, ReaderUserID: ack.ReaderUserID, PeerUserID: s.peerID, SessionType: s.sessionType, MessageCreatedAt: s.messageAt[ack.MessageID], ReadAt: ack.AcknowledgedAt}
 	current, exists := s.cursors[key]
-	if exists && !cursorAfter(candidate.MessageCreatedAt, candidate.MessageID, current.MessageCreatedAt, current.MessageID) {
+	if exists && !messagecursor.After(candidate.MessageCreatedAt, candidate.MessageID, current.MessageCreatedAt, current.MessageID) {
 		return current, nil
 	}
 	s.cursors[key] = candidate

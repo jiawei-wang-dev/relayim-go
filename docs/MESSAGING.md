@@ -126,6 +126,20 @@ group DeliverAck, group read aggregation/member lists, and a new conv-seq or
 sync-key system. Delivery remains at-least-once with idempotent business
 effects; RelayIM does not claim Exactly Once.
 
+### Recovering missed single-chat ACK notifications
+
+Redis Route and node Streams provide immediate `delivery_ack`/`read_ack`
+notifications while the other party is online. If the sender is offline or
+misses that transient notification, reopening single-chat History reconstructs
+the final state from MySQL: one batched `message_delivery_receipt` query for the
+page and one peer `user_session` read-cursor query. Enrichment happens after
+Redis hot rows and MySQL rows are merged, so Redis never becomes ACK truth.
+
+This recovery is limited to the sender's own single-chat messages and exposes
+`delivered`, optional receipt-backed `deliveredAt`, and `read`. It is not a
+sync-key, Inbox, login-wide ACK replay, multi-device protocol, or group read
+aggregation mechanism.
+
 ## Lifecycle and observability
 
 Realtime readiness requires Redis, User RPC, Kafka topic access, its Stream

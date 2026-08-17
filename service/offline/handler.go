@@ -15,15 +15,18 @@ import (
 )
 
 type MessageView struct {
-	MessageID       int64     `json:"messageId"`
-	ClientMessageID string    `json:"clientMessageId,omitempty"`
-	SessionID       int64     `json:"sessionId"`
-	SenderID        int64     `json:"senderId"`
-	Type            int64     `json:"type"`
-	Content         string    `json:"content"`
-	ReplyID         int64     `json:"replyId,omitempty"`
-	SessionType     int64     `json:"sessionType"`
-	CreatedTime     time.Time `json:"createdTime"`
+	MessageID       int64      `json:"messageId"`
+	ClientMessageID string     `json:"clientMessageId,omitempty"`
+	SessionID       int64      `json:"sessionId"`
+	SenderID        int64      `json:"senderId"`
+	Type            int64      `json:"type"`
+	Content         string     `json:"content"`
+	ReplyID         int64      `json:"replyId,omitempty"`
+	SessionType     int64      `json:"sessionType"`
+	CreatedTime     time.Time  `json:"createdTime"`
+	Delivered       *bool      `json:"delivered,omitempty"`
+	DeliveredAt     *time.Time `json:"deliveredAt,omitempty"`
+	Read            *bool      `json:"read,omitempty"`
 }
 
 type NotificationView struct {
@@ -141,7 +144,7 @@ func (h *Handler) history(w http.ResponseWriter, r *http.Request) {
 		body.Limit = 50
 	}
 	rows, err := h.service.History(r.Context(), id.UserID, body.SessionID, before, beforeMessageID, body.Limit)
-	respond(w, messageViews(rows), err)
+	respond(w, historyMessageViews(rows), err)
 }
 func (h *Handler) pathOwner(r *http.Request) (auth.Identity, bool) {
 	id, _ := auth.GetIdentity(r.Context())
@@ -256,6 +259,15 @@ func messageViews(rows []generated.Message) []MessageView {
 	values := make([]MessageView, len(rows))
 	for index, row := range rows {
 		values[index] = MessageView{MessageID: row.MessageId, ClientMessageID: row.ClientMessageId.String, SessionID: row.SessionId, SenderID: row.SenderId, Type: row.Type, Content: row.Content, ReplyID: row.ReplyId.Int64, SessionType: row.SessionType, CreatedTime: row.CreatedTime.UTC()}
+	}
+	return values
+}
+
+func historyMessageViews(rows []HistoryMessage) []MessageView {
+	values := make([]MessageView, len(rows))
+	for index, row := range rows {
+		message := row.Message
+		values[index] = MessageView{MessageID: message.MessageId, ClientMessageID: message.ClientMessageId.String, SessionID: message.SessionId, SenderID: message.SenderId, Type: message.Type, Content: message.Content, ReplyID: message.ReplyId.Int64, SessionType: message.SessionType, CreatedTime: message.CreatedTime.UTC(), Delivered: row.Delivered, DeliveredAt: row.DeliveredAt, Read: row.Read}
 	}
 	return values
 }

@@ -43,6 +43,35 @@ same tuple, and trimmed; a Redis error falls back to MySQL. Phase-7 E2E records
 an `EXPLAIN` using `idx_message_session_cursor` and covers same-millisecond and
 seven-day-boundary rows.
 
+### Single-chat ACK state recovery
+
+History enriches only single-chat messages sent by the authenticated requester.
+The server derives the unique peer from the active `session`/`user_session`
+membership; no client-provided peer identity is accepted. After the Redis/MySQL
+message page is merged and trimmed, History performs at most one receipt query
+for all applicable message IDs and one query for that peer's read cursor:
+
+```sql
+SELECT message_id, delivered_at
+FROM message_delivery_receipt
+WHERE receiver_user_id = ? AND message_id IN (...)
+```
+
+The response adds optional `delivered`, `deliveredAt`, and `read` fields to the
+requester's outbound single-chat messages. `read` compares each message with
+the peer cursor using the same `(created_time,message_id)` ordering as History.
+Read implies delivery, so a message at or before the read cursor has
+`delivered=true` even if a legacy/missed receipt is absent; `deliveredAt` is
+omitted unless a real receipt supplies it. History does not return per-message
+`readAt`, because `user_session.last_read_time` describes the latest cursor
+advance rather than the read time of every preceding message.
+
+Inbound messages and group History omit these status fields. A receipt/read
+database failure fails History instead of being misreported as `false`. Redis
+continues to cache message bodies only; MySQL receipts and read cursors remain
+the ACK source of truth. Offline Pull and `last_ack_message_id` do not use this
+enrichment and are unchanged.
+
 ## Notifications
 
 Friend acceptance writes its durable notification and versioned notification

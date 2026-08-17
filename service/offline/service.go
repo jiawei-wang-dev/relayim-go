@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/jiawei-wang-dev/relayim-go/common/messagecursor"
 	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
 	"github.com/jiawei-wang-dev/relayim-go/service/model/generated"
 )
@@ -13,6 +14,13 @@ type Service struct {
 	repository Repository
 	cache      HotCache
 	metrics    *relaymetrics.Metrics
+}
+
+type HistoryMessage struct {
+	Message     generated.Message
+	Delivered   *bool
+	DeliveredAt *time.Time
+	Read        *bool
 }
 
 func NewService(repository Repository, cache HotCache, metric ...*relaymetrics.Metrics) (*Service, error) {
@@ -58,13 +66,22 @@ func (s *Service) ACK(ctx context.Context, userID, sessionID, messageID int64) (
 	return value, err
 }
 
-func (s *Service) History(ctx context.Context, userID, sessionID int64, before time.Time, beforeID int64, limit int) ([]generated.Message, error) {
-	if _, err := s.repository.Membership(ctx, userID, sessionID); err != nil {
+func (s *Service) History(ctx context.Context, userID, sessionID int64, before time.Time, beforeID int64, limit int) ([]HistoryMessage, error) {
+	session, err := s.repository.HistorySession(ctx, userID, sessionID)
+	if err != nil {
 		return nil, err
 	}
 	if limit < 1 || limit > 100 || before.IsZero() || beforeID < 1 {
 		return nil, ErrInvalidCursor
 	}
+	rows, err := s.historyRows(ctx, sessionID, before, beforeID, limit)
+	if err != nil {
+		return nil, err
+	}
+	return s.enrichHistory(ctx, userID, sessionID, session, rows)
+}
+
+func (s *Service) historyRows(ctx context.Context, sessionID int64, before time.Time, beforeID int64, limit int) ([]generated.Message, error) {
 	hot, cacheErr := s.cache.Before(ctx, sessionID, before, beforeID, limit)
 	if cacheErr == nil && len(hot) >= limit {
 		sortMessages(hot)
@@ -91,6 +108,51 @@ func (s *Service) History(ctx context.Context, userID, sessionID int64, before t
 	sortMessages(rows)
 	return trim(rows, limit), nil
 }
+
+func (s *Service) enrichHistory(ctx context.Context, userID, sessionID int64, session HistorySession, rows []generated.Message) ([]HistoryMessage, error) {
+	result := make([]HistoryMessage, len(rows))
+	for index, row := range rows {
+		result[index].Message = row
+	}
+	if session.SessionType != 0 {
+		return result, nil
+	}
+	messageIDs := make([]int64, 0, len(rows))
+	for _, row := range rows {
+		if row.SenderId == userID && row.SessionType == 0 {
+			messageIDs = append(messageIDs, row.MessageId)
+		}
+	}
+	if len(messageIDs) == 0 {
+		return result, nil
+	}
+	receipts, err := s.repository.DeliveryReceipts(ctx, session.PeerUserID, messageIDs)
+	if err != nil {
+		return nil, err
+	}
+	peerRead, hasPeerRead, err := s.repository.ReadCursor(ctx, session.PeerUserID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	for index := range result {
+		row := result[index].Message
+		if row.SenderId != userID || row.SessionType != 0 {
+			continue
+		}
+		read := hasPeerRead && messagecursor.AtOrBefore(row.CreatedTime, row.MessageId, peerRead.CreatedTime, peerRead.MessageID)
+		receipt, receiptDelivered := receipts[row.MessageId]
+		delivered := receiptDelivered || read
+		result[index].Read = boolPointer(read)
+		result[index].Delivered = boolPointer(delivered)
+		if receiptDelivered {
+			deliveredAt := receipt.DeliveredAt.UTC()
+			result[index].DeliveredAt = &deliveredAt
+		}
+	}
+	return result, nil
+}
+
+func boolPointer(value bool) *bool { return &value }
 func trim(rows []generated.Message, limit int) []generated.Message {
 	if len(rows) > limit {
 		return rows[:limit]
