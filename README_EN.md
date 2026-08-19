@@ -72,15 +72,6 @@ See [Configuration](docs/CONFIGURATION.md) for environment variables and [Operat
 
 </details>
 
-## Observability preview
-
-<table>
-<tr>
-<td width="50%"><img src="./docs/assets/grafana-system-overview.png" alt="RelayIM System Overview Grafana dashboard"><br><sub>System Overview</sub></td>
-<td width="50%"><img src="./docs/assets/grafana-messaging-reliability.png" alt="RelayIM Messaging and Reliability Grafana dashboard"><br><sub>Messaging &amp; Reliability</sub></td>
-</tr>
-</table>
-
 ## Architecture
 
 ```mermaid
@@ -230,32 +221,25 @@ sequenceDiagram
 
 ## Observability
 
-```mermaid
-flowchart LR
-    Apps["RelayIM Services<br/>8 Metrics Endpoints"]
-    KafkaExporter["Kafka Exporter"]
-    RedisExporter["Redis Exporter"]
-    Prometheus["Prometheus<br/>10 / 10 Targets"]
-    Grafana["Grafana<br/>2 Dashboards"]
+RelayIM-Go uses Prometheus and Grafana for basic runtime observability. The local Compose environment exposes **10/10 Prometheus targets** and provisions **2 Grafana dashboards**.
 
-    Apps -->|"/metrics"| Prometheus
-    KafkaExporter -->|"Kafka Lag"| Prometheus
-    RedisExporter -->|"Redis Status"| Prometheus
-    Prometheus --> Grafana
-```
+Coverage includes:
 
-Grafana provisions `RelayIM / System Overview` and `RelayIM / Messaging and Reliability` at startup. Prometheus scrapes eight application endpoints plus the Kafka and Redis exporters, for 10 targets in total.
+- HTTP / RPC traffic, errors, and latency
+- Active WebSocket connections
+- Message `received → publish → store → route → delivery`
+- Kafka consumer lag
+- Redis Stream pending / claim state
+- Offline Pull / ACK
+- Outbox / DLQ
+- RedPacket failures and recovery
 
-| Area | Signals |
-|---|---|
-| API / RPC | Request volume, error ratio, and latency distribution |
-| Realtime | WebSocket connections, replacement, slow queues, and delivery latency |
-| Message | Ingress, Kafka publication, storage, routing, delivery, and consumer results |
-| Kafka / Redis | Consumer lag, Redis Stream Pending entries, and reclaim results |
-| Offline / Canal | Pull, ACK, notifications, hot projection, and Canal processing |
-| RedPacket | Create, claim, settlement, refund, Outbox, durable replay, and DLQ state |
+Dashboards:
 
-Dashboard JSON, datasource provisioning, and Prometheus configuration are versioned under `deploy/observability/`; the screenshots above come from a real full-Compose run and observability smoke test.
+- `RelayIM / System Overview`
+- `RelayIM / Messaging and Reliability`
+
+See [Observability](docs/OBSERVABILITY.md) for metrics, PromQL, dashboards, and observability smoke validation.
 
 ## Five-minute interview demonstration
 

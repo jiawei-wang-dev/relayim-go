@@ -72,15 +72,6 @@ make e2e
 
 </details>
 
-## Observability Preview
-
-<table>
-<tr>
-<td width="50%"><img src="./docs/assets/grafana-system-overview.png" alt="RelayIM System Overview Grafana dashboard"><br><sub>System Overview</sub></td>
-<td width="50%"><img src="./docs/assets/grafana-messaging-reliability.png" alt="RelayIM Messaging and Reliability Grafana dashboard"><br><sub>Messaging &amp; Reliability</sub></td>
-</tr>
-</table>
-
 ## 总体架构
 
 ```mermaid
@@ -258,32 +249,25 @@ Store Group 完成持久化验证后，会向当前请求连接异步发送对�
 
 ## 可观测性
 
-```mermaid
-flowchart LR
-    Apps["RelayIM 业务服务<br/>8 个 Metrics Endpoint"]
-    KafkaExporter["Kafka Exporter"]
-    RedisExporter["Redis Exporter"]
-    Prometheus["Prometheus<br/>10 / 10 Targets"]
-    Grafana["Grafana<br/>2 Dashboards"]
+RelayIM-Go 使用 Prometheus + Grafana 提供基础运行观测，当前 Compose 环境包含 **10/10 Prometheus Targets** 和 **2 张自动加载 Dashboard**。
 
-    Apps -->|"/metrics"| Prometheus
-    KafkaExporter -->|"Kafka Lag"| Prometheus
-    RedisExporter -->|"Redis 状态"| Prometheus
-    Prometheus --> Grafana
-```
+主要覆盖：
 
-Grafana 启动时自动加载 `RelayIM / System Overview` 和 `RelayIM / Messaging and Reliability`。Prometheus 抓取 8 个应用端点、Kafka Exporter 和 Redis Exporter，共 10 个 Target。
+- HTTP / RPC 请求量、错误率与延迟
+- WebSocket 在线连接
+- 消息 `received → publish → store → route → delivery` 链路
+- Kafka Consumer Lag
+- Redis Stream Pending / Claim
+- Offline Pull / ACK
+- Outbox / DLQ
+- RedPacket 异常与恢复
 
-| 观察面 | 主要指标 |
-|---|---|
-| API / RPC | 请求量、错误率与耗时分布 |
-| Realtime | WebSocket 在线连接、替换、慢队列和投递耗时 |
-| Message | 接入、Kafka 发布、落库、路由、投递和 Consumer 结果 |
-| Kafka / Redis | Consumer Lag、Redis Stream Pending 与 reclaim 结果 |
-| Offline / Canal | Pull、ACK、通知、热缓存投影和 Canal 处理状态 |
-| RedPacket | 创建、领取、结算、退款、Outbox、失败重放和 Durable DLQ |
+Dashboard：
 
-Dashboard JSON、Datasource 和 Prometheus 配置均在 `deploy/observability/` 中版本化；上方截图来自完整 Compose 栈与 observability smoke 的真实运行结果。
+- `RelayIM / System Overview`
+- `RelayIM / Messaging and Reliability`
+
+详细指标、PromQL、Dashboard 和 observability smoke 验证方式见 [可观测性文档](docs/OBSERVABILITY.md)。
 
 ## 五分钟 Demo
 
