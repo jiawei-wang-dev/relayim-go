@@ -1,31 +1,85 @@
-# RelayIM-Go
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/relayim-header-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/relayim-header-light.svg">
+    <img alt="RelayIM-Go — Distributed Real-time Messaging Backend" src="./docs/assets/relayim-header-light.svg" width="100%">
+  </picture>
+</p>
 
-[中文](README.md) | English
+<p align="center">
+  <a href="./README.md">中文</a> ·
+  <a href="./README_EN.md">English</a> ·
+  <a href="./docs/ARCHITECTURE.md">Architecture</a> ·
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#observability">Observability</a>
+</p>
 
-RelayIM-Go is a distributed instant-messaging backend built with Go and go-zero. It covers authentication, friends and groups, WebSocket messaging, offline synchronization, RedPacket workflows, and basic observability.
+RelayIM-Go is a distributed instant-messaging backend built with Go and go-zero, centered on multi-node WebSocket access, reliable delivery, offline recovery, idempotent consistency, and failure recovery.
 
-The project focuses on multi-node routing, duplicate delivery, offline cursor consistency, asynchronous financial settlement, and failure recovery. Kafka, Redis Streams, MySQL, Canal, etcd, Prometheus, and Grafana form a local reproducible environment with end-to-end evidence.
+Kafka and Redis Streams decouple durable storage from online delivery, MySQL preserves business facts, and Prometheus / Grafana expose runtime behavior.
 
-## Highlights
+## Architecture preview
 
-- **Multi-node realtime:** etcd discovery, Redis route leases, and dual Realtime nodes manage WebSocket connections. Each connection has one reader, one writer, a bounded queue, heartbeat deadlines, and conditional cleanup by `connectionId`.
-- **Reliable message pipeline:** separate Kafka Store and Route consumer groups handle persistence and online delivery. Target nodes use Redis Stream Pending entries, ACK, and XAUTOCLAIM to recover unfinished work.
-- **Offline synchronization:** every user-session pair owns an independent ACK cursor. A composite cursor merges recent Redis data with complete MySQL history without relying on read-and-delete behavior.
-- **Asynchronous RedPacket consistency:** a MySQL local transaction and Transactional Outbox bind the debit to business records. Redis Lua, Streams, Kafka, unique constraints, durable replay, and expiry refunds complete settlement.
-- **Observability and engineering evidence:** Prometheus scrapes 10 targets and Grafana provisions two RelayIM dashboards. Unit, contract, race, Compose, E2E, and recovery tests exercise the critical paths.
+<p align="center">
+  <img src="./docs/assets/relayim-architecture.svg" alt="RelayIM-Go simplified architecture" width="92%">
+</p>
 
-## Project scale
+After a message enters Kafka, independent Store and Route consumer groups handle persistence and online delivery; cross-node delivery uses the target node's Redis Stream.
 
-| Item | Count |
-|---|---:|
-| HTTP routes | 43 |
-| User RPC methods | 6 |
-| Database tables | 19 |
-| Realtime nodes | 2 |
-| Prometheus targets | 10 |
-| Grafana dashboards | 2 |
+[Explore the complete architecture →](docs/ARCHITECTURE.md)
 
-Contract tests, schema tests, Compose configuration, and the observability smoke test pin these values. They are not capacity or performance claims.
+## Core capabilities
+
+<table>
+<tr>
+<td width="50%" valign="top"><strong>Multi-node Realtime</strong><br>etcd discovery · Redis route lease<br>Dual Realtime nodes · connection ownership</td>
+<td width="50%" valign="top"><strong>Reliable Delivery</strong><br>Kafka Store / Route groups<br>Redis Stream · Pending · XAUTOCLAIM</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><strong>Offline Recovery</strong><br>Independent ACK cursor · stable pagination<br>Redis hot cache · MySQL history</td>
+<td width="50%" valign="top"><strong>Async Consistency</strong><br>Transactional Outbox · Redis Lua<br>Idempotent settlement · durable replay</td>
+</tr>
+</table>
+
+## Quick start
+
+Install Go 1.24.10, Docker Compose v2, `curl`, `jq`, and `openssl` first.
+
+```bash
+cp .env.example .env
+# Fill every CHANGE_ME value; use RELAYIM_ENVIRONMENT=test for a local registration demo
+make bootstrap
+make compose-up
+make health
+make observability-health
+make e2e
+```
+
+| Service | Default address |
+|---|---|
+| Gateway | <http://localhost:8080> |
+| Prometheus | <http://localhost:9090> |
+| Grafana | <http://localhost:3000> |
+| MinIO Console | <http://localhost:9001> |
+| Realtime A / B | `ws://localhost:8083/ws/chat` · `ws://localhost:8087/ws/chat` |
+
+<details>
+<summary>Configuration and shutdown details</summary>
+
+Default addresses come from `.env.example` and the Compose port mappings. `make compose-down` stops the stack while preserving local volumes. `make compose-reset` deletes volumes owned by the current RelayIM Compose project and should only be used for an explicit data rebuild.
+
+See [Configuration](docs/CONFIGURATION.md) for environment variables and [Operations](docs/OPERATIONS.md) for startup and recovery procedures.
+
+</details>
+
+## Observability preview
+
+<table>
+<tr>
+<td width="50%"><img src="./docs/assets/grafana-system-overview.png" alt="RelayIM System Overview Grafana dashboard"><br><sub>System Overview</sub></td>
+<td width="50%"><img src="./docs/assets/grafana-messaging-reliability.png" alt="RelayIM Messaging and Reliability Grafana dashboard"><br><sub>Messaging &amp; Reliability</sub></td>
+</tr>
+</table>
 
 ## Architecture
 
@@ -99,6 +153,14 @@ flowchart LR
 | etcd | Provides service registration and discovery. |
 
 See the [architecture documentation](docs/ARCHITECTURE.md) for complete service dependencies and data ownership.
+
+## Highlight details
+
+- **Multi-node realtime:** etcd discovery, Redis route leases, and dual Realtime nodes manage WebSocket connections. Each connection has one reader, one writer, a bounded queue, heartbeat deadlines, and conditional cleanup by `connectionId`.
+- **Reliable message pipeline:** separate Kafka Store and Route consumer groups handle persistence and online delivery. Target nodes use Redis Stream Pending entries, ACK, and XAUTOCLAIM to recover unfinished work.
+- **Offline synchronization:** every user-session pair owns an independent ACK cursor. A composite cursor merges recent Redis data with complete MySQL history without relying on read-and-delete behavior.
+- **Asynchronous RedPacket consistency:** a MySQL local transaction and Transactional Outbox bind the debit to business records. Redis Lua, Streams, Kafka, unique constraints, durable replay, and expiry refunds complete settlement.
+- **Observability and engineering evidence:** Prometheus scrapes 10 targets and Grafana provisions two RelayIM dashboards. Unit, contract, race, Compose, E2E, and recovery tests exercise the critical paths.
 
 ## Core message path
 
@@ -193,40 +255,7 @@ Grafana provisions `RelayIM / System Overview` and `RelayIM / Messaging and Reli
 | Offline / Canal | Pull, ACK, notifications, hot projection, and Canal processing |
 | RedPacket | Create, claim, settlement, refund, Outbox, durable replay, and DLQ state |
 
-Dashboard JSON, datasource provisioning, and Prometheus configuration are versioned under `deploy/observability/`. No runtime screenshots are checked in, so the README does not use placeholder images.
-
-## Quick start
-
-Install Go 1.24.10, Docker Compose v2, `curl`, `jq`, and `openssl` first.
-
-```bash
-cp .env.example .env
-# Replace every CHANGE_ME value; set RELAYIM_ENVIRONMENT=test for a local registration demo.
-
-make bootstrap
-make compose-up
-make health
-make observability-health
-```
-
-The default addresses below come from `.env.example` and the Compose port mappings:
-
-| Service | Address |
-|---|---|
-| Gateway | <http://localhost:8080> |
-| Prometheus | <http://localhost:9090> |
-| Grafana | <http://localhost:3000> |
-| MinIO Console | <http://localhost:9001> |
-| Realtime A | `ws://localhost:8083/ws/chat` |
-| Realtime B | `ws://localhost:8087/ws/chat` |
-
-Stop the stack while preserving local volumes:
-
-```bash
-make compose-down
-```
-
-`make compose-reset` deletes the local volumes owned by the current RelayIM Compose project. It is an explicit data reset and must not be part of the default startup flow.
+Dashboard JSON, datasource provisioning, and Prometheus configuration are versioned under `deploy/observability/`; the screenshots above come from a real full-Compose run and observability smoke test.
 
 ## Five-minute interview demonstration
 
@@ -240,6 +269,10 @@ make compose-down
 8. Run `make e2e` when an automated demonstration is preferred; it uses an isolated Compose project and removes it on completion.
 
 ## Testing and reliability evidence
+
+<p align="center">
+  <code>Unit</code> · <code>Contract</code> · <code>Race</code> · <code>E2E</code> · <code>Fault Recovery</code>
+</p>
 
 ```bash
 GOTOOLCHAIN=local go test ./...
@@ -270,6 +303,19 @@ make observability-smoke
 | Service shutdown | New work stops and bounded shutdown begins | Resume from Kafka, Streams, or Outbox after Compose restart |
 
 Unit tests and the full E2E workflow cover these behaviors. See [Operations](docs/OPERATIONS.md) for the operational procedures.
+
+## Project scale
+
+| Item | Count |
+|---|---:|
+| HTTP routes | 43 |
+| User RPC methods | 6 |
+| Database tables | 19 |
+| Realtime nodes | 2 |
+| Prometheus targets | 10 |
+| Grafana dashboards | 2 |
+
+Contract tests, schema tests, Compose configuration, and the observability smoke test pin these values. They are not capacity or performance claims.
 
 ## Technology stack
 

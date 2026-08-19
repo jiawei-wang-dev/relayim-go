@@ -1,0 +1,59 @@
+<svg xmlns="&#x68;ttp://www.w3.org/2000/svg" width="1000" height="440" viewBox="0 0 1000 440" role="img" aria-labelledby="title desc">
+  <title id="title">RelayIM-Go simplified architecture</title>
+  <desc id="desc">Client messages enter Realtime A and Kafka, then independent Store and Route consumer groups persist to MySQL and deliver through Redis Stream to Realtime B.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#0969DA"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="998" height="438" rx="16" fill="#F6F8FA" stroke="#D0D7DE"/>
+  <g fill="none" stroke="#0969DA" stroke-width="3" stroke-linecap="round" marker-end="url(#arrow)">
+    <path d="M190 85 L245 85"/>
+    <path d="M395 85 L445 85"/>
+    <path d="M565 85 C605 85 600 55 635 55"/>
+    <path d="M565 85 C605 85 600 155 635 155"/>
+    <path d="M775 55 L820 55"/>
+    <path d="M775 155 L815 155"/>
+    <path d="M885 185 L885 240"/>
+    <path d="M885 300 L885 355"/>
+  </g>
+  <g fill="none" stroke="#8C959F" stroke-width="2" stroke-dasharray="7 7">
+    <path d="M320 115 L320 225"/>
+    <path d="M395 255 C520 255 535 180 635 165"/>
+    <path d="M190 275 L245 275"/>
+  </g>
+  <g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" text-anchor="middle">
+    <g fill="#FFFFFF" stroke="#8C959F" stroke-width="2">
+      <rect x="45" y="55" width="145" height="60" rx="12"/>
+      <rect x="245" y="55" width="150" height="60" rx="12"/>
+      <rect x="445" y="55" width="120" height="60" rx="30"/>
+      <rect x="635" y="25" width="140" height="60" rx="12"/>
+      <rect x="635" y="125" width="140" height="60" rx="12"/>
+      <rect x="820" y="25" width="130" height="60" rx="12"/>
+      <rect x="815" y="125" width="140" height="60" rx="12"/>
+      <rect x="810" y="240" width="150" height="60" rx="12"/>
+      <rect x="810" y="355" width="150" height="60" rx="12"/>
+      <rect x="245" y="225" width="150" height="60" rx="12"/>
+      <rect x="45" y="245" width="145" height="60" rx="12"/>
+    </g>
+    <g fill="#24292F" font-size="16" font-weight="600">
+      <text x="117" y="91">Sender Client</text>
+      <text x="320" y="91">Realtime A</text>
+      <text x="505" y="91">Kafka</text>
+      <text x="705" y="61">Store Group</text>
+      <text x="705" y="161">Route Group</text>
+      <text x="885" y="61">MySQL</text>
+      <text x="885" y="161">Redis Stream</text>
+      <text x="885" y="276">Realtime B</text>
+      <text x="885" y="391">Receiver Client</text>
+      <text x="320" y="261">Redis</text>
+      <text x="117" y="281">Gateway</text>
+    </g>
+    <g fill="#57606A" font-size="12">
+      <text x="705" y="105">durable persistence</text>
+      <text x="705" y="205">online delivery</text>
+      <text x="320" y="306">route lease · session state</text>
+      <text x="117" y="326">HTTP access</text>
+    </g>
+  </g>
+</svg>

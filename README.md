@@ -1,31 +1,85 @@
-# RelayIM-Go
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/relayim-header-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/relayim-header-light.svg">
+    <img alt="RelayIM-Go — Distributed Real-time Messaging Backend" src="./docs/assets/relayim-header-light.svg" width="100%">
+  </picture>
+</p>
 
-中文 | [English](README_EN.md)
+<p align="center">
+  <a href="./README.md">中文</a> ·
+  <a href="./README_EN.md">English</a> ·
+  <a href="./docs/ARCHITECTURE.md">Architecture</a> ·
+  <a href="#快速启动">Quick Start</a> ·
+  <a href="#可观测性">Observability</a>
+</p>
 
-RelayIM-Go 是一个基于 Go 和 go-zero 构建的分布式即时通信后端，支持用户认证、好友与群聊、WebSocket 实时消息、离线同步、红包和基础可观测性。
+RelayIM-Go 是一个基于 Go 与 go-zero 构建的分布式即时通信后端，围绕多节点 WebSocket、可靠消息投递、离线恢复、幂等一致性和故障恢复构建完整 IM 核心链路。
 
-项目重点处理多节点消息路由、重复消费、离线游标一致性、异步资金结算和故障恢复，并通过 Kafka、Redis Stream、MySQL、Canal、etcd、Prometheus 与 Grafana 构建可运行、可验证的后端链路。
+Kafka 与 Redis Stream 解耦消息持久化和在线投递，MySQL 保存业务事实，Prometheus / Grafana 提供运行状态观测。
 
-## 核心亮点
+## 架构预览
 
-- **多节点实时通信：** 使用 etcd 服务发现、Redis 路由租约和双 Realtime 节点管理 WebSocket 连接。每条连接保持单 reader、单 writer，并通过有界队列、心跳和 `connectionId` 条件删除处理慢客户端与连接替换。
-- **可靠消息链路：** 消息进入 Kafka 后，由 Store 和 Route 两个独立 Consumer Group 分别完成持久化与在线路由。目标节点使用 Redis Stream Pending、ACK 和 XAUTOCLAIM 恢复未完成投递。
-- **离线同步与冷热归并：** 为每个用户、每个会话维护独立 ACK 游标，使用复合游标归并 Redis 热数据与 MySQL 完整历史，减少分页重复和遗漏。
-- **红包异步一致性：** 使用 MySQL 本地事务和 Transactional Outbox 保持扣款与业务记录一致，通过 Redis Lua、Stream、Kafka、唯一约束、失败重放和过期退款完成异步结算。
-- **可观测性与工程验证：** Prometheus 采集 10 个 Target，Grafana 自动加载两张 RelayIM Dashboard；核心链路经过 Unit Test、Contract Test、Race、Compose、E2E 和故障恢复验证。
+<p align="center">
+  <img src="./docs/assets/relayim-architecture.svg" alt="RelayIM-Go simplified architecture" width="92%">
+</p>
 
-## 项目规模
+消息进入 Kafka 后由 Store / Route 两个独立 Consumer Group 分别完成持久化与在线投递，跨节点投递通过目标节点 Redis Stream 完成。
 
-| 项目 | 数量 |
-|---|---:|
-| HTTP 路由 | 43 |
-| User RPC 方法 | 6 |
-| 数据库表 | 19 |
-| Realtime 节点 | 2 |
-| Prometheus Target | 10 |
-| Grafana Dashboard | 2 |
+[查看完整架构设计 →](docs/ARCHITECTURE.md)
 
-这些数字由契约测试、Schema 测试、Compose 配置和可观测性冒烟测试固定，不包含性能或容量推测。
+## 核心能力
+
+<table>
+<tr>
+<td width="50%" valign="top"><strong>Multi-node Realtime</strong><br>etcd discovery · Redis route lease<br>Dual Realtime nodes · connection ownership</td>
+<td width="50%" valign="top"><strong>Reliable Delivery</strong><br>Kafka Store / Route groups<br>Redis Stream · Pending · XAUTOCLAIM</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><strong>Offline Recovery</strong><br>Independent ACK cursor · stable pagination<br>Redis hot cache · MySQL history</td>
+<td width="50%" valign="top"><strong>Async Consistency</strong><br>Transactional Outbox · Redis Lua<br>Idempotent settlement · durable replay</td>
+</tr>
+</table>
+
+## 快速启动
+
+要求本机安装 Go 1.24.10、Docker Compose v2、`curl`、`jq` 和 `openssl`。
+
+```bash
+cp .env.example .env
+# 填写所有 CHANGE_ME 配置；本地注册演示可将 RELAYIM_ENVIRONMENT 设为 test
+make bootstrap
+make compose-up
+make health
+make observability-health
+make e2e
+```
+
+| 服务 | 默认地址 |
+|---|---|
+| Gateway | <http://localhost:8080> |
+| Prometheus | <http://localhost:9090> |
+| Grafana | <http://localhost:3000> |
+| MinIO Console | <http://localhost:9001> |
+| Realtime A / B | `ws://localhost:8083/ws/chat` · `ws://localhost:8087/ws/chat` |
+
+<details>
+<summary>配置与停止方式</summary>
+
+默认地址来自 `.env.example` 与 Compose 端口映射。`make compose-down` 会停止服务并保留本地数据卷；`make compose-reset` 会删除当前 RelayIM Compose 项目的本地 Volume，只应在明确需要重建数据时使用。
+
+完整环境变量说明见 [Configuration](docs/CONFIGURATION.md)，运行与恢复流程见 [Operations](docs/OPERATIONS.md)。
+
+</details>
+
+## Observability Preview
+
+<table>
+<tr>
+<td width="50%"><img src="./docs/assets/grafana-system-overview.png" alt="RelayIM System Overview Grafana dashboard"><br><sub>System Overview</sub></td>
+<td width="50%"><img src="./docs/assets/grafana-messaging-reliability.png" alt="RelayIM Messaging and Reliability Grafana dashboard"><br><sub>Messaging &amp; Reliability</sub></td>
+</tr>
+</table>
 
 ## 总体架构
 
@@ -99,6 +153,14 @@ flowchart LR
 | etcd | 提供服务注册与发现。 |
 
 完整服务依赖和数据所有权参见 [架构文档](docs/ARCHITECTURE.md)。
+
+## 核心亮点详解
+
+- **多节点实时通信：** 使用 etcd 服务发现、Redis 路由租约和双 Realtime 节点管理 WebSocket 连接。每条连接保持单 reader、单 writer，并通过有界队列、心跳和 `connectionId` 条件删除处理慢客户端与连接替换。
+- **可靠消息链路：** 消息进入 Kafka 后，由 Store 和 Route 两个独立 Consumer Group 分别完成持久化与在线路由。目标节点使用 Redis Stream Pending、ACK 和 XAUTOCLAIM 恢复未完成投递。
+- **离线同步与冷热归并：** 为每个用户、每个会话维护独立 ACK 游标，使用复合游标归并 Redis 热数据与 MySQL 完整历史，减少分页重复和遗漏。
+- **红包异步一致性：** 使用 MySQL 本地事务和 Transactional Outbox 保持扣款与业务记录一致，通过 Redis Lua、Stream、Kafka、唯一约束、失败重放和过期退款完成异步结算。
+- **可观测性与工程验证：** Prometheus 采集 10 个 Target，Grafana 自动加载两张 RelayIM Dashboard；核心链路经过 Unit Test、Contract Test、Race、Compose、E2E 和故障恢复验证。
 
 ## 核心消息链路
 
@@ -221,40 +283,7 @@ Grafana 启动时自动加载 `RelayIM / System Overview` 和 `RelayIM / Messagi
 | Offline / Canal | Pull、ACK、通知、热缓存投影和 Canal 处理状态 |
 | RedPacket | 创建、领取、结算、退款、Outbox、失败重放和 Durable DLQ |
 
-Dashboard JSON、Datasource 和 Prometheus 配置均在 `deploy/observability/` 中版本化。当前仓库未提交真实运行截图，避免用占位图代替运行证据。
-
-## 快速启动
-
-要求本机安装 Go 1.24.10、Docker Compose v2、`curl`、`jq` 和 `openssl`。
-
-```bash
-cp .env.example .env
-# 修改所有 CHANGE_ME 配置；本地注册演示可将 RELAYIM_ENVIRONMENT 设为 test
-
-make bootstrap
-make compose-up
-make health
-make observability-health
-```
-
-默认访问地址来自 `.env.example` 与 Compose 的端口映射：
-
-| 服务 | 地址 |
-|---|---|
-| Gateway | <http://localhost:8080> |
-| Prometheus | <http://localhost:9090> |
-| Grafana | <http://localhost:3000> |
-| MinIO Console | <http://localhost:9001> |
-| Realtime A | `ws://localhost:8083/ws/chat` |
-| Realtime B | `ws://localhost:8087/ws/chat` |
-
-停止并保留本地数据卷：
-
-```bash
-make compose-down
-```
-
-`make compose-reset` 会删除当前 RelayIM Compose 项目的本地 Volume，仅用于明确需要重建数据的场景，不应放入默认启动流程。
+Dashboard JSON、Datasource 和 Prometheus 配置均在 `deploy/observability/` 中版本化；上方截图来自完整 Compose 栈与 observability smoke 的真实运行结果。
 
 ## 五分钟 Demo
 
@@ -268,6 +297,10 @@ make compose-down
 8. 需要一次性自动验证完整流程时运行 `make e2e`；它使用独立 Compose 项目和端口，完成后自动清理。
 
 ## 测试与可靠性验证
+
+<p align="center">
+  <code>Unit</code> · <code>Contract</code> · <code>Race</code> · <code>E2E</code> · <code>Fault Recovery</code>
+</p>
 
 ```bash
 GOTOOLCHAIN=local go test ./...
@@ -298,6 +331,19 @@ make observability-smoke
 | 服务退出 | 停止接收新工作并执行有界关闭 | Compose 重启后从 Kafka、Stream 或 Outbox 继续 |
 
 这些行为由单元测试和完整 E2E 共同覆盖，详细运维动作见 [Operations](docs/OPERATIONS.md)。
+
+## 项目规模
+
+| 项目 | 数量 |
+|---|---:|
+| HTTP 路由 | 43 |
+| User RPC 方法 | 6 |
+| 数据库表 | 19 |
+| Realtime 节点 | 2 |
+| Prometheus Target | 10 |
+| Grafana Dashboard | 2 |
+
+这些数字由契约测试、Schema 测试、Compose 配置和可观测性冒烟测试固定，不包含性能或容量推测。
 
 ## 技术栈
 
