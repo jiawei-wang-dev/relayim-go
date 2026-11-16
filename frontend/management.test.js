@@ -25,6 +25,14 @@ test('notification selection serializes exact int64 array values without affecti
   assert.match(value,/"notificationIds":\[726913028331520155\]/);
   assert.deepEqual(parseWire(value),{notificationIds:['726913028331520155'],receiveuserIds:['726913028331520156']});
 });
+test('legacy kick keeps string session identity while operator/member IDs remain exact numbers', () => {
+  const data={sessionId:'726913028331520155',operatorId:'726913028331520156',memberIds:['726913028331520157']};
+  const body=wireBody(data,{stringSessionID:true});
+  assert.match(body,/"sessionId":"726913028331520155"/);
+  assert.match(body,/"operatorId":726913028331520156/);
+  assert.match(body,/"memberIds":\[726913028331520157\]/);
+  assert.match(wireBody(data),/"sessionId":726913028331520155/);
+});
 test('avatar relay rejects SSRF, traversal, foreign namespace and unsigned capabilities', () => {
   const endpoint=new URL('http://minio:9000'), path='/relayim/avatar/42/'+ 'a'.repeat(32)+'.png', query='?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature='+ 'b'.repeat(64);
   assert.equal(avatarTarget(endpoint.origin+path+query,endpoint,'relayim').pathname,path);

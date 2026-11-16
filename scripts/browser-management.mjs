@@ -13,10 +13,11 @@ try {
   const context=await browser.newContext({viewport:{width:1280,height:900}}),page=await context.newPage(),errors=[];
   page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(15000);
   await context.addInitScript(()=>{window.framesSent=[];window.WebSocket=class{static OPEN=1;constructor(){this.readyState=1;setTimeout(()=>this.onopen?.(),20);}send(body){window.framesSent.push(body);}close(){this.readyState=3;}};});
-  let owner='1001', blocked=false, role=0, notifications=['726913028331520155','726913028331520156','726913028331520157'];
+  let owner='1001', blocked=false, role=0, delayedProfile, delayProfile=false, notifications=['726913028331520155','726913028331520156','726913028331520157'];
   const calls=[];
   await context.route('**/api/**',async route=>{
     const request=route.request(),url=new URL(request.url()),path=url.pathname,body=request.postData()?parseWire(request.postData()):undefined;calls.push({path,body,method:request.method()});
+    if(path==='/api/user/getUserInfo' && delayProfile){delayProfile=false;await new Promise(resolve=>{delayedProfile=resolve;});await route.fulfill({status:401,json:{code:1,message:'expired previous login'}});return;}
     let data;
     if(['/api/user/loginPassword','/api/user/loginCode','/api/user/register'].includes(path)){owner=body.account.startsWith('other')?'1009':'1001';data={userId:owner,token:'fixture-'+owner,nickname:'Test'};}
     else if(path==='/api/user/sendCaptcha')data='event';
@@ -31,7 +32,10 @@ try {
     else if(path.endsWith('/friend'))data={items:[{userId:'1002',nickname:'Peer',sessionId:'2001',status:blocked?1:0}],hasMore:false};
     else if(path.startsWith('/api/group/user/'))data={items:[{sessionId:'2002',name:'Team',role,memberCount:3}],hasMore:false};
     else if(path==='/api/group/2002/members')data={items:[{userId:owner,nickname:'Me',role},{userId:'1002',nickname:'Owner',role:0},{userId:'1003',nickname:'Member',role:2}],hasMore:false};
-    else if(path==='/api/group/kick')data={successIds:body.memberIds,failedIds:[]};
+    else if(path==='/api/group/kick'){
+      assert.match(request.postData(),/"sessionId":"2002"/);assert.match(request.postData(),/"memberIds":\[1003\]/);
+      data={successIds:body.memberIds.map(String)};
+    }
     else if(path==='/api/offline/sessions')data={items:[{SessionID:'2001',lastReadMessageId:'120',lastReadMessageCreatedTime:'2026-11-17',unreadMessageCount:0}],hasMore:false,nextSessionId:'0'};
     else if(path==='/api/offline/historical/messages')data=[];
     else if(path==='/api/offline/messages')data={messages:[],lastAckMessageId:'0'};
@@ -43,7 +47,7 @@ try {
     if(mode!=='code')await page.locator('#credentials [name=password]').fill('Relay1234');
     if(mode==='register'){await page.locator('#credentials [name=confirmPassword]').fill('Relay1234');await page.locator('[name=nickname]').fill('Test');}
     if(mode!=='password')await page.locator('[name=code]').fill('123456');
-    await page.locator('#sign-in').click();await page.getByRole('button',{name:/Team/}).waitFor();
+    await page.locator('#sign-in').click();await page.getByRole('button',{name:/Team/}).waitFor();await page.waitForFunction(()=>document.querySelector('#connection').textContent==='实时连接');
   }
   async function logout(){await page.locator('#account').click();await page.locator('#account-sign-out').click();await page.waitForFunction(()=>document.querySelector('#connection').textContent==='演示模式');}
   await page.goto(origin);await login();await page.getByRole('button',{name:/Peer/}).click();
@@ -73,16 +77,27 @@ try {
   console.log('PASS notification single/batch/all read exact int64 IDs and independent chat/sync state');
   await page.locator('#social-open').click();await page.getByRole('button',{name:'查看资料',exact:true}).click();await page.getByText('签名：Profile card',{exact:true}).waitFor();
   page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'拉黑好友',exact:true}).click();await page.getByRole('button',{name:'解除拉黑',exact:true}).waitFor();
+  assert.equal(await page.locator('#send').isDisabled(),true);
   page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'解除拉黑',exact:true}).click();await page.getByRole('button',{name:'拉黑好友',exact:true}).waitFor();await page.locator('#social [data-close]').click();
+  assert.equal(await page.locator('#send').isEnabled(),true);
   await page.getByRole('button',{name:/Team/}).click();await page.locator('#members').click();await page.getByText('Team · 3 位成员',{exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'移出群聊',exact:true}).count(),1);assert.equal(await page.getByRole('button',{name:'退出群聊',exact:true}).isDisabled(),true);await page.locator('#social [data-close]').click();
+  await page.locator('#members').click();await page.getByText('Team · 3 位成员',{exact:true}).waitFor();page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'移出群聊',exact:true}).click();await page.getByText('成员已移出',{exact:true}).waitFor();await page.locator('#social [data-close]').click();
   role=2;await page.locator('#members').click();await page.getByText('Team · 3 位成员',{exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'移出群聊',exact:true}).count(),0);await page.locator('#social [data-close]').click();
   console.log('PASS relationship profile, block/unblock and group role-gated controls');
   await logout();await login('other@example.com','code');
-  const other=await page.evaluate(async()=>{const {messageStore}=await import('/storage.js');return messageStore.preferences('1009');});assert.deepEqual(other,[]);assert.ok(calls.some(call=>call.path==='/api/user/loginCode'));await logout();
+  const other=await page.evaluate(async()=>{const {messageStore}=await import('/storage.js');return messageStore.preferences('1009');});assert.deepEqual(other,[]);assert.ok(calls.some(call=>call.path==='/api/user/loginCode'));
+  delayProfile=true;const requested=page.waitForRequest(request=>request.url().endsWith('/api/user/getUserInfo'));await page.locator('#account').click();await requested;
+  // Keep the previous profile request outstanding across logout/login. A late
+  // 401 for its token must not expire the new authenticated account.
+  await page.locator('#account-sign-out').click();await page.waitForFunction(()=>document.querySelector('#connection').textContent==='演示模式');
   await login('test@example.com','register');assert.ok(calls.some(call=>call.path==='/api/user/register'));
+  assert.equal(typeof delayedProfile,'function');delayedProfile();await page.waitForTimeout(150);assert.equal(await page.locator('#connection').textContent(),'实时连接');
   await page.locator('#account').click();await page.getByText('简介：My profile',{exact:true}).waitFor();
+  await page.setViewportSize({width:390,height:844});
+  const bounds=await page.locator('#account-center').evaluate(el=>({width:el.clientWidth,content:el.scrollWidth,right:el.getBoundingClientRect().right,viewport:innerWidth}));
+  assert.ok(bounds.content<=bounds.width && bounds.right<=bounds.viewport,'mobile account fields overflow their dialog');
   await page.locator('[name=oldPassword]').fill('Relay1234');await page.locator('[name=newPassword]').fill('Relay5678');await page.locator('#password-form [name=confirmPassword]').fill('Relay5678');await page.locator('#password-form button').click();
   await page.getByText('密码已修改，原登录已失效，请使用新密码登录',{exact:true}).waitFor();assert.equal(await page.locator('#login').evaluate(el=>el.open),true);
   assert.deepEqual(errors,[]);
-  console.log('PASS account registration/code login/profile/password invalidation and account-scoped preferences');
+  console.log('PASS account registration/code login/profile/password invalidation, stale-login isolation and mobile layout');
 } finally { await browser?.close();if(server.exitCode===null){const stopped=once(server,'exit');server.kill();await stopped;} }

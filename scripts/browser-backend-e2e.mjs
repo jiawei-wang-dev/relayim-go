@@ -258,6 +258,8 @@ try{
       connection:document.querySelector('#connection')?.textContent,
       notice:document.querySelector('#notice')?.textContent,
       loginError:document.querySelector('#login-error')?.textContent,
+      socialNotice:document.querySelector('#social-notice')?.textContent,
+      accountNotice:document.querySelector('#account-notice')?.textContent,
       messages:[...document.querySelectorAll('#messages article')].map(el=>el.textContent),
       readingTrace:window.__readingTrace,connections:window.__connections,
       sent:window.__sent,received:window.__received,

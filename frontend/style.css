@@ -182,7 +182,8 @@ dialog{width:min(390px,calc(100% - 30px));background:var(--panel);border:1px sol
 .chat-head > div:nth-of-type(2) { flex:1; }
 @media(max-width:690px){ .social-row { flex-wrap:wrap; } .chat-actions { gap:4px; flex-shrink:0; } }
 .toolbar { display:flex; gap:8px; flex-wrap:wrap; }
-dialog select, dialog input:not([type=checkbox]) { max-width:100%; }
+dialog label { min-width:0; }
+dialog select, dialog input:not([type=checkbox]) { width:100%; min-width:0; max-width:100%; }
 #account-center form { margin-block:24px; }
 #conversation-options label { display:flex; align-items:center; gap:12px; margin:16px 0; }
 #conversation-options input { width:auto; }

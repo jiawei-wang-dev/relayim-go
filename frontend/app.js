@@ -151,14 +151,14 @@ function render(bottom = false) {
   renderedThread=active;
   renderList();
   $('chat-title').textContent = active?.name || '选择会话';
-  $('chat-subtitle').textContent = active ? (active.kind ? (active.members ? `群聊 · ${active.members} 位成员` : '群聊') : '私聊') : '';
+  $('chat-subtitle').textContent = active ? (active.kind ? (active.members ? `群聊 · ${active.members} 位成员` : '群聊') : active.blocked ? '私聊 · 已拉黑，请在通讯录解除拉黑后发送' : '私聊') : '';
   $('chat-avatar').hidden = !active;
   if (active) avatar($('chat-avatar'), active.name, active.color);
   $('demo-tools').hidden = Boolean(account);
   $('demo-offline').textContent = demoOffline ? '恢复连接并拉补' : '模拟离线';
   $('demo-read').disabled = demoOffline || !active?.messages.some((m) => m.mine && m.status === '已送达');
   $('draft').disabled = !active;
-  $('send').disabled = !active || active.committing || (account ? socket?.readyState !== WebSocket.OPEN || active.kind !== 1 && !active.peer : demoOffline);
+  $('send').disabled = !active || active.committing || (account ? socket?.readyState !== WebSocket.OPEN || active.kind !== 1 && (!active.peer || active.blocked) : demoOffline);
   $('social-open').disabled = $('pending-open').disabled = !account;
   $('notifications-open').disabled = !account;
   $('conversation-manage').hidden = !account || !active;
@@ -227,7 +227,8 @@ async function api(path, data, token = account?.token, method) {
   const headers = {};
   if (token) headers.Authorization = 'Bearer ' + token;
   if (data !== undefined) headers['Content-Type'] = 'application/json';
-  const res = await fetch(path, { method: method || (data === undefined ? 'GET' : 'POST'), headers, body: data === undefined ? undefined : wireBody(data) });
+  // Legacy kick contract uses a string sessionId, unlike message/invite/exit.
+  const res = await fetch(path, { method: method || (data === undefined ? 'GET' : 'POST'), headers, body: data === undefined ? undefined : wireBody(data, {stringSessionID:path==='/api/group/kick'}) });
   const result = parseWire(await res.text());
   if (!res.ok || result.code !== 0) {
     if (res.status === 401 && token && account?.token === token) expireAccount();
@@ -256,7 +257,7 @@ async function sync() {
   const [friends, groups, offline] = results.map((r) => r.value || []);
   for (const f of friends) {
     const t = addThread(id(f.sessionId), {});
-    if (t) Object.assign(t, { name: f.nickname || id(f.userId), peer: id(f.userId), kind: 0 });
+    if (t) Object.assign(t, { name: f.nickname || id(f.userId), peer: id(f.userId), kind: 0, blocked:Number(f.status)===1 });
   }
   for (const g of groups) {
     const t = addThread(id(g.sessionId), {});
@@ -842,7 +843,7 @@ async function showPending(){
 $('pending-open').onclick=()=>showPending().catch(error=>{$('notice').textContent=error.message;});
 $('pending-close').onclick=()=>$('pending').close();
 const social=socialPanel({api,pages,account:()=>account,refresh:sync,active:()=>active,changed:()=>render(),
-  openChat:item=>{const t=addThread(id(item.sessionId),{});Object.assign(t,{name:item.nickname || item.name || '群聊',kind:item.kind ?? 0,peer:id(item.userId),members:item.memberCount});select(t);},
+  openChat:item=>{const t=addThread(id(item.sessionId),{});Object.assign(t,{name:item.nickname || item.name || '群聊',kind:item.kind ?? 0,peer:id(item.userId),members:item.memberCount,blocked:Number(item.status)===1});select(t);},
   leave:t=>{threads.delete(t.key);if(active===t){active=undefined;workspace.classList.remove('open');$('draft').value='';}render();},
 });
 const accounts=accountCenter({api,account:()=>account,expired:expireAccount,changed:()=>render()});

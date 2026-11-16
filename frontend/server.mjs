@@ -55,7 +55,7 @@ const server = http.createServer(async (req, res) => {
       let bytes=0; reply.on('data',chunk=>{bytes+=chunk.length;if(bytes>5*1024*1024){reply.destroy();res.destroy();}});reply.on('error',()=>res.destroy());reply.pipe(res);
     });
     upstream.on('timeout',()=>upstream.destroy()); upstream.on('error',()=>{if(res.headersSent)res.destroy();else res.writeHead(502).end();});
-    res.on('close',()=>upstream.destroy()); req.pipe(upstream); return;
+    res.on('close',()=>upstream.destroy()); req.on('aborted',()=>upstream.destroy()); req.on('error',()=>upstream.destroy()); req.pipe(upstream); return;
   }
   if (url.pathname.startsWith('/api/')) {
     const target = new URL(url.pathname + url.search, gateway);
