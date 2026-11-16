@@ -27,12 +27,16 @@ async function signIn(page,origin,email){
 async function makePage(origin,email){
   const context=await browser.newContext({viewport:{width:1280,height:900}});contexts.push(context);
   await context.addInitScript(()=>{
-    const Native=window.WebSocket;window.__sent=[];window.__received=[];window.__connections=0;
+    const Native=window.WebSocket;window.__sent=[];window.__received=[];window.__connections=0;window.__sentByContent=new Map();
     const decode=payload=>JSON.parse(payload.replace(/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g, token=>/^-?\d{16,}$/.test(token)?'"'+token+'"':token));
     window.WebSocket=new Proxy(Native,{construct(Target,args){
       const socket=Reflect.construct(Target,args);window.__live=socket;window.__connections++;
       const send=socket.send.bind(socket);
-      socket.send=payload=>{try{const frame=decode(payload);window.__sent.push({type:frame.type,clientMessageId:frame.clientMessageId,messageId:frame.messageId,sessionId:frame.sessionId});}catch{}send(payload);};
+      socket.send=payload=>{
+        let frame;try{frame=decode(payload);window.__sent.push({type:frame.type,clientMessageId:frame.clientMessageId,messageId:frame.messageId,sessionId:frame.sessionId});}catch{}
+        send(payload);
+        if(frame?.type===1 && typeof frame.content==='string')window.__sentByContent.set(frame.content,{clientMessageId:frame.clientMessageId,sessionId:frame.sessionId});
+      };
       socket.addEventListener('message',({data})=>{try{const frame=JSON.parse(data);window.__received.push({type:frame.type,success:frame.success,code:frame.code,clientMessageId:frame.clientMessageId,messageId:frame.messageId ?? frame.payload?.messageId,sessionId:frame.sessionId ?? frame.payload?.sessionId});}catch{}});
       return socket;
     }});
@@ -59,7 +63,10 @@ async function conversation(user,name){
 async function send(page,text){
   await page.bringToFront();
   await page.locator('#draft').fill(text);await page.locator('#send:enabled').click();
-  const row=page.locator('#messages article').filter({hasText:text});await row.waitFor();return row;
+  const row=page.locator('#messages article').filter({hasText:text});await row.waitFor();
+  // The optimistic bubble precedes IndexedDB commit and socket.send. Wait for
+  // this exact intent, never read the previous message's "last sent" identity.
+  await page.waitForFunction(content=>window.__sentByContent.has(content),text);return row;
 }
 
 try{
@@ -106,7 +113,7 @@ try{
   await b.page.waitForFunction(()=>{const el=document.querySelector('.transcript');return el.scrollHeight-el.clientHeight-el.scrollTop>100;});
   await a.page.evaluate(async()=>{const {messageStore}=await import('/storage.js');const original=messageStore.confirmOutgoing;let gate=true;messageStore.confirmOutgoing=async(...args)=>{const row=(await messageStore.outgoing(args[0])).find(row=>row.clientMessageId===args[1] && row.content.startsWith('delayed-real-SendAck-'));if(gate && row){gate=false;await new Promise(resolve=>window.__releaseAck=resolve);}return original(...args);};});
   const delayed='delayed-real-SendAck-'+Date.now();const delayedRow=await send(a.page,delayed);
-  const delayedID=await a.page.evaluate(()=>window.__sent.filter(frame=>frame.type===1).at(-1).clientMessageId);
+  const delayedID=await a.page.evaluate(content=>window.__sentByContent.get(content).clientMessageId,delayed);
   await a.page.waitForFunction(clientID=>{const ack=window.__received.find(frame=>frame.type==='ack'&&frame.clientMessageId===clientID);return typeof window.__releaseAck==='function' && ack && window.__received.some(frame=>frame.type==='delivery_ack'&&frame.messageId===ack.messageId);},delayedID);
   const delayedMessageID=await a.page.evaluate(clientID=>window.__received.find(frame=>frame.type==='ack' && frame.clientMessageId===clientID).messageId,delayedID);
   assert.equal(await b.page.evaluate(messageID=>window.__sent.some(frame=>frame.type==='read_ack' && frame.messageId===messageID),delayedMessageID),false);
@@ -155,7 +162,7 @@ try{
   const groupText='real-group-read-'+Date.now(), groupRow=await send(a.page,groupText);
   await groupRow.locator('[aria-label="已发送"]').waitFor();
   const groupMessageID=await groupRow.getAttribute('data-message-id');
-  const groupSessionID=await a.page.evaluate(()=>window.__sent.filter(frame=>frame.type===1).at(-1).sessionId);
+  const groupSessionID=await a.page.evaluate(content=>window.__sentByContent.get(content).sessionId,groupText);
   await conversation(b,'RelayIM 群聊');await b.page.bringToFront();
   await b.page.locator('#messages article').filter({hasText:groupText}).waitFor();
   await b.page.waitForFunction(messageID=>window.__received.some(frame=>frame.type==='read_ack_result' && frame.success && frame.messageId===messageID),groupMessageID);
