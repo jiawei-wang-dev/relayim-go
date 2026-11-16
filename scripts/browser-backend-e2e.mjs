@@ -88,7 +88,9 @@ try{
 
   // Independent headless contexts may each report focus. Keep B away from the
   // new row explicitly so a legitimate ReadAck cannot supersede DeliverAck.
+  await b.page.setViewportSize({width:1280,height:600});
   await b.page.locator('.transcript').evaluate(el=>{el.scrollTop=0;});
+  await b.page.waitForFunction(()=>{const el=document.querySelector('.transcript');return el.scrollHeight-el.clientHeight-el.scrollTop>100;});
   await a.page.evaluate(async()=>{const {messageStore}=await import('/storage.js');const original=messageStore.confirmOutgoing;let gate=true;messageStore.confirmOutgoing=async(...args)=>{const row=(await messageStore.outgoing(args[0])).find(row=>row.clientMessageId===args[1] && row.content.startsWith('delayed-real-SendAck-'));if(gate && row){gate=false;await new Promise(resolve=>window.__releaseAck=resolve);}return original(...args);};});
   const delayed='delayed-real-SendAck-'+Date.now();const delayedRow=await send(a.page,delayed);
   const delayedID=await a.page.evaluate(()=>window.__sent.filter(frame=>frame.type===1).at(-1).clientMessageId);
