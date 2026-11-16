@@ -4,6 +4,14 @@ export function parseWire(json) {
     /^-?\d{16,}$/.test(token) ? '"' + token + '"' : token));
 }
 
+export function apiData(text, { ok, status }) {
+  let result;
+  try { result = parseWire(text); }
+  catch { throw new Error(ok ? '服务端返回了无效响应' : '请求失败（HTTP ' + status + '）'); }
+  if (!ok || result?.code !== 0) throw new Error(result?.message || '请求失败');
+  return result.data;
+}
+
 export function wireBody(data, { stringSessionID = false } = {}) {
   return JSON.stringify(data)
     .replace(/("(?:sessionId|receiverId|messageId|beforeMessageId|lastAckMessageId|userId|creatorId|inviterId|operatorId)"\s*:\s*)"(\d+)"/g,

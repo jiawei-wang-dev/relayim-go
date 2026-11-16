@@ -1,4 +1,4 @@
-import { parseWire, wireBody } from './wire.js';
+import { parseWire, wireBody, apiData } from './wire.js';
 import { comparePosition, advancePosition, applyReadCursor, latestVisibleIncoming, persistAndAcknowledge, restoreOwnRead, updateUnread } from './message-state.js';
 import { messageStore } from './storage.js';
 import { ReceiptQueue } from './receipt-queue.js';
@@ -229,12 +229,8 @@ async function api(path, data, token = account?.token, method) {
   if (data !== undefined) headers['Content-Type'] = 'application/json';
   // Legacy kick contract uses a string sessionId, unlike message/invite/exit.
   const res = await fetch(path, { method: method || (data === undefined ? 'GET' : 'POST'), headers, body: data === undefined ? undefined : wireBody(data, {stringSessionID:path==='/api/group/kick'}) });
-  const result = parseWire(await res.text());
-  if (!res.ok || result.code !== 0) {
-    if (res.status === 401 && token && account?.token === token) expireAccount();
-    throw new Error(result.message || '请求失败');
-  }
-  return result.data;
+  if (res.status === 401 && token && account?.token === token) expireAccount();
+  return apiData(await res.text(), res);
 }
 async function pages(path, token) {
   const result = [];

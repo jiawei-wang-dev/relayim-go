@@ -428,10 +428,8 @@ type UserRegisterRequest struct {
 }
 
 type UserUpdateRequest struct {
-	Account         string `json:"account"`
-	Password        string `json:"password"`
-	ConfirmPassword string `json:"confirmPassword"`
-	Code            string `json:"code"`
+	Password        string `json:"password,optional"`
+	ConfirmPassword string `json:"confirmPassword,optional"`
 	OldPassword     string `json:"oldPassword,optional"`
 	NewPassword     string `json:"newPassword,optional"`
 }

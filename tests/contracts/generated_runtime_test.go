@@ -72,6 +72,49 @@ func TestGeneratedRoutesUseRuntimeLogicAdapter(t *testing.T) {
 	}
 }
 
+func TestAccountAndManagementBodiesReachGeneratedRuntimeUnchanged(t *testing.T) {
+	// Exercise the generated parser, not a permissive fake HTTP API. The
+	// authenticated runtime owns identity and validates the password pair.
+	for _, scope := range []httpgen.Scope{httpgen.ScopeGateway, httpgen.ScopeUser} {
+		for _, test := range []struct{ path, body string }{
+			{"/api/user/updatePassword", `{"oldPassword":"Relay1234","newPassword":"Relay5678"}`},
+			{"/api/user/updatePassword", `{"password":"Relay1234","confirmPassword":"Relay5678"}`},
+			{"/api/user/update/avatar", `{"uri":"http://localhost:9000/relayim/avatar/42/owned.png"}`},
+			{"/api/group/kick", `{"sessionId":"726913028331520155","operatorId":726913028331520156,"memberIds":[726913028331520157]}`},
+		} {
+			t.Run(string(scope)+test.path+test.body[:12], func(t *testing.T) {
+				called := false
+				adapter := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					called = true
+					var body bytes.Buffer
+					if _, err := body.ReadFrom(r.Body); err != nil {
+						t.Fatal(err)
+					}
+					if body.String() != test.body {
+						t.Fatalf("body was changed: %s", body.String())
+					}
+					w.WriteHeader(http.StatusNoContent)
+				})
+				for _, route := range httpgen.Routes(scope, adapter) {
+					if route.Method != http.MethodPost || route.Path != test.path {
+						continue
+					}
+					req := httptest.NewRequest(http.MethodPost, test.path, strings.NewReader(test.body))
+					req.Header.Set("Content-Type", "application/json")
+					res := httptest.NewRecorder()
+					route.Handler(res, req)
+					if !called || res.Code != http.StatusNoContent {
+						t.Fatalf("generated parser rejected runtime body: status=%d body=%s", res.Code, res.Body.String())
+					}
+				}
+				if !called {
+					t.Fatal("generated route missing")
+				}
+			})
+		}
+	}
+}
+
 func TestGeneratedOfflinePullAcceptsStoredCursorDefaults(t *testing.T) {
 	called := false
 	adapter := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

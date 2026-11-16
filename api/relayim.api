@@ -62,10 +62,10 @@ type UserInfoResponse {
 }
 
 type UserUpdateRequest {
-	Account         string `json:"account"`
-	Password        string `json:"password"`
-	ConfirmPassword string `json:"confirmPassword"`
-	Code            string `json:"code"`
+	// Runtime accepts either the modern pair or this legacy pair. Credentials
+	// and password policy are validated by User Service after authentication.
+	Password        string `json:"password,optional"`
+	ConfirmPassword string `json:"confirmPassword,optional"`
 	OldPassword     string `json:"oldPassword,optional"`
 	NewPassword     string `json:"newPassword,optional"`
 }

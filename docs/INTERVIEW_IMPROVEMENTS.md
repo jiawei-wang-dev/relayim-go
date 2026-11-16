@@ -19,15 +19,17 @@
 
 ### 验证入口与本轮记录
 
-- `node --test frontend/*.test.js`：新增偏好筛选/稳定置顶/不改 cursor、三种认证意图、通知精确 int64、kick 特殊 wire 合同、头像 relay SSRF/命名空间拒绝；共 21 项。
+- `node --test frontend/*.test.js`：新增偏好筛选/稳定置顶/不改 cursor、三种认证意图、通知精确 int64、kick 特殊 wire 合同、非 JSON 拒绝响应、头像 relay SSRF/命名空间拒绝；共 22 项。
 - `scripts/browser-management.mjs`：真实 IDB 升级/刷新、账号隔离、隐藏恢复、草稿/outbox 保留、通知三种已读、资料/拉黑/角色控制、注册/验证码/改密失效；HTTP/WS 为固定响应，不能作为真实服务证据。
 - `scripts/browser-backend-e2e.mjs`：扩展现有真实链路，使用容器私有 FileSender 实际投递验证码，不 mock 验证接口；验证私有头像上传预览、改密和重新登录、通知导航/已读、偏好恢复、拉黑/解封及群主移出成员；既有回执/离线/故障回归不移除。
-- Go 新增自有头像签名范围/跨用户拒绝/非法 URI、资料预览与历史头像兼容；MySQL 无 schema 改动，HTTP 合同仅增加可选 `avatarPreviewUrl`。
-- 本地 Go 全量、vet、race、21 项 Node 和原有 7 组浏览器检查已通过；新增 4 组管理浏览器检查通过，并补充手机宽度无横向溢出、旧账号迟到 401 不使新账号失效、拉黑后禁用新消息发送等断言。Go 全量/vet/race 还在不含其他会话路由改动的干净 worktree 独立通过。真实后端及最终提交的 CI 结果在完成后按实际 SHA 补记，不提前声称通过。
+- Go 新增自有头像签名范围/跨用户拒绝/非法 URI、资料预览与历史头像兼容；MySQL 无 schema 改动，HTTP 增加可选 `avatarPreviewUrl`，并对齐头像/改密的既有 runtime 合同。
+- 本地 Go 全量、vet、race、22 项 Node 和原有 7 组浏览器检查已通过；新增 4 组管理浏览器检查通过，并补充手机宽度无横向溢出、旧账号迟到 401 不使新账号失效、拉黑后禁用新消息发送等断言。Go 全量/vet/race 还在不含其他会话路由改动的干净 worktree 独立通过。真实后端及最终提交的 CI 结果在完成后按实际 SHA 补记，不提前声称通过。
 
 首轮真实集成暴露了有价值的合同差异：已有 `/api/group/kick` 要求字符串 `sessionId`，消息/邀请/退群则用数字。通用 wire 序列化错误转换导致群主移出请求失败；不能通过改老接口迁就前端，而是在该路径保留字符串，operator/member ID 仍精确数字序列化。原 mock 能接受任意类型，没有发现此问题；现补严格原始 wire 断言和真实后端移出成员流程。首轮 CI 的 Go、浏览器、MySQL 通过，但集成失败，不能记录为“全绿”。
 
 第二轮已通过真实群主移出，随后发现头像 runtime handler 严格仅接受 `uri`，旧生成 DTO 中的 `userId` 提示与实际实现不同；客户端去掉多余身份字段，源合同和生成 DTO 同步为既有 runtime 契约，仍完全由认证上下文确定用户。不放宽解析器来容忍前端多传字段，并新增真实 Chromium 上传/保存/短时预览与严格请求字段断言。另补默认密码登录只展示当前模式字段的回归。失败记录保留，完整验收以之后实际通过的 SHA 为准。
+
+第三轮真实头像上传、刷新后私有预览和验证码登录均已执行成功，改密时暴露生成层与业务层合同冲突：生成层仍必填 `account/code/password/confirmPassword`，runtime 只接受新旧两种密码字段对。移除 runtime 不接受的 account/code，将两种密码对交由原业务校验，保留旧密码对兼容，不改变身份/密码强度/撤销会话规则。新增 `TestAccountAndManagementBodiesReachGeneratedRuntimeUnchanged`，在 Gateway/User 两种 Scope 验证新旧改密、头像、踢人请求经过真实生成解析器后原字节到达 runtime；非 JSON 拒绝响应也不再显示解析器异常或原始响应正文。
 
 
 ## 五项正确性修复与浏览器使用闭环

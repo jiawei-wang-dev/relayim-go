@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { visibleThreads } from './preferences.js';
 import { authRequest } from './account-center.js';
 import { avatarTarget } from './avatar-proxy.mjs';
-import { wireBody, parseWire } from './wire.js';
+import { wireBody, parseWire, apiData } from './wire.js';
 
 test('local presentation preferences never modify chat facts; hidden is recoverable and pins stable', () => {
   const rows = [{key:'1',name:'Alpha',kind:0,unread:0,time:'2026-11-17',confirmedRead:{messageId:'120'}}, {key:'2',name:'Beta',kind:1,unread:3,time:'2026-11-18'}, {key:'3',name:'Hidden',kind:0,unread:1}];
@@ -32,6 +32,12 @@ test('legacy kick keeps string session identity while operator/member IDs remain
   assert.match(body,/"operatorId":726913028331520156/);
   assert.match(body,/"memberIds":\[726913028331520157\]/);
   assert.match(wireBody(data),/"sessionId":726913028331520155/);
+});
+test('API envelopes retain exact IDs and non-JSON failures do not expose parser errors or response bodies', () => {
+  assert.deepEqual(apiData('{"code":0,"data":{"userId":726913028331520155}}',{ok:true,status:200}),{userId:'726913028331520155'});
+  assert.throws(()=>apiData('field "account" is not set',{ok:false,status:400}),/^Error: 请求失败（HTTP 400）$/);
+  assert.throws(()=>apiData('<html>unavailable</html>',{ok:true,status:200}),/无效响应/);
+  assert.throws(()=>apiData('{"code":1,"message":"密码不正确"}',{ok:false,status:401}),/密码不正确/);
 });
 test('avatar relay rejects SSRF, traversal, foreign namespace and unsigned capabilities', () => {
   const endpoint=new URL('http://minio:9000'), path='/relayim/avatar/42/'+ 'a'.repeat(32)+'.png', query='?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature='+ 'b'.repeat(64);

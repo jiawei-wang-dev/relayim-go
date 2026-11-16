@@ -132,6 +132,21 @@ func TestUserInfoOwnAvatarPreviewAndLegacyFallback(t *testing.T) {
 	}
 }
 
+func TestPasswordPairValidationRemainsInAuthenticatedService(t *testing.T) {
+	f := newFixture(t)
+	user := registerUser(t, f, "password-pair@example.com")
+	for _, old := range []string{"", "wrong-password"} {
+		if err := f.service.UpdatePassword(context.Background(), user.UserID, old, "Relay5678"); !appcommon.IsCode(err, appcommon.InvalidCredential) {
+			t.Fatalf("invalid old credential accepted: %v", err)
+		}
+	}
+	for _, next := range []string{"", "short", "Relay1234"} {
+		if err := f.service.UpdatePassword(context.Background(), user.UserID, "Relay1234", next); !appcommon.IsCode(err, appcommon.InvalidParameter) {
+			t.Fatalf("invalid new password accepted: %v", err)
+		}
+	}
+}
+
 type fixture struct {
 	service  *Service
 	repo     *fakeRepository
