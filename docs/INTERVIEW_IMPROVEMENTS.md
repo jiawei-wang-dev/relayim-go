@@ -35,9 +35,19 @@ SendAck 也不保证重连首次 Pull 时 Store 已完成：Route 可能已将�
 
 E2E 冷启动仍执行完整 MySQL 初始化（含时区表），只在测试 override 中设 3 分钟启动宽限、10 秒探针超时和 30 次失败预算；不修改生产配置，不省略初始化。群聊浏览器场景另检查真实消息的本人 `read_ack_result` 成功、没有群 `deliver_ack`，发送方也不接收群 `read_ack` 广播。
 
+隔离 CI 还校正了联合测试自身的阶段与身份关联：气泡是乐观渲染，早于本地事务提交和 `socket.send`；立即取“最后一条已发帧”会取到上一条消息的 client ID，进而检查错消息。测试改为按本次内容关联实际发送的 client ID，等待真实发送、存储钩子就绪及同一消息的真实回执再释放。独立 headless context 不保证互斥焦点，历史阅读前提还应根据实际滚动距离判断，而非仅设 `scrollTop=0`；接收者未读断言和精确“已送达”断言均保留。失败诊断记录滚动写入栈与 ReadAck 入队时的视口，不记录令牌。测试同步依据明确阶段与消息身份，不依赖机器速度或不同浏览器的焦点假设。
+
 本轮新增真实 MySQL 测试覆盖 105 个摘要、NULL 阅读位置、长本人消息前缀、复合排序、非成员拒绝和只读接口无游标副作用。本地 `go test ./...`、`go vet ./...`、`go test -race ./...`、16 项 Node 测试、7 项 Chromium/IndexedDB 场景、真实 MySQL 8.0.45 race 均已通过。共享 Docker 多栈环境的完整 Compose 多次遇到冷启动/登录超时，不能记为通过；完整联合 E2E 通过隔离的 GitHub CI 验收，交付前必须按最终提交 SHA 单独确认，不能用上一提交的绿灯代替。
 
 全量复跑还暴露 `TestHandshakeAuthOriginAndRevocation` 的测试同步错误：客户端收到 Upgrade 响应不代表服务端已执行后续路由注册。测试增加注册尝试完成信号后再检查原有“先本地、后 Redis”断言；未改变生产顺序、未跳过测试，`-race -count=100` 重复验证通过。DDL/迁移故障测试使用专用 MySQL 实例，不能与持续运行的业务 E2E 共用实例进行破坏性 schema 演练。
+
+### 本轮验收记录（2026-11-17）
+
+功能与测试候选提交 `64179b12bf9a22286119f4d242c5ba8df2898418` 的 [GitHub CI](https://github.com/jiawei-wang-dev/relayim-go/actions/runs/43891974678) 四项全部通过：Go（含 vet、race、16 项 Node）、真实 MySQL、Chromium 细粒度回归、完整 Compose 集成。集成首轮在官方 Go Proxy 下载阶段遇到 HTTP/2 错误，尚未进入测试；同一 SHA 重跑完整失败 job 后通过，没有跳过断言或关闭 TLS。
+
+集成日志包含八项真实浏览器 PASS：好友申请与跨节点回执、历史阅读锚点、延迟 SendAck 的 DeliverAck、草稿与已读刷新恢复、Offline 持久同步、群消息的本人 Read Cursor/无群 DeliverAck/无已读 Fan-out、建群邀请退群、永久拒绝不重放及取消。随后原有协议、真实 Kafka 毒消息隔离、Redis 空页 Pending 回收、冻结模块兼容、Kafka/Redis/MySQL 故障恢复、重启与监控检查全部完成，最终输出 `full-system e2e passed`。
+
+另外从不含其他会话未提交路由改动的干净 worktree 独立运行 Go 全量、vet、race、16 项 Node 与 7 项浏览器检查，均通过。MySQL 无新增 migration；IndexedDB 自动升级 v4。以上链接对应已验证候选 SHA；文档提交同步到 main 后，其最终 CI 仍按最新 SHA 独立核对。
 
 ## 红包冻结后的 IM 优化
 

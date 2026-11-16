@@ -203,7 +203,7 @@ remain historical; the request-ID collision/intent findings from the latest
 review are deferred, not claimed fixed. See the scope and interview evidence in
 [INTERVIEW_IMPROVEMENTS.md](INTERVIEW_IMPROVEMENTS.md#红包冻结后的-im-优化).
 
-| ID | Finding | Current working-tree correction |
+| ID | Finding | Implemented correction |
 |---|---|---|
 | KI-054 | Sub-millisecond Kafka time versus MySQL DATETIME(3) produces false duplicate conflicts. | Canonical UTC millisecond event time; explicit Store precision; compatible legacy replay; real MySQL regression. |
 | KI-055 | Own Read Cursor and unread badges disappear after refresh. | Authenticated summary includes own cursor and separate reading unread count; browser restores independently of Offline ACK. |
@@ -222,7 +222,7 @@ outside this bounded change.
 
 ## Resolution rules
 
-Current follow-up scope (RedPacket remains frozen): KI-058 rejects invalid
+Validated follow-up scope (RedPacket remains frozen): KI-058 rejects invalid
 client/storage message types and classifies permanent SQL data failures;
 KI-059 preserves reading anchors instead of forcing scroll/ReadAck; KI-060
 orders asynchronous frame handling and retains unmatched receipts; KI-061
@@ -230,6 +230,10 @@ persists terminal outgoing failures with explicit retry/cancel management;
 KI-062 follows XAUTOCLAIM cursors across empty pages with a bounded scan.
 Additional work: existing social APIs in the client, account-scoped drafts,
 unread navigation, additive summary pagination and real browser/backend E2E.
+KI-058 through KI-062 are committed and verified by all four jobs for candidate
+`64179b12bf9a22286119f4d242c5ba8df2898418` in
+[CI run 43891974678](https://github.com/jiawei-wang-dev/relayim-go/actions/runs/43891974678),
+including the real browser/backend scenarios and complete fault-recovery suite.
 
 1. A row is closed only when its fix and regression test are committed.
 2. Critical money, message-loss, or identity issues take precedence over minimal code change.
