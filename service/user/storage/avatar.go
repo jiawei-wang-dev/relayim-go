@@ -62,6 +62,10 @@ type Presigner interface {
 	PresignPut(context.Context, string, string, time.Duration) (string, error)
 	Ping(context.Context) error
 }
+
+type readPresigner interface {
+	PresignGet(context.Context, string, string, time.Duration) (string, error)
+}
 type Target struct {
 	UploadURL   string `json:"uploadUrl"`
 	DownloadURL string `json:"downloadUrl"`
@@ -137,6 +141,26 @@ func (s *Service) ValidateAvatarURI(userID int64, raw string) (string, error) {
 	return parsed.String(), nil
 }
 
+// PreviewURL grants short-lived access to this user's own private avatar only.
+// The persistent URI remains unchanged; neither bucket ACL nor object ownership
+// is relaxed to support browser previews.
+func (s *Service) PreviewURL(ctx context.Context, userID int64, raw string) (string, error) {
+	if raw == "" {
+		return "", nil
+	}
+	validated, err := s.ValidateAvatarURI(userID, raw)
+	if err != nil {
+		return "", err
+	}
+	presigner, ok := s.presigner.(readPresigner)
+	if !ok {
+		return "", errors.New("avatar read presigner unavailable")
+	}
+	parsed, _ := url.Parse(validated)
+	prefix := strings.TrimRight(s.public.Path, "/") + "/" + s.config.Bucket + "/"
+	return presigner.PresignGet(ctx, s.config.Bucket, strings.TrimPrefix(parsed.Path, prefix), s.config.PresignTTL)
+}
+
 type MinIO struct{ client *minio.Client }
 
 func NewMinIO(config Config) (*MinIO, error) {
@@ -151,6 +175,13 @@ func NewMinIO(config Config) (*MinIO, error) {
 }
 func (m *MinIO) PresignPut(ctx context.Context, bucket, key string, expiry time.Duration) (string, error) {
 	value, err := m.client.PresignedPutObject(ctx, bucket, key, expiry)
+	if err != nil {
+		return "", err
+	}
+	return value.String(), nil
+}
+func (m *MinIO) PresignGet(ctx context.Context, bucket, key string, expiry time.Duration) (string, error) {
+	value, err := m.client.PresignedGetObject(ctx, bucket, key, expiry, nil)
 	if err != nil {
 		return "", err
 	}

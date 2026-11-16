@@ -58,6 +58,7 @@ type UserInfoResponse {
 	Description string `json:"description"`
 	Account     string `json:"account"`
 	Gender      int64  `json:"gender"`
+	AvatarPreviewUrl string `json:"avatarPreviewUrl,optional"`
 }
 
 type UserUpdateRequest {

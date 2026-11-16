@@ -153,6 +153,7 @@ try {
     const path = new URL(route.request().url()).pathname;
     let data;
     if (path === '/api/user/loginPassword') data = { userId: '1001', token: 'browser-test-token', nickname: 'Test' };
+    else if (path === '/api/offline/notification/1001/unread/count' || path === '/api/contact/1001/applyCount') data = 0;
     else if (path === '/api/contact/1001/friend') data = { items: [{ sessionId: '2001', userId: '1002', nickname: '测试会话' }], hasMore: false };
     else if (path === '/api/group/user/1001') data = { items: [{ sessionId: '2003', name: '未打开群聊' }], hasMore: false };
     else if (path === '/api/offline/sessions') {

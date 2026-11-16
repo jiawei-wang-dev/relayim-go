@@ -79,12 +79,13 @@ type LoginResult struct {
 	WSServerURI  string `json:"wsServerUri"`
 }
 type UserInfo struct {
-	UserID      int64  `json:"userId"`
-	Nickname    string `json:"nickname"`
-	Avatar      string `json:"avatar"`
-	Description string `json:"description"`
-	Account     string `json:"account"`
-	Gender      int64  `json:"gender"`
+	UserID           int64  `json:"userId"`
+	Nickname         string `json:"nickname"`
+	Avatar           string `json:"avatar"`
+	Description      string `json:"description"`
+	Account          string `json:"account"`
+	Gender           int64  `json:"gender"`
+	AvatarPreviewURL string `json:"avatarPreviewUrl,omitempty"`
 }
 type BalanceLog struct {
 	BalanceLogID int64  `json:"balanceLogId"`
@@ -212,7 +213,13 @@ func (s *Service) UserInfo(ctx context.Context, userID int64) (UserInfo, error) 
 	if err != nil {
 		return UserInfo{}, notFound(err)
 	}
-	return userInfo(user), nil
+	info := userInfo(user)
+	if user.Avatar.String != "" {
+		// Preview failure must not prevent reading account details (legacy avatars
+		// can predate the current owned-object policy).
+		info.AvatarPreviewURL, _ = s.avatars.PreviewURL(ctx, userID, user.Avatar.String)
+	}
+	return info, nil
 }
 func (s *Service) UpdatePassword(ctx context.Context, userID int64, oldPassword, newPassword string) error {
 	user, err := s.repo.FindByID(ctx, userID)

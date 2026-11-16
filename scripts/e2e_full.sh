@@ -143,6 +143,8 @@ IFS=$'\t' read -r browser_user_b browser_token_b browser_refresh_b browser_accou
 IFS=$'\t' read -r browser_user_c browser_token_c browser_refresh_c browser_account_c <<<"$registered_browser_c"
 RELAYIM_BROWSER_ACCOUNT_A="$browser_account_a" RELAYIM_BROWSER_ACCOUNT_B="$browser_account_b" RELAYIM_BROWSER_ACCOUNT_C="$browser_account_c" \
 RELAYIM_BROWSER_PASSWORD=Relay1234 RELAYIM_FRONTEND_GATEWAY="$gateway_url" \
+RELAYIM_BROWSER_COMPOSE_PROJECT="$project" RELAYIM_BROWSER_COMPOSE_ENV_FILE="$env_file" \
+RELAYIM_FRONTEND_AVATAR_CONNECT="http://127.0.0.1:$minio_port" \
 RELAYIM_BROWSER_WS_A="ws://127.0.0.1:$realtime_a_port/ws/chat" RELAYIM_BROWSER_WS_B="ws://127.0.0.1:$realtime_b_port/ws/chat" \
 node "$repo_dir/scripts/browser-backend-e2e.mjs"
 echo 'e2e: real browser social, messaging, receipts and durable state verified'

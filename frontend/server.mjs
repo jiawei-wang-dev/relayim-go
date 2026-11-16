@@ -1,12 +1,16 @@
 import http from 'node:http';
 import https from 'node:https';
 import { readFile } from 'node:fs/promises';
+import { avatarTarget } from './avatar-proxy.mjs';
 
 const gateway = new URL(process.env.RELAYIM_FRONTEND_GATEWAY || 'http://127.0.0.1:8080');
 const realtime = new URL(process.env.RELAYIM_FRONTEND_REALTIME || 'ws://127.0.0.1:8083/ws/chat');
 const port = Number(process.env.RELAYIM_FRONTEND_PORT || 3000);
 const origin = `http://localhost:${port}`;
 const upstreamOrigin = process.env.RELAYIM_FRONTEND_WS_ORIGIN || origin;
+const avatarEndpoint = new URL(process.env.RELAYIM_FRONTEND_AVATAR_ENDPOINT || 'http://minio:9000');
+const avatarConnect = new URL(process.env.RELAYIM_FRONTEND_AVATAR_CONNECT || avatarEndpoint.origin);
+const avatarBucket = process.env.RELAYIM_FRONTEND_AVATAR_BUCKET || 'relayim';
 
 function request(target, options, onResponse) {
   const secure = ['https:', 'wss:'].includes(target.protocol);
@@ -26,10 +30,33 @@ const assets = {
   '/receipt-queue.js': ['receipt-queue.js', 'text/javascript'],
   '/conversation-state.js': ['conversation-state.js', 'text/javascript'],
   '/social.js': ['social.js', 'text/javascript'],
+  '/preferences.js': ['preferences.js', 'text/javascript'],
+  '/account-center.js': ['account-center.js', 'text/javascript'],
+  '/notifications.js': ['notifications.js', 'text/javascript'],
 };
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, origin);
+  if (url.pathname === '/avatar-object') {
+    const allowedOrigins = [origin, `http://127.0.0.1:${port}`];
+    if (!['GET','PUT'].includes(req.method) || req.headers.origin && !allowedOrigins.includes(req.headers.origin)) { res.writeHead(403).end(); return; }
+    let target;
+    try { target = avatarTarget(req.headers['x-avatar-url'], avatarEndpoint, avatarBucket); }
+    catch { res.writeHead(400).end(); return; }
+    const length = Number(req.headers['content-length']);
+    if (req.method === 'PUT' && (!Number.isSafeInteger(length) || length < 1 || length > 5 * 1024 * 1024)) { res.writeHead(413).end(); return; }
+    const headers = { host: target.host };
+    if (req.method === 'PUT') { headers['content-length'] = length; headers['content-type'] = req.headers['content-type'] || 'application/octet-stream'; }
+    // Preserve signed Host while connecting to the explicitly configured local
+    // address (Compose's minio hostname is not resolvable by a host browser).
+    const upstream = request(new URL(target.pathname + target.search, avatarConnect), { method: req.method, headers, timeout: 15000 }, reply => {
+      const ext = target.pathname.split('.').at(-1), type = {png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp'}[ext];
+      res.writeHead(reply.statusCode, {'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+      let bytes=0; reply.on('data',chunk=>{bytes+=chunk.length;if(bytes>5*1024*1024){reply.destroy();res.destroy();}});reply.on('error',()=>res.destroy());reply.pipe(res);
+    });
+    upstream.on('timeout',()=>upstream.destroy()); upstream.on('error',()=>{if(res.headersSent)res.destroy();else res.writeHead(502).end();});
+    res.on('close',()=>upstream.destroy()); req.pipe(upstream); return;
+  }
   if (url.pathname.startsWith('/api/')) {
     const target = new URL(url.pathname + url.search, gateway);
     const headers = { accept: 'application/json' };

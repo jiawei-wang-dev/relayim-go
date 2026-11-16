@@ -2,7 +2,7 @@
 // state store. Every async screen is scoped to its login and open generation.
 export function socialPanel({ api, pages, account, refresh, openChat, active, leave, changed }) {
   const dialog = document.getElementById('social'), body = document.getElementById('social-body'), notice = document.getElementById('social-notice');
-  let generation = 0;
+  let generation = 0, profileID;
   const node = (tag, text) => { const value=document.createElement(tag); if(text!==undefined)value.textContent=text; return value; };
   function button(label, action) { const value=node('button',label);value.type='button';value.onclick=action;return value; }
   async function show(screen='friends') {
@@ -30,8 +30,19 @@ export function socialPanel({ api, pages, account, refresh, openChat, active, le
           }catch(error){if(current())notice.textContent=error.message;}finally{submit.disabled=false;}
         };
         const friends=await pages(friendPath+'/friend',owner.token);if(!current())return;
-        for(const friend of friends)body.append(row(friend.nickname,'好友 · '+friend.userId,[button('发消息',()=>{dialog.close();openChat(friend);}),button('删除好友',()=>{if(confirm('确认删除好友 '+friend.nickname+'？'))task(()=>call(friendPath+'/friend/'+friend.userId,undefined,'DELETE'),'好友已删除');})]));
+        for(const friend of friends)body.append(row(friend.nickname,(Number(friend.status)===1?'已拉黑':'好友')+' · '+friend.userId,[button('查看资料',()=>{profileID=String(friend.userId);show('profile');}),button('发消息',()=>{dialog.close();openChat(friend);}),button('删除好友',()=>{if(confirm('确认删除好友 '+friend.nickname+'？'))task(()=>call(friendPath+'/friend/'+friend.userId,undefined,'DELETE'),'好友已删除');})]));
         if(!friends.length)body.append(node('p','还没有好友。可以搜索邮箱或手机号发送申请。'));
+      } else if(screen==='profile') {
+        const friend=await call(friendPath+'/friend/'+profileID);if(!current())return;
+        body.append(row(friend.nickname,'用户 '+friend.userId));
+        for(const [label,value] of [['邮箱',friend.email],['电话',friend.phone],['签名',friend.signature]])body.append(node('p',label+'：'+(value || '未填写')));
+        const status=Number(friend.status);
+        body.append(node('p',status===1?'关系：已拉黑':status===0?'关系：好友':'关系：非好友'));
+        if(status===0 || status===1){
+          body.append(button(status===1?'解除拉黑':'拉黑好友',()=>{if(confirm(status===1?'确认解除拉黑？':'确认拉黑 '+friend.nickname+'？双方发送会受服务端关系校验限制。'))task(()=>call(friendPath+'/block/'+friend.userId,undefined,status===1?'DELETE':'POST'),status===1?'已解除拉黑':'已拉黑好友','profile');}));
+          body.append(button('发消息',()=>{dialog.close();openChat(friend);}));
+        }
+        body.append(button('返回好友列表',()=>show('friends')));
       } else if(screen==='applications') {
         const applications=await pages(friendPath+'/apply',owner.token);if(!current())return;
         for(const item of applications){
@@ -62,8 +73,17 @@ export function socialPanel({ api, pages, account, refresh, openChat, active, le
         t.members=members.length;changed();
         const me=members.find(member=>String(member.userId)===String(owner.userId));
         body.append(node('p',t.name+' · '+members.length+' 位成员'));
-        for(const member of members)body.append(row(member.nickname,['群主','管理员','成员'][member.role]+' · '+member.userId));
-        body.append(button('邀请好友',()=>show('invite')));
+        for(const member of members){
+          const actions=[];
+          if(me && Number(me.role)<=1 && Number(member.role)>Number(me.role))actions.push(button('移出群聊',()=>{
+            if(confirm('确认将 '+member.nickname+' 移出群聊？'))task(async()=>{
+              const result=await call('/api/group/kick',{sessionId:t.key,operatorId:String(owner.userId),memberIds:[String(member.userId)]});
+              if(result.failedIds?.length)throw new Error('成员移出失败，请刷新后重试');
+            },'成员已移出','members');
+          }));
+          body.append(row(member.nickname,['群主','管理员','成员'][member.role]+' · '+member.userId,actions));
+        }
+        if(me && Number(me.role)<=1)body.append(button('邀请好友',()=>show('invite')));
         const exit=button('退出群聊',()=>task(async()=>{await call('/api/group/exit',{sessionId:t.key,userId:String(owner.userId)});if(!current())return;leave(t);},'已退出群聊','friends'));
         exit.disabled=Number(me?.role)===0;exit.title=exit.disabled?'当前服务不允许群主直接退出':'';body.append(exit);
       }

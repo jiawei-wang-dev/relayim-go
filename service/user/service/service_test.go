@@ -107,6 +107,30 @@ func (fakePresigner) PresignPut(context.Context, string, string, time.Duration) 
 	return "http://minio/upload", nil
 }
 func (fakePresigner) Ping(context.Context) error { return nil }
+func (fakePresigner) PresignGet(context.Context, string, string, time.Duration) (string, error) {
+	return "http://minio/private-read", nil
+}
+
+func TestUserInfoOwnAvatarPreviewAndLegacyFallback(t *testing.T) {
+	f := newFixture(t)
+	user := registerUser(t, f, "avatar@example.com")
+	target, err := f.service.UploadURL(context.Background(), user.UserID, "face.png", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = f.service.UpdateAvatar(context.Background(), user.UserID, target.DownloadURL); err != nil {
+		t.Fatal(err)
+	}
+	info, err := f.service.UserInfo(context.Background(), user.UserID)
+	if err != nil || info.AvatarPreviewURL != "http://minio/private-read" || info.Avatar != target.DownloadURL {
+		t.Fatalf("info=%+v err=%v", info, err)
+	}
+	f.repo.users[user.UserID].Avatar = sql.NullString{String: "http://legacy.example/avatar.png", Valid: true}
+	info, err = f.service.UserInfo(context.Background(), user.UserID)
+	if err != nil || info.AvatarPreviewURL != "" {
+		t.Fatalf("legacy preview=%q err=%v", info.AvatarPreviewURL, err)
+	}
+}
 
 type fixture struct {
 	service  *Service

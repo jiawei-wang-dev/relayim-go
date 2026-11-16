@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import net from 'node:net';
+import { parseWire } from '../frontend/wire.js';
+const { chromium } = await import(process.env.RELAYIM_PLAYWRIGHT_MODULE || 'playwright');
+const listener=net.createServer();listener.listen(0,'127.0.0.1');await once(listener,'listening');const port=listener.address().port;await new Promise(resolve=>listener.close(resolve));
+const server=spawn(process.execPath,['frontend/server.mjs'],{env:{...process.env,RELAYIM_FRONTEND_PORT:String(port)},stdio:'ignore'}),origin='http://127.0.0.1:'+port;
+let browser;
+try {
+  for(let i=0;;i++){try{if((await fetch(origin)).ok)break;}catch{}if(i>50)throw new Error('frontend unavailable');await new Promise(resolve=>setTimeout(resolve,100));}
+  browser=await chromium.launch({headless:true,executablePath:process.env.RELAYIM_CHROME_PATH || undefined});
+  const context=await browser.newContext({viewport:{width:1280,height:900}}),page=await context.newPage(),errors=[];
+  page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(15000);
+  await context.addInitScript(()=>{window.framesSent=[];window.WebSocket=class{static OPEN=1;constructor(){this.readyState=1;setTimeout(()=>this.onopen?.(),20);}send(body){window.framesSent.push(body);}close(){this.readyState=3;}};});
+  let owner='1001', blocked=false, role=0, notifications=['726913028331520155','726913028331520156','726913028331520157'];
+  const calls=[];
+  await context.route('**/api/**',async route=>{
+    const request=route.request(),url=new URL(request.url()),path=url.pathname,body=request.postData()?parseWire(request.postData()):undefined;calls.push({path,body,method:request.method()});
+    let data;
+    if(['/api/user/loginPassword','/api/user/loginCode','/api/user/register'].includes(path)){owner=body.account.startsWith('other')?'1009':'1001';data={userId:owner,token:'fixture-'+owner,nickname:'Test'};}
+    else if(path==='/api/user/sendCaptcha')data='event';
+    else if(path==='/api/user/logout' || path==='/api/user/updatePassword')data=true;
+    else if(path==='/api/user/getUserInfo')data={userId:owner,nickname:'Test',account:'te***@example.com',description:'My profile'};
+    else if(path.endsWith('/applyCount'))data=2;
+    else if(path.endsWith('/unread/count'))data=notifications.length;
+    else if(path.endsWith('/unread'))data=notifications.map(notificationId=>({notificationId,type:1,createdTime:'2026-11-17',content:{sessionId:'2001'}}));
+    else if(path.includes('/notification/') && path.includes('/read/')){if(path.endsWith('/all'))notifications=[];else if(path.endsWith('/batch'))notifications=notifications.filter(id=>!body.notificationIds.includes(id));else notifications=notifications.filter(id=>id!==path.split('/').at(-1));data={updated:1};}
+    else if(path.includes('/block/')){blocked=request.method()!=='DELETE';data={success:true};}
+    else if(path.endsWith('/friend/1002'))data={userId:'1002',nickname:'Peer',status:blocked?1:0,signature:'Profile card',sessionId:'2001'};
+    else if(path.endsWith('/friend'))data={items:[{userId:'1002',nickname:'Peer',sessionId:'2001',status:blocked?1:0}],hasMore:false};
+    else if(path.startsWith('/api/group/user/'))data={items:[{sessionId:'2002',name:'Team',role,memberCount:3}],hasMore:false};
+    else if(path==='/api/group/2002/members')data={items:[{userId:owner,nickname:'Me',role},{userId:'1002',nickname:'Owner',role:0},{userId:'1003',nickname:'Member',role:2}],hasMore:false};
+    else if(path==='/api/group/kick')data={successIds:body.memberIds,failedIds:[]};
+    else if(path==='/api/offline/sessions')data={items:[{SessionID:'2001',lastReadMessageId:'120',lastReadMessageCreatedTime:'2026-11-17',unreadMessageCount:0}],hasMore:false,nextSessionId:'0'};
+    else if(path==='/api/offline/historical/messages')data=[];
+    else if(path==='/api/offline/messages')data={messages:[],lastAckMessageId:'0'};
+    else throw new Error('unexpected API '+path);
+    await route.fulfill({json:{code:0,message:'ok',data}});
+  });
+  async function login(email='test@example.com',mode='password'){
+    await page.locator('#connect').click();await page.locator('#auth-mode').selectOption(mode);await page.locator('#credentials [name=account]').fill(email);
+    if(mode!=='code')await page.locator('#credentials [name=password]').fill('Relay1234');
+    if(mode==='register'){await page.locator('#credentials [name=confirmPassword]').fill('Relay1234');await page.locator('[name=nickname]').fill('Test');}
+    if(mode!=='password')await page.locator('[name=code]').fill('123456');
+    await page.locator('#sign-in').click();await page.getByRole('button',{name:/Team/}).waitFor();
+  }
+  async function logout(){await page.locator('#account').click();await page.locator('#account-sign-out').click();await page.waitForFunction(()=>document.querySelector('#connection').textContent==='演示模式');}
+  await page.goto(origin);await login();await page.getByRole('button',{name:/Peer/}).click();
+  await page.locator('#draft').fill('retained draft');
+  await page.evaluate(async()=>{const {messageStore}=await import('/storage.js');await messageStore.putOutgoing('1001',{clientMessageId:'keep-pending',sessionId:'2001',content:'pending',createdTime:new Date().toISOString()});});
+  await page.locator('#conversation-manage').click();
+  for(const pref of ['pinned','muted','manualUnread']){await page.locator('[data-preference='+pref+']').check();await page.locator('[data-preference='+pref+']:enabled').waitFor();}
+  await page.locator('[data-preference=hidden]').check();await page.waitForFunction(()=>!document.querySelector('#conversation-settings').open);
+  assert.equal(await page.locator('#threads .thread').filter({hasText:'Peer'}).count(),0);
+  await page.locator('[data-tab=hidden]').click();await page.getByRole('button',{name:/Peer/}).waitFor();
+  const stored=await page.evaluate(async()=>{const {messageStore}=await import('/storage.js');return {prefs:await messageStore.preferences('1001'),draft:await messageStore.draft('1001','2001'),outbox:await messageStore.outgoing('1001')};});
+  assert.equal(stored.prefs[0].manualUnread,true);assert.equal(stored.draft,'retained draft');assert.equal(stored.outbox.length,1);
+  assert.ok(!calls.some(call=>call.path.endsWith('/messages/ack')));
+  assert.ok(!(await page.evaluate(()=>window.framesSent)).some(frame=>JSON.parse(frame).type==='read_ack'));
+  await page.reload();await login();await page.locator('[data-tab=hidden]').click();await page.getByRole('button',{name:/Peer/}).click();
+  await page.locator('#conversation-manage').click();assert.equal(await page.locator('[data-preference=pinned]').isChecked(),true);
+  await page.locator('[data-preference=hidden]').uncheck();await page.locator('[data-preference=hidden]:enabled').waitFor();await page.locator('#conversation-close').click();await page.locator('[data-tab=all]').click();
+  console.log('PASS management real IndexedDB v5 upgrade/reload, hidden restore, manual unread isolation and draft/outbox retention');
+  await page.locator('#notifications-open').click();await page.getByText('好友申请已通过',{exact:true}).first().waitFor();
+  const start=calls.length;
+  await page.locator('#notification-list input').nth(0).check();await page.locator('#notification-list input').nth(1).check();await page.locator('#notification-batch').click();
+  await page.waitForFunction(()=>document.querySelectorAll('#notification-list input').length===1);
+  assert.deepEqual(calls.find(call=>call.path.endsWith('/read/batch')).body.notificationIds,['726913028331520155','726913028331520156']);
+  await page.getByRole('button',{name:'标记已读',exact:true}).click();await page.getByText('暂无未读系统通知',{exact:true}).waitFor();
+  notifications=['726913028331520158'];await page.locator('#notification-refresh').click();await page.locator('#notification-list input').waitFor();page.once('dialog',dialog=>dialog.accept());await page.locator('#notification-all').click();await page.getByText('暂无未读系统通知',{exact:true}).waitFor();
+  assert.ok(calls.slice(start).every(call=>!call.path.endsWith('/messages/ack')));await page.locator('#notifications-close').click();
+  console.log('PASS notification single/batch/all read exact int64 IDs and independent chat/sync state');
+  await page.locator('#social-open').click();await page.getByRole('button',{name:'查看资料',exact:true}).click();await page.getByText('签名：Profile card',{exact:true}).waitFor();
+  page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'拉黑好友',exact:true}).click();await page.getByRole('button',{name:'解除拉黑',exact:true}).waitFor();
+  page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'解除拉黑',exact:true}).click();await page.getByRole('button',{name:'拉黑好友',exact:true}).waitFor();await page.locator('#social [data-close]').click();
+  await page.getByRole('button',{name:/Team/}).click();await page.locator('#members').click();await page.getByText('Team · 3 位成员',{exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'移出群聊',exact:true}).count(),1);assert.equal(await page.getByRole('button',{name:'退出群聊',exact:true}).isDisabled(),true);await page.locator('#social [data-close]').click();
+  role=2;await page.locator('#members').click();await page.getByText('Team · 3 位成员',{exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'移出群聊',exact:true}).count(),0);await page.locator('#social [data-close]').click();
+  console.log('PASS relationship profile, block/unblock and group role-gated controls');
+  await logout();await login('other@example.com','code');
+  const other=await page.evaluate(async()=>{const {messageStore}=await import('/storage.js');return messageStore.preferences('1009');});assert.deepEqual(other,[]);assert.ok(calls.some(call=>call.path==='/api/user/loginCode'));await logout();
+  await login('test@example.com','register');assert.ok(calls.some(call=>call.path==='/api/user/register'));
+  await page.locator('#account').click();await page.getByText('简介：My profile',{exact:true}).waitFor();
+  await page.locator('[name=oldPassword]').fill('Relay1234');await page.locator('[name=newPassword]').fill('Relay5678');await page.locator('#password-form [name=confirmPassword]').fill('Relay5678');await page.locator('#password-form button').click();
+  await page.getByText('密码已修改，原登录已失效，请使用新密码登录',{exact:true}).waitFor();assert.equal(await page.locator('#login').evaluate(el=>el.open),true);
+  assert.deepEqual(errors,[]);
+  console.log('PASS account registration/code login/profile/password invalidation and account-scoped preferences');
+} finally { await browser?.close();if(server.exitCode===null){const stopped=once(server,'exit');server.kill();await stopped;} }

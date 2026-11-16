@@ -4,6 +4,9 @@ import { messageStore } from './storage.js';
 import { ReceiptQueue } from './receipt-queue.js';
 import { FrameQueue, sendFailure, recordDelivery, applyReceipts, collectSummaries } from './conversation-state.js';
 import { socialPanel } from './social.js';
+import { visibleThreads } from './preferences.js';
+import { accountCenter, authRequest } from './account-center.js';
+import { notificationCenter } from './notifications.js';
 
 const $ = (id) => document.getElementById(id);
 const transcript = document.querySelector('.transcript');
@@ -46,6 +49,7 @@ const demoRows = [
 ];
 let threads = new Map(), active, account, socket, tab = 'all', reconnect, reconnectDelay = 1000;
 let receipts, replaying;
+let preferences = new Map();
 const RENDER_LIMIT = 200;
 const now = () => new Date().toISOString();
 const id = (value) => String(value ?? '');
@@ -67,6 +71,7 @@ function addThread(key, fields) {
   return threads.get(key);
 }
 function demo() {
+  resetFilters();
   demoOffline = false;
   demoQueue.length = 0;
   $('demo-state').textContent = '在线 · 可以模拟收到消息、离线拉补和对方已读。';
@@ -95,19 +100,18 @@ function format(formatter, value) {
 }
 function renderList() {
   const query = $('filter').value.trim().toLowerCase();
-  const list = [...threads.values()].filter((t) => (tab !== 'unread' || t.unread)
-    && (tab !== 'group' || t.kind === 1) && t.name.toLowerCase().includes(query));
-  list.sort((a, b) => (Date.parse(b.time) || 0) - (Date.parse(a.time) || 0));
+  const list = visibleThreads([...threads.values()], preferences, tab, query);
   $('threads').replaceChildren(...list.map((t) => {
     const row = node('button', 'thread' + (t === active ? ' active' : ''));
     if (t === active) row.setAttribute('aria-current', 'true');
     const icon = node('span', 'avatar');
     avatar(icon, t.name, t.color);
     const details = node('span');
-    details.append(node('strong', '', t.name), node('small', '', t.draft ? '［草稿］'+t.draft : t.preview || (t.kind ? '群聊' : '私聊')));
+    const pref = preferences.get(t.key) || {};
+    details.append(node('strong', '', (pref.pinned ? '↑ ' : '') + t.name), node('small', '', (pref.muted ? '［免打扰］' : '') + (t.draft ? '［草稿］'+t.draft : t.preview || (t.kind ? '群聊' : '私聊'))));
     const meta = node('span', 'thread-meta');
     meta.append(node('time', '', format(clock, t.time)));
-    if (t.unread) meta.append(node('span', 'badge', t.unread));
+    if (!pref.muted && (t.unread || pref.manualUnread)) meta.append(node('span', 'badge', t.unread || '·'));
     row.append(icon, details, meta);
     row.onclick = () => select(t);
     return row;
@@ -156,6 +160,8 @@ function render(bottom = false) {
   $('draft').disabled = !active;
   $('send').disabled = !active || active.committing || (account ? socket?.readyState !== WebSocket.OPEN || active.kind !== 1 && !active.peer : demoOffline);
   $('social-open').disabled = $('pending-open').disabled = !account;
+  $('notifications-open').disabled = !account;
+  $('conversation-manage').hidden = !account || !active;
   $('members').hidden = !account || active?.kind !== 1;
   $('unread-jump').hidden = !account || !active || !active.unread;
   $('new-messages').hidden = !active?.newMessages;
@@ -224,7 +230,7 @@ async function api(path, data, token = account?.token, method) {
   const res = await fetch(path, { method: method || (data === undefined ? 'GET' : 'POST'), headers, body: data === undefined ? undefined : wireBody(data) });
   const result = parseWire(await res.text());
   if (!res.ok || result.code !== 0) {
-    if (res.status === 401 && account?.token === token) expireAccount();
+    if (res.status === 401 && token && account?.token === token) expireAccount();
     throw new Error(result.message || '请求失败');
   }
   return result.data;
@@ -427,6 +433,7 @@ setInterval(()=>{
 },5000);
 function select(t) {
   active = t;
+  if (account && preferences.get(t.key)?.manualUnread) savePreference(t.key, { manualUnread: false }).catch(error=>{$('notice').textContent=error.message;});
   if(!t.opened){t.openRead=t.confirmedRead && {...t.confirmedRead};t.hadUnread=t.unread>0;t.opened=true;}
   if (!account && t.unread) {
     t.unread = 0;
@@ -540,6 +547,7 @@ function connect() {
     $('connection').textContent = '实时连接';
     render();
     sync();
+    notifications.counts();
     replayOutgoing(account, live);
     if (active) {
       for (const t of threads.values()) t.sentRead = undefined;
@@ -837,6 +845,29 @@ const social=socialPanel({api,pages,account:()=>account,refresh:sync,active:()=>
   openChat:item=>{const t=addThread(id(item.sessionId),{});Object.assign(t,{name:item.nickname || item.name || '群聊',kind:item.kind ?? 0,peer:id(item.userId),members:item.memberCount});select(t);},
   leave:t=>{threads.delete(t.key);if(active===t){active=undefined;workspace.classList.remove('open');$('draft').value='';}render();},
 });
+const accounts=accountCenter({api,account:()=>account,expired:expireAccount,changed:()=>render()});
+const notifications=notificationCenter({api,account:()=>account,applications:()=>social.show('applications'),
+  openConversation:async(key,owner)=>{await sync();if(account!==owner)return;const t=threads.get(key);if(!t)throw new Error('相关会话已不可用，请刷新通讯录');select(t);},
+});
+$('notifications-open').onclick=()=>notifications.show();
+async function savePreference(key, patch) {
+  const owner=account;if(!owner)return;
+  await messageStore.patchPreference(id(owner.userId),key,patch);
+  if(account!==owner)return;
+  preferences.set(key,{...preferences.get(key),...patch});renderList();
+}
+$('conversation-manage').onclick=()=>{
+  const owner=account,t=active;if(!owner || !t)return;
+  const dialog=$('conversation-settings'),body=$('conversation-options');body.replaceChildren();$('conversation-notice').textContent='';
+  for(const [key,label] of [['pinned','置顶会话'],['muted','免打扰'],['hidden','隐藏会话'],['manualUnread','标记为未读']]){
+    const wrapper=node('label'),input=node('input');input.type='checkbox';input.checked=Boolean(preferences.get(t.key)?.[key]);input.dataset.preference=key;wrapper.append(input,document.createTextNode(label));body.append(wrapper);
+    input.onchange=async()=>{input.disabled=true;const value=input.checked;try{await savePreference(t.key,{[key]:value});if(account!==owner)return;
+      if(key==='hidden' && value && active===t){active=undefined;$('draft').value='';workspace.classList.remove('open');dialog.close();render();}
+    }catch(error){if(account===owner){input.checked=!value;$('conversation-notice').textContent=error.message;}}finally{input.disabled=false;}};
+  }
+  dialog.showModal();
+};
+$('conversation-close').onclick=()=>$('conversation-settings').close();
 $('social-open').onclick=()=>social.show();
 $('members').onclick=()=>social.show('members');
 for(const dialog of document.querySelectorAll('dialog'))dialog.addEventListener('close',()=>requestAnimationFrame(markVisibleRead));
@@ -848,6 +879,7 @@ $('back').onclick = $('home').onclick = () => {
 };
 $('reload').onclick = () => { if (account) sync(); else renderList(); };
 $('connect').onclick = $('account').onclick = () => {
+  if(account){accounts.show();return;}
   $('login-error').textContent = '';
   $('sign-out').hidden = !account;
   $('sign-in').hidden = Boolean(account);
@@ -855,12 +887,33 @@ $('connect').onclick = $('account').onclick = () => {
   $('login').showModal();
 };
 $('close').onclick = () => $('login').close();
+function authMode(){
+  const mode=$('auth-mode').value;
+  for(const [key,show] of [['password',mode!=='code'],['confirm',mode==='register'],['nickname',mode==='register'],['code',mode!=='password']]){
+    const label=$('auth-'+key);label.hidden=!show;for(const input of label.querySelectorAll('input')){input.disabled=!show;input.required=show;}
+  }
+  $('credentials').elements.password.autocomplete=mode==='register'?'new-password':'current-password';
+  $('sign-in').textContent=mode==='register'?'注册并登录':'登录';$('login-error').textContent='';
+}
+$('auth-mode').onchange=authMode;
+let codeDeadline=0, codeSending=false;
+$('send-code').onclick=async()=>{
+  if(codeSending || Date.now()<codeDeadline)return;
+  const value=$('credentials').elements.account.value.trim(),mode=$('auth-mode').value;
+  if(!value){$('login-error').textContent='请先输入账号';return;}
+  codeSending=true;$('send-code').disabled=true;
+  try{await api('/api/user/sendCaptcha?account='+encodeURIComponent(value)+'&purpose='+(mode==='register'?'register':'login'),undefined,null);codeDeadline=Date.now()+60000;$('login-error').textContent='验证码已发送，请检查邮箱或短信';}
+  catch(error){$('login-error').textContent=error.message;}
+  finally{codeSending=false;if(Date.now()>=codeDeadline)$('send-code').disabled=false;}
+};
+setInterval(()=>{const seconds=Math.max(0,Math.ceil((codeDeadline-Date.now())/1000));$('send-code').disabled=codeSending || seconds>0;$('send-code').textContent=seconds?seconds+' 秒后重试':'获取验证码';},1000);
 $('credentials').onsubmit = async (event) => {
   event.preventDefault();
   $('sign-in').disabled = true;
   $('login-error').textContent = '';
   try {
-    account = await api('/api/user/loginPassword', Object.fromEntries(new FormData(event.currentTarget)));
+    const request=authRequest($('auth-mode').value,Object.fromEntries(new FormData(event.currentTarget)));
+    account = await api(request.path,request.body,null);
     clearTimeout(reconnect);
     receipts?.close();
     const owner = account;
@@ -872,9 +925,12 @@ $('credentials').onsubmit = async (event) => {
       onError: (error) => { if (account === owner) $('notice').textContent = error.message; },
     });
     await receipts.restore();
+    preferences=new Map((await messageStore.preferences(id(owner.userId))).map(row=>[row.sessionID,row]));
     $('credentials').reset();
+    authMode();
     $('login').close();
     threads = new Map();
+    resetFilters();
     active = undefined;
     workspace.classList.remove('open');
     $('draft').value = '';
@@ -894,7 +950,7 @@ $('sign-out').onclick = async () => {
   $('sign-out').disabled = true;
   try {
     await api('/api/user/logout', { userId: id(account.userId) });
-    social.close();if($('pending').open)$('pending').close();
+    closePanels();preferences=new Map();
     receipts?.close();
     account = undefined;
     const oldSocket = socket;
@@ -906,16 +962,18 @@ $('sign-out').onclick = async () => {
     $('account').textContent = '林';
     $('draft').value = $('notice').textContent = '';
     $('login').close();
+    notifications.close();
     demo();
   } catch (error) {
     $('login-error').textContent = error.message;
+    if($('account-center').open)$('account-notice').textContent=error.message;
   } finally {
     $('sign-out').disabled = false;
   }
 };
 
 function expireAccount() {
-  social.close();if($('pending').open)$('pending').close();
+  closePanels();preferences=new Map();
   receipts?.close();
   account = undefined;
   const old = socket;
@@ -927,5 +985,13 @@ function expireAccount() {
   $('account').textContent = '我';
   $('draft').value='';
   demo();
+}
+function closePanels(){
+  social.close();accounts.close();notifications.close();
+  for(const key of ['pending','conversation-settings'])if($(key).open)$(key).close();
+}
+function resetFilters(){
+  tab='all';$('filter').value='';
+  for(const button of document.querySelectorAll('[data-tab]'))button.setAttribute('aria-pressed',String(button.dataset.tab==='all'));
 }
 demo();

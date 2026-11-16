@@ -12,12 +12,13 @@
     <button id="reload" class="rail-button" title="刷新会话" aria-label="刷新会话">↻</button>
     <button id="social-open" class="rail-button" title="通讯录与好友申请" aria-label="通讯录">♧</button>
     <button id="pending-open" class="rail-button" title="待发送与失败消息" aria-label="待发送消息">☷</button>
+    <button id="notifications-open" class="rail-button" title="通知中心" aria-label="通知中心">♢<span id="notification-badge" class="badge" hidden></span></button>
     <button id="account" class="self" title="连接账号" aria-label="连接账号">林</button>
   </nav>
   <aside class="inbox" id="inbox">
     <div class="inbox-head"><div class="wordmark">RelayIM</div><h1>消息</h1>
       <label class="search"><span aria-hidden="true">⌕</span><input id="filter" type="search" placeholder="搜索会话" aria-label="搜索会话"></label>
-      <div class="tabs" aria-label="会话筛选"><button data-tab="all" aria-pressed="true">全部</button><button data-tab="unread" aria-pressed="false">未读</button><button data-tab="group" aria-pressed="false">群聊</button></div>
+      <div class="tabs" aria-label="会话筛选"><button data-tab="all" aria-pressed="true">全部</button><button data-tab="unread" aria-pressed="false">未读</button><button data-tab="group" aria-pressed="false">群聊</button><button data-tab="hidden" aria-pressed="false">已隐藏</button></div>
     </div>
     <div id="threads"></div>
     <footer><span class="dot"></span><span id="connection">演示模式</span><button id="connect">连接账号 ↗</button></footer>
@@ -26,7 +27,7 @@
     <header class="chat-head">
       <button id="back" aria-label="返回会话">‹</button>
       <div id="chat-avatar" class="avatar"></div><div><h2 id="chat-title"></h2><p id="chat-subtitle"></p></div>
-      <div class="chat-actions"><button id="unread-jump" type="button" hidden>首条未读</button><button id="members" type="button" hidden>群成员</button></div>
+      <div class="chat-actions"><button id="unread-jump" type="button" hidden>首条未读</button><button id="members" type="button" hidden>群成员</button><button id="conversation-manage" type="button" hidden>会话管理</button></div>
     </header>
     <details id="demo-tools">
       <summary>消息流程演示</summary>
@@ -54,12 +55,34 @@
 <dialog id="login">
   <form id="credentials">
     <div class="dialog-head"><h2>连接 RelayIM</h2><button id="close" type="button" aria-label="关闭">×</button></div>
+    <label id="auth-mode-label">登录方式<select id="auth-mode"><option value="password">密码登录</option><option value="code">验证码登录</option><option value="register">注册账号</option></select></label>
     <label>账号<input name="account" autocomplete="username" required></label>
-    <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
+    <label id="auth-password">密码<input name="password" type="password" autocomplete="current-password" required></label>
+    <label id="auth-confirm" hidden>确认密码<input name="confirmPassword" type="password" autocomplete="new-password" disabled></label>
+    <label id="auth-nickname" hidden>昵称<input name="nickname" maxlength="64" disabled></label>
+    <label id="auth-code" hidden>验证码<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" disabled><button id="send-code" type="button">获取验证码</button></label>
     <p id="login-error" role="status"></p>
     <button id="sign-in" type="submit">登录</button>
     <button id="sign-out" type="button" hidden>退出账号并返回演示</button>
   </form>
+</dialog>
+<dialog id="account-center" aria-labelledby="account-title">
+  <div class="dialog-head"><h2 id="account-title">账号中心</h2><button id="account-close" type="button" aria-label="关闭账号中心">×</button></div>
+  <p id="account-notice" role="status"></p><div id="account-profile"></div>
+  <form id="avatar-form"><label>更换头像<input name="avatar" type="file" accept="image/png,image/jpeg,image/webp" required></label><button type="submit">上传头像</button></form>
+  <form id="password-form"><h3>修改密码</h3><label>原密码<input name="oldPassword" type="password" autocomplete="current-password" required></label><label>新密码<input name="newPassword" type="password" autocomplete="new-password" required minlength="8" maxlength="72"></label><label>确认新密码<input name="confirmPassword" type="password" autocomplete="new-password" required></label><button type="submit">修改密码</button></form>
+  <button id="account-sign-out" type="button">退出登录</button>
+</dialog>
+<dialog id="notifications" aria-labelledby="notifications-title">
+  <div class="dialog-head"><h2 id="notifications-title">通知中心</h2><button id="notifications-close" type="button" aria-label="关闭通知中心">×</button></div>
+  <p>通知标记不影响聊天阅读位置。仅列出未处理的系统通知。</p>
+  <div class="toolbar"><button id="notification-applications" type="button">好友申请</button><button id="notification-refresh" type="button">刷新通知</button><button id="notification-batch" type="button">标记所选已读</button><button id="notification-all" type="button">全部通知已读</button></div>
+  <p id="notification-notice" role="status"></p><div id="notification-list"></div><button id="notification-more" type="button" hidden>加载更多通知</button>
+</dialog>
+<dialog id="conversation-settings" aria-labelledby="conversation-title">
+  <div class="dialog-head"><h2 id="conversation-title">会话管理</h2><button id="conversation-close" type="button" aria-label="关闭会话管理">×</button></div>
+  <p>仅保存本账号在此浏览器的偏好。手动未读是本地书签，不回退已读位置；免打扰隐藏数字徽标，不中断接收或同步；隐藏不删除消息、草稿或待发项。</p>
+  <div id="conversation-options"></div><p id="conversation-notice" role="status"></p>
 </dialog>
 <dialog id="social" aria-labelledby="social-title">
   <div class="dialog-head"><h2 id="social-title">通讯录</h2><button type="button" data-close aria-label="关闭通讯录">×</button></div>

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { once } from 'node:events';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +12,19 @@ for (const key of ['RELAYIM_BROWSER_ACCOUNT_A','RELAYIM_BROWSER_ACCOUNT_B','RELA
   if (!process.env[key]) throw new Error('missing browser E2E configuration: '+key);
 }
 const servers=[], contexts=[];
+const execute=promisify(execFile);
+// The test-only FileSender remains container-private (0600). Obtain an actual
+// delivered code without mocking API responses, bypassing verification, or
+// writing credentials into logs. Production has no such hook.
+async function verificationCode(account,purpose){
+  if(!process.env.RELAYIM_BROWSER_COMPOSE_PROJECT || !process.env.RELAYIM_BROWSER_COMPOSE_ENV_FILE)throw new Error('verification delivery fixture is required');
+  const args=['compose','--project-name',process.env.RELAYIM_BROWSER_COMPOSE_PROJECT,'--env-file',process.env.RELAYIM_BROWSER_COMPOSE_ENV_FILE,'-f','deploy/compose/docker-compose.yml','-f','deploy/compose/docker-compose.e2e.yml','exec','-T','relayim-user-api','awk','-F|','-v','account='+account,'-v','purpose='+purpose,'$1==account&&$2==purpose{v=$3}END{print v}','/runtime/verification.delivery'];
+  for(let i=0;i<40;i++){
+    try{const {stdout}=await execute('docker',args);if(/^\d{6}$/.test(stdout.trim()))return stdout.trim();}catch{}
+    await new Promise(resolve=>setTimeout(resolve,200));
+  }
+  throw new Error('verification delivery unavailable');
+}
 let browser;
 async function serve(realtime) {
   const listener=net.createServer();listener.listen(0,'127.0.0.1');await once(listener,'listening');
@@ -79,6 +93,24 @@ try{
   await conversation(b,'Full browser-a');await b.page.bringToFront();
   await b.page.locator('#messages article').filter({hasText:first}).waitFor();await outgoing.locator('[aria-label="已读"]').waitFor();
   console.log('PASS real UI friend request/accept and cross-node Kafka/Stream DeliverAck + ReadAck');
+
+  // Notification read is a different API/fact from the chat's Read Cursor.
+  await a.page.locator('#notifications-open').click();await a.page.getByText('好友申请已通过',{exact:true}).first().waitFor();
+  await a.page.getByRole('button',{name:'打开相关会话',exact:true}).first().click();await a.page.waitForFunction(()=>!document.querySelector('#notifications').open);
+  await a.page.locator('#notifications-open').click();await a.page.getByRole('button',{name:'标记已读',exact:true}).first().click();await a.page.getByText('暂无未读系统通知',{exact:true}).waitFor();await a.page.locator('#notifications-close').click();
+  await a.page.locator('#draft').fill('management-retained-draft');await a.page.locator('#conversation-manage').click();
+  for(const pref of ['pinned','manualUnread']){await a.page.locator('[data-preference='+pref+']').check();await a.page.locator('[data-preference='+pref+']:enabled').waitFor();}
+  await a.page.locator('[data-preference=hidden]').check();await a.page.waitForFunction(()=>!document.querySelector('#conversation-settings').open);
+  await signIn(a.page,originA,a.email);await a.page.locator('[data-tab=hidden]').click();await a.page.getByRole('button',{name:/Full browser-b/}).click();
+  await a.page.locator('#conversation-manage').click();assert.equal(await a.page.locator('[data-preference=pinned]').isChecked(),true);
+  await a.page.locator('[data-preference=hidden]').uncheck();await a.page.locator('[data-preference=hidden]:enabled').waitFor();await a.page.locator('#conversation-close').click();await a.page.locator('[data-tab=all]').click();
+  assert.equal(await a.page.locator('#draft').inputValue(),'management-retained-draft');await a.page.locator('#draft').fill('');
+  console.log('PASS real system notification navigation/read and account-scoped conversation preferences across reload');
+
+  await b.page.locator('#social-open').click();await b.page.locator('#social-body .social-row').filter({hasText:'Full browser-a'}).getByRole('button',{name:'查看资料',exact:true}).click();
+  b.page.once('dialog',dialog=>dialog.accept());await b.page.getByRole('button',{name:'拉黑好友',exact:true}).click();await b.page.getByRole('button',{name:'解除拉黑',exact:true}).waitFor();
+  b.page.once('dialog',dialog=>dialog.accept());await b.page.getByRole('button',{name:'解除拉黑',exact:true}).click();await b.page.getByRole('button',{name:'拉黑好友',exact:true}).waitFor();await closeSocial(b.page);
+  console.log('PASS real relationship profile and block/unblock lifecycle');
 
   for(let i=0;i<12;i++)await send(a.page,'reading-context-'+i+'-'+Date.now());
   await b.page.waitForFunction(()=>document.querySelectorAll('#messages article').length>=13);
@@ -174,6 +206,10 @@ try{
   await c.page.getByText('已退出群聊',{exact:true}).waitFor();await closeSocial(c.page);
   await a.page.locator('#members').click();await a.page.getByText('RelayIM 群聊 · 2 位成员',{exact:true}).waitFor();assert.equal(await a.page.locator('#social-body .social-row').filter({hasText:'Full browser-c'}).count(),0);await closeSocial(a.page);
   console.log('PASS real UI group creation, member list, invitation and member exit');
+  await a.page.locator('#members').click();await a.page.getByRole('button',{name:'邀请好友',exact:true}).click();await a.page.getByLabel('Full browser-c',{exact:true}).check();await a.page.locator('#social-body button[type=submit]').click();
+  const kickRow=a.page.locator('#social-body .social-row').filter({hasText:'Full browser-c'});await kickRow.waitFor();a.page.once('dialog',dialog=>dialog.accept());await kickRow.getByRole('button',{name:'移出群聊',exact:true}).click();await a.page.getByText('成员已移出',{exact:true}).waitFor();await closeSocial(a.page);
+  await b.page.locator('#members').click();await b.page.getByText('RelayIM 群聊 · 2 位成员',{exact:true}).waitFor();assert.equal(await b.page.getByRole('button',{name:'移出群聊',exact:true}).count(),0);await closeSocial(b.page);
+  console.log('PASS real group owner kick and ordinary-member permission-gated management');
 
   // A definite server rejection must survive reload/reconnect as terminal work,
   // not silently become another automatic publish attempt.
@@ -196,6 +232,24 @@ try{
   await a.page.locator('#pending-open').click();await a.page.locator('#pending-body .social-row').filter({hasText:refused}).getByRole('button',{name:'取消重试',exact:true}).click();
   await a.page.getByText('没有待发送消息',{exact:true}).waitFor();await a.page.locator('#pending-close').click();
   console.log('PASS real permanent rejection persists, does not replay on reconnect, and supports cancel retry');
+
+  const accountContext=await browser.newContext();contexts.push(accountContext);const accountPage=await accountContext.newPage();accountPage.setDefaultTimeout(30000);
+  const newEmail='browser-account-'+Date.now()+'@example.com';await accountPage.goto(originA);await accountPage.locator('#connect').click();await accountPage.locator('#auth-mode').selectOption('register');
+  await accountPage.locator('#credentials [name=account]').fill(newEmail);await accountPage.locator('#credentials [name=password]').fill('Relay1234');await accountPage.locator('#credentials [name=confirmPassword]').fill('Relay1234');await accountPage.locator('[name=nickname]').fill('Account E2E');
+  await accountPage.locator('#send-code').click();await accountPage.getByText('验证码已发送，请检查邮箱或短信',{exact:true}).waitFor();await accountPage.locator('[name=code]').fill(await verificationCode(newEmail,'register'));await accountPage.locator('#sign-in').click();
+  await accountPage.waitForFunction(()=>document.querySelector('#connection').textContent==='实时连接');await accountPage.locator('#account').click();await accountPage.getByText('昵称：Account E2E',{exact:true}).waitFor();
+  await accountPage.locator('input[name=avatar]').setInputFiles({name:'avatar.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1cAAAAASUVORK5CYII=','base64')});await accountPage.locator('#avatar-form button').click();await accountPage.getByText('头像已更新',{exact:true}).waitFor();
+  await accountPage.waitForFunction(()=>document.querySelector('.profile-avatar')?.complete && document.querySelector('.profile-avatar')?.naturalWidth>0);
+  await accountPage.locator('#account-sign-out').click();await accountPage.waitForFunction(()=>document.querySelector('#connection').textContent==='演示模式');
+  await accountPage.locator('#connect').click();await accountPage.locator('#auth-mode').selectOption('code');await accountPage.locator('#credentials [name=account]').fill(newEmail);
+  // Reset only the presentation timer by reloading; server-side purpose/rate
+  // checks are still authoritative and the verification code is real.
+  await accountPage.reload();await accountPage.locator('#connect').click();await accountPage.locator('#auth-mode').selectOption('code');await accountPage.locator('#credentials [name=account]').fill(newEmail);await accountPage.locator('#send-code').click();await accountPage.getByText('验证码已发送，请检查邮箱或短信',{exact:true}).waitFor();
+  await accountPage.locator('[name=code]').fill(await verificationCode(newEmail,'login'));await accountPage.locator('#sign-in').click();await accountPage.waitForFunction(()=>document.querySelector('#connection').textContent==='实时连接');
+  await accountPage.locator('#account').click();await accountPage.getByAltText('当前头像').waitFor();await accountPage.waitForFunction(()=>document.querySelector('.profile-avatar')?.naturalWidth>0);
+  await accountPage.locator('[name=oldPassword]').fill('Relay1234');await accountPage.locator('[name=newPassword]').fill('Relay5678');await accountPage.locator('#password-form [name=confirmPassword]').fill('Relay5678');await accountPage.locator('#password-form button').click();await accountPage.getByText('密码已修改，原登录已失效，请使用新密码登录',{exact:true}).waitFor();
+  await accountPage.locator('#credentials [name=account]').fill(newEmail);await accountPage.locator('#credentials [name=password]').fill('Relay5678');await accountPage.locator('#sign-in').click();await accountPage.waitForFunction(()=>document.querySelector('#connection').textContent==='实时连接');
+  console.log('PASS real account registration, verification login, private MinIO avatar preview and password rotation/re-login');
 }catch(error){
   // Fixture-only UI and frame identities; never log bearer protocols, tokens
   // or HTTP headers. Keep enough evidence to distinguish send vs receipt bugs.

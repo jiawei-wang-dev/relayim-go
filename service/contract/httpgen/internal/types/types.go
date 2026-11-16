@@ -411,12 +411,13 @@ type UserIdRequest struct {
 }
 
 type UserInfoResponse struct {
-	UserId      int64  `json:"userId"`
-	Nickname    string `json:"nickname"`
-	Avatar      string `json:"avatar"`
-	Description string `json:"description"`
-	Account     string `json:"account"`
-	Gender      int64  `json:"gender"`
+	UserId           int64  `json:"userId"`
+	Nickname         string `json:"nickname"`
+	Avatar           string `json:"avatar"`
+	Description      string `json:"description"`
+	Account          string `json:"account"`
+	Gender           int64  `json:"gender"`
+	AvatarPreviewUrl string `json:"avatarPreviewUrl,optional"`
 }
 
 type UserRegisterRequest struct {

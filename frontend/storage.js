@@ -3,7 +3,7 @@ let database;
 function open() {
   if (!database) {
     database = new Promise((resolve, reject) => {
-      const request = indexedDB.open('relayim-messages', 4);
+      const request = indexedDB.open('relayim-messages', 5);
       request.onupgradeneeded = () => {
         const db = request.result;
         const messages = db.objectStoreNames.contains('messages')
@@ -20,6 +20,9 @@ function open() {
         }
         if (!db.objectStoreNames.contains('sync')) db.createObjectStore('sync', { keyPath: ['owner', 'sessionID'] });
         if (!db.objectStoreNames.contains('drafts')) db.createObjectStore('drafts', { keyPath: ['owner', 'sessionID'] });
+        if (!db.objectStoreNames.contains('preferences')) {
+          db.createObjectStore('preferences', { keyPath: ['owner', 'sessionID'] }).createIndex('owner', 'owner');
+        }
         for (const name of ['outbox', 'receipts']) if (!db.objectStoreNames.contains(name)) {
           const store = db.createObjectStore(name, { keyPath: ['owner', 'key'] });
           store.createIndex('owner', 'owner');
@@ -80,6 +83,14 @@ export function commitBatch(db, owner, sessionID, rows, cursor) {
 }
 
 export const messageStore = {
+  preferences: (owner) => ownedRows('preferences', owner),
+  patchPreference: (owner, sessionID, patch) => mutate('preferences', store => {
+    const get = store.get([String(owner), String(sessionID)]);
+    get.onsuccess = () => {
+      const fields = Object.fromEntries(['pinned', 'muted', 'hidden', 'manualUnread'].filter(key => key in patch).map(key => [key, Boolean(patch[key])]));
+      store.put({ ...get.result, ...fields, owner: String(owner), sessionID: String(sessionID) });
+    };
+  }),
   async save(owner, sessionID, rows, cursor) {
     return commitBatch(await open(), String(owner), sessionID, rows, cursor);
   },
