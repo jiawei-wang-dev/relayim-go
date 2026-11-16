@@ -110,6 +110,8 @@ Linux CI 还暴露了测试夹具的 UID 差异：容器写出的验证码文件
 
 健康检查故障测试也不再固定 sleep 6 秒后检查 `!= healthy`。Docker 有连续失败次数阈值，`starting` 更不能算故障检测成功。E2E 明确叠加 `docker-compose.e2e.yml`，仅将被测 Gateway/User API 的连续失败次数设为 2，保留原探针和间隔，不修改默认部署配置；分别验证停依赖前为 `healthy`、停机后真实进入 `unhealthy`，再恢复并验证去重及资金效果。
 
+恢复阶段先确认 Redis/MySQL 自身健康，再启动既有应用并逐项等待 `running/healthy`，允许 Docker 的既有重启退避完成；不能让 `compose up --wait` 对上一次故障遗留的 `unhealthy` 状态立即判失败，也不能把退出容器遗留的健康状态当成恢复。所有业务及资金断言继续保留。
+
 完整回归还发现：`kq.WithSyncPush()` 只保证调用同步，底层 Writer 的默认 `RequiredAcks=0` 仍可能在 Kafka 停机时返回成功。保留现有 PusherManager 接口，使用项目已有 kafka-go 增加小型 Producer 适配器，明确 `RequireAll`、同步写及 Hash 会话分区。`TestProducerRequiresBrokerAcknowledgementAndStableKeyPartition`、`TestProducerCannotReportSuccessWithoutBroker` 与真实 Kafka 停机测试共同验证。上线需停旧 Producer、排空 Store/Route 后切换，不能混跑旧 LeastBytes 与新 Hash 并声称会话有序。单 broker 本地环境仍没有多副本故障容忍能力。
 
 确认 Kafka 真正失败后，恢复测试进一步暴露过期红包 Outbox 的初始化死循环。现在迟到事件创建不可领取的过期标记并进入原退款调度，仍可完成历史消息 Publish；已有领取记录不覆盖，已清理的红包也不会重建可领取金额。`TestExpiredOutboxReplayPublishesWithoutResurrectingClaimableMoney` 覆盖首次过期初始化、已有领取记录及清理后的重复回放。故障恢复等待上限与既有最大 64 秒退避保持一致，不删除或跳过故障断言。

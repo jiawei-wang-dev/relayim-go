@@ -194,29 +194,37 @@ echo 'e2e: service restart recovery verified'
 # Dependency outages must surface through Compose health and recover without
 # duplicate money/message effects.
 wait_docker_health() {
-  local service="$1" expected="$2" health_deadline health_state="unknown" container_id
-  health_deadline=$((SECONDS+60))
-  container_id="$("${compose[@]}" ps -q "$service")"
+  local service="$1" expected="$2" health_deadline health_state="unknown" process_state="unknown" container_id
+  health_deadline=$((SECONDS+${3:-60}))
+  container_id="$("${compose[@]}" ps -q -a "$service")"
   [[ -n "$container_id" ]] || { echo "e2e: missing health target $service" >&2; return 1; }
   while ((SECONDS<health_deadline)); do
-    health_state="$(docker inspect -f '{{.State.Health.Status}}' "$container_id")"
-    [[ "$health_state" == "$expected" ]] && return
+    read -r process_state health_state <<<"$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container_id")"
+    [[ "$process_state" == running && "$health_state" == "$expected" ]] && return
     sleep 1
   done
-  echo "e2e: Docker health transition timed out: $service expected=$expected actual=$health_state" >&2
+  echo "e2e: Docker health transition timed out: $service expected=$expected actual=$process_state/$health_state" >&2
   return 1
+}
+recover_apps() {
+  # Dependencies are explicitly restored first. Do not make Compose fail fast
+  # on stale unhealthy states while restart-on-failure is still backing off.
+  "${compose[@]}" up -d --no-deps "$@" >/dev/null
+  for service in "$@"; do wait_docker_health "$service" healthy 180; done
 }
 wait_docker_health relayim-gateway healthy
 "${compose[@]}" stop redis >/dev/null
 wait_docker_health relayim-gateway unhealthy
 "${compose[@]}" start redis >/dev/null
-"${compose[@]}" up -d --wait relayim-user-rpc relayim-user-api relayim-offline relayim-redpacket relayim-message-worker relayim-realtime-a relayim-realtime-b relayim-gateway >/dev/null
+wait_docker_health redis healthy
+recover_apps relayim-user-rpc relayim-user-api relayim-offline relayim-redpacket relayim-message-worker relayim-realtime-a relayim-realtime-b relayim-gateway
 echo 'e2e: Redis outage recovery verified'
 wait_docker_health relayim-user-api healthy
 "${compose[@]}" stop mysql >/dev/null
 wait_docker_health relayim-user-api unhealthy
 "${compose[@]}" start mysql >/dev/null
-"${compose[@]}" up -d --wait mysql canal relayim-user-rpc relayim-user-api relayim-offline relayim-redpacket relayim-message-worker relayim-realtime-a relayim-realtime-b relayim-gateway >/dev/null
+wait_docker_health mysql healthy
+recover_apps canal relayim-user-rpc relayim-user-api relayim-offline relayim-redpacket relayim-message-worker relayim-realtime-a relayim-realtime-b relayim-gateway
 [[ "$(mysql_scalar "SELECT COUNT(*) FROM message WHERE sender_id=$user_a AND client_message_id='single-once'")" == 1 ]]
 [[ "$(mysql_scalar "SELECT COUNT(*) FROM balance_log WHERE user_id=$user_a AND type=12 AND related_id=$expired")" == 1 ]]
 echo 'e2e: MySQL outage recovery verified'
