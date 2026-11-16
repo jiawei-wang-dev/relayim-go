@@ -209,8 +209,12 @@ wait_docker_health() {
 recover_apps() {
   # Dependencies are explicitly restored first. Do not make Compose fail fast
   # on stale unhealthy states while restart-on-failure is still backing off.
-  "${compose[@]}" up -d --no-deps "$@" >/dev/null
-  for service in "$@"; do wait_docker_health "$service" healthy 180; done
+  # A batch of explicitly selected services can still enforce dependencies
+  # between those services even with --no-deps. Restore in dependency order.
+  for service in "$@"; do
+    "${compose[@]}" up -d --no-deps "$service" >/dev/null
+    wait_docker_health "$service" healthy 180
+  done
 }
 wait_docker_health relayim-gateway healthy
 "${compose[@]}" stop redis >/dev/null
