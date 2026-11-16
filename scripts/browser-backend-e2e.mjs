@@ -89,7 +89,7 @@ try{
   await a.page.evaluate(async()=>{const {messageStore}=await import('/storage.js');const original=messageStore.confirmOutgoing;let gate=true;messageStore.confirmOutgoing=async(...args)=>{const row=(await messageStore.outgoing(args[0])).find(row=>row.clientMessageId===args[1] && row.content.startsWith('delayed-real-SendAck-'));if(gate && row){gate=false;await new Promise(resolve=>window.__releaseAck=resolve);}return original(...args);};});
   const delayed='delayed-real-SendAck-'+Date.now();const delayedRow=await send(a.page,delayed);
   const delayedID=await a.page.evaluate(()=>window.__sent.filter(frame=>frame.type===1).at(-1).clientMessageId);
-  await a.page.waitForFunction(clientID=>{const ack=window.__received.find(frame=>frame.type==='ack'&&frame.clientMessageId===clientID);return ack && window.__received.some(frame=>frame.type==='delivery_ack'&&frame.messageId===ack.messageId);},delayedID);
+  await a.page.waitForFunction(clientID=>{const ack=window.__received.find(frame=>frame.type==='ack'&&frame.clientMessageId===clientID);return typeof window.__releaseAck==='function' && ack && window.__received.some(frame=>frame.type==='delivery_ack'&&frame.messageId===ack.messageId);},delayedID);
   await a.page.evaluate(()=>window.__releaseAck());await delayedRow.locator('[aria-label="已送达"]').waitFor();
   console.log('PASS real DeliverAck remains applied when SendAck persistence is deliberately delayed');
 
