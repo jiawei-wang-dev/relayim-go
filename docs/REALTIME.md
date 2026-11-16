@@ -108,6 +108,25 @@ handshake has not yet reached local readiness, the consumer leaves the entry
 Pending; it ACKs only after delivery or after route ownership genuinely moves
 or expires.
 
+XACK and XDEL now execute in one single-key Lua script for this node's sole
+delivery group. This removes the process/network-failure window between
+clearing Pending and deleting the retained entry. A failed invocation can be
+retried; duplicate invocation is idempotent. This is still only enqueue-stage
+confirmation, never client DeliverAck or ReadAck. Do not add another consuming
+group to the same stream without revisiting deletion ownership, and do not
+blindly trim Pending entries to implement node garbage collection.
+
+New IM messages use `event.MessageTime`: UTC rounded to milliseconds before
+identity reservation, Kafka publish and SendAck. Store explicitly writes the
+same precision, independent of SQL mode. Route/SendAck projections of legacy
+sub-millisecond events match the historical default MySQL rounding. Duplicate
+comparison accepts the historical rounded or truncated projection only while
+still requiring every other identity/content field to match. Existing rows are
+not rewritten; History and persisted Read Cursors use the database position.
+For historical deployments using `TIME_TRUNCATE_FRACTIONAL`, drain old events
+before upgrading and refresh History for their persisted position; live replay
+cannot infer a past database SQL mode from an event alone.
+
 Shutdown first makes readiness fail, stops the node Stream consumer, cancels
 and closes all connections, waits for pumps through HTTP draining,
 compare-deletes routes, revokes the etcd lease, flushes/closes the synchronous

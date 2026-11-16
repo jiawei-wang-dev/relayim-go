@@ -13,6 +13,7 @@ import (
 )
 
 type fakeRepository struct {
+	summaries         []Summary
 	ack               int64
 	messages          []generated.Message
 	notifications     []generated.SystemNotification
@@ -133,6 +134,9 @@ func (f *fakeRepository) AdvanceACK(_ context.Context, _ int64, _ int64, id int6
 	return f.ack, nil
 }
 func (f *fakeRepository) Summaries(context.Context, int64, int) ([]Summary, error) {
+	if f.summaries != nil {
+		return f.summaries, nil
+	}
 	return []Summary{{SessionID: 9, Unread: 2}}, nil
 }
 func (f *fakeRepository) InsertNotification(_ context.Context, p event.NotificationPayload) (bool, error) {

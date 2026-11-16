@@ -32,6 +32,34 @@ ACKing cannot lose work. This is the selected pull-without-delete + ACK model;
 there is no Processing state to become permanently stuck. The deprecated
 `unreadOfflineCount` remains response metadata only.
 
+## Restoring the requester's own reading state
+
+`GET /api/offline/data?idFormat=string` preserves the existing summary fields
+(`SessionID`, `LastMessageID`, `Content`, `CreatedTime`, `Unread`) and adds:
+
+- `lastReadMessageId`: the authenticated member's own read position (0 if unset).
+- `lastReadMessageCreatedTime`: UTC message time, omitted when no read position exists.
+- `unreadMessageCount`: incoming messages after that composite read position;
+  the requester's own messages do not count. Single and group sessions both use
+  independent member cursors. Inactive memberships/sessions are excluded.
+
+Legacy `Unread` continues to mean Offline synchronization backlog, including
+messages not yet acknowledged as durably synchronized; it is not chat unread.
+A single SQL statement snapshots the latest position, own cursor and both
+counts. It uses existing indexes and fields; no migration or per-message read
+receipt is added. Exact counts are query-time work, not a large-group aggregate
+optimization. The existing summary service limit remains 100 sessions.
+
+The browser restores this state on login/refresh/reconnect even for unopened
+conversations. Local message pages do not replace the full server count. Live
+messages beyond the summary boundary are added once, and older HTTP snapshots
+cannot roll back an already confirmed Read Cursor. ReadAck results refresh the
+authoritative summaries; missed results are retried by the durable receipt
+queue. Offline/IndexedDB sync positions are never used to mark messages read.
+As with the independent Store/Route groups, badges are an eventually consistent
+projection; a refresh reconciles durable state rather than proving no event is
+currently in flight.
+
 ## History
 
 History uses the exclusive cursor `(beforeCreatedTime,beforeMessageId)` and the

@@ -1,7 +1,33 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { comparePosition, applyReadCursor, latestVisibleIncoming, persistAndAcknowledge } from './message-state.js';
+import { comparePosition, applyReadCursor, latestVisibleIncoming, persistAndAcknowledge, restoreOwnRead, updateUnread } from './message-state.js';
 import { commitBatch } from './storage.js';
+
+test('restore own reading independently of sync, loaded pages and live duplicates', () => {
+  const time = '2026-11-16T00:00:00.124Z';
+  const t = { messages: [], localCursor: '120' };
+  const summary = { lastReadMessageId: '100', lastReadMessageCreatedTime: time, unreadMessageCount: 20,
+    LastMessageID: '120', CreatedTime: time, Unread: 0 };
+  restoreOwnRead(t, summary);
+  assert.equal(t.unread, 20);
+  assert.equal(t.confirmedRead.messageId, '100');
+  assert.equal(t.localCursor, '120');
+  restoreOwnRead(t, { ...summary, LastMessageID: '110', unreadMessageCount: 10 });
+  assert.equal(t.unread, 20); // Older summary at the same read position.
+  t.messages.push({ messageId: '115', createdTime: time, mine: false }, { messageId: '121', createdTime: time, mine: false }, { messageId: '122', createdTime: time, mine: true });
+  updateUnread(t);
+  assert.equal(t.unread, 21); // History row already included in server count.
+  t.confirmedRead = { messageId: '121', createdTime: time };
+  updateUnread(t);
+  assert.equal(t.unread, 0);
+  restoreOwnRead(t, summary); // Delayed HTTP response must not roll back.
+  assert.equal(t.confirmedRead.messageId, '121');
+  assert.equal(t.unread, 0);
+  const otherUser = { messages: [] };
+  restoreOwnRead(otherUser, { ...summary, lastReadMessageId: '0', lastReadMessageCreatedTime: null, unreadMessageCount: 25 });
+  assert.equal(otherUser.unread, 25);
+  assert.equal(otherUser.confirmedRead, undefined);
+});
 
 test('timestamp precision and same-millisecond IDs preserve History order', () => {
   const rows = [

@@ -264,6 +264,10 @@ type OfflineAckRequest {
 }
 
 type OfflineDataResponse {
+	// User-visible unread state is independent of Offline synchronization.
+	LastReadMessageId int64 `json:"lastReadMessageId"`
+	LastReadMessageCreatedTime string `json:"lastReadMessageCreatedTime,optional"`
+	UnreadMessageCount int64 `json:"unreadMessageCount"`
 	Type           int32  `json:"type"`
 	SessionType    int32  `json:"sessionType"`
 	SessionId      int64  `json:"sessionId"`

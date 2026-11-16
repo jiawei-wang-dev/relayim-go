@@ -188,7 +188,7 @@ func EncodeReadAckNotification(sessionID, messageID, readerUserID int64, readAt 
 		if position[0].IsZero() {
 			return nil, errors.New("invalid read ACK position")
 		}
-		created := position[0].UTC().Truncate(time.Millisecond)
+		created := MessageTime(position[0])
 		value.MessageCreatedTime = &created
 	}
 	return json.Marshal(value)

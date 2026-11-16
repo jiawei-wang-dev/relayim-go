@@ -1,5 +1,14 @@
 # RedPacket reliability
 
+Status: **frozen by user request (2026-11-16)**. This document describes retained
+historical implementation, not an active development plan or an attribution of
+personal work. No new RedPacket features, business fixes or schema changes are
+included in the current IM improvement round. Existing regression tests remain.
+The process entrypoint only adopts the shared RPC signing configuration needed
+to remain compatible with the secured User RPC server; its business logic is
+unchanged. Freeze does not disable or remove existing endpoints. Do not expose
+this demonstration module as a production payment system.
+
 ## Financial invariants
 
 All amounts are signed `int64` cents; API decimal strings are parsed without

@@ -18,6 +18,8 @@ RelayIM-Go is a distributed instant-messaging backend built with Go and go-zero,
 
 Kafka and Redis Streams decouple durable storage from online delivery, MySQL preserves business facts, and Prometheus / Grafana expose runtime behavior.
 
+Scope update: RedPacket is frozen; historical code and regression coverage remain, but no RedPacket business development is planned. Current improvements focus on IM timestamp precision, restoring independent read state, atomic Stream acknowledgement, and internal RPC authentication. See the [living improvement notes](docs/INTERVIEW_IMPROVEMENTS.md#红包冻结后的-im-优化).
+
 ## Architecture preview
 
 <p align="center">

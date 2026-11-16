@@ -1,5 +1,5 @@
 import { parseWire, wireBody } from './wire.js';
-import { comparePosition, advancePosition, applyReadCursor, latestVisibleIncoming, persistAndAcknowledge } from './message-state.js';
+import { comparePosition, advancePosition, applyReadCursor, latestVisibleIncoming, persistAndAcknowledge, restoreOwnRead, updateUnread } from './message-state.js';
 import { messageStore } from './storage.js';
 import { ReceiptQueue } from './receipt-queue.js';
 
@@ -216,7 +216,7 @@ async function sync() {
   const results = await Promise.allSettled([
     pages('/api/contact/' + user + '/friend', owner.token),
     pages('/api/group/user/' + user, owner.token),
-    api('/api/offline/data'),
+    api('/api/offline/data?idFormat=string', undefined, owner.token),
   ]);
   if (account !== owner) return;
   const [friends, groups, offline] = results.map((r) => r.value || []);
@@ -233,6 +233,7 @@ async function sync() {
     const kind = item.sessionType == null ? undefined : Number(item.sessionType);
     const t = addThread(key, { name: item.name || '会话 ' + key, kind, peer: kind === 0 ? id(item.senderId) : '' });
     if (!t) continue;
+    restoreOwnRead(t, item);
     if (!t.time || Date.parse(item.lastMsgTime ?? item.CreatedTime) >= Date.parse(t.time)) {
       t.time = item.lastMsgTime ?? item.CreatedTime;
       t.preview = item.lastMsgContent ?? item.Content;
@@ -242,6 +243,28 @@ async function sync() {
   $('notice').textContent = results.some((r) => r.status === 'rejected') ? '部分会话未能同步，请点击刷新重试。' : '';
   try { await restoreOutgoing(owner); }
   catch (error) { if (account === owner) $('notice').textContent = error.message; }
+}
+
+let readSummaryRefresh;
+async function refreshReadSummaries(owner) {
+  // Coalesce a burst of results, but schedule a new fetch if a result arrives
+  // while the previous snapshot is in flight.
+  if (readSummaryRefresh?.owner === owner) { readSummaryRefresh.again = true; return; }
+  const refresh = { owner };
+  readSummaryRefresh = refresh;
+  try {
+    do {
+      refresh.again = false;
+      const rows = await api('/api/offline/data?idFormat=string', undefined, owner.token);
+      if (account !== owner) return;
+      for (const row of rows) {
+        const t = threads.get(id(row.sessionId ?? row.SessionID));
+        if (t) restoreOwnRead(t, row);
+      }
+      renderList();
+    } while (refresh.again);
+  } catch (error) { if (account === owner) $('notice').textContent = error.message; }
+  finally { if (readSummaryRefresh === refresh) readSummaryRefresh = undefined; }
 }
 
 async function restoreOutgoing(owner) {
@@ -289,6 +312,7 @@ function merge(t, rows) {
     }
   }
   t.messages.sort(comparePosition);
+  updateUnread(t);
   if (t.peerRead) applyReadCursor(t.messages, t.peerRead);
   const latest = t.messages.at(-1);
   if (latest) {
@@ -404,6 +428,7 @@ function markVisibleRead() {
   }
   const candidate = latestVisibleIncoming(active.messages, visible);
   if (!candidate) return;
+  if (active.confirmedRead && comparePosition(candidate, active.confirmedRead) <= 0) return;
   active.localRead = advancePosition(active.localRead, candidate);
   if (!active.sentRead || comparePosition(active.localRead, active.sentRead) > 0) {
     active.sentRead = active.localRead;
@@ -489,11 +514,9 @@ function connect() {
       const t = addThread(key, { name: '会话 ' + key, kind: row.sessionType, peer: id(mine ? row.receiverId : row.senderId) });
       t.kind ??= row.sessionType;
       if (!t.peer && t.kind === 0) t.peer = id(mine ? row.receiverId : row.senderId);
-      const seen = t.messages.some((m) => m.messageId === id(row.messageId));
       merge(t, [row]);
       if (!mine) {
         if (t.kind === 0) receipt('deliver_ack', key, id(row.messageId));
-        if (!seen) t.unread++;
       }
       render(t === active);
     }
@@ -523,9 +546,10 @@ function connect() {
       const target = t.messages.find((row) => row.messageId === id(frame.messageId));
       if (target) {
         t.confirmedRead = advancePosition(t.confirmedRead, target);
-        t.unread = t.messages.filter((row) => !row.mine && row.messageId && comparePosition(row, t.confirmedRead) > 0).length;
+        updateUnread(t);
         renderList();
       }
+      refreshReadSummaries(owner);
     }
   };
 }

@@ -114,7 +114,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	rpcServer.AddUnaryInterceptors(metric.UnaryServerInterceptor)
+	rpcServer.AddUnaryInterceptors(signer.UnaryServiceServer(userrpc.AllowServiceRPC), metric.UnaryServerInterceptor)
 	metricsListener, err := net.Listen("tcp", config.MetricsAddr)
 	if err != nil {
 		return fmt.Errorf("user RPC metrics listener initialization failed: %w", err)

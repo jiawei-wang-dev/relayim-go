@@ -207,15 +207,18 @@ type OfflineDataReq struct {
 }
 
 type OfflineDataResponse struct {
-	Type           int32  `json:"type"`
-	SessionType    int32  `json:"sessionType"`
-	SessionId      int64  `json:"sessionId"`
-	SenderId       int64  `json:"senderId"`
-	Avatar         string `json:"avatar"`
-	Name           string `json:"name"`
-	LastMsgContent string `json:"lastMsgContent"`
-	LastMsgTime    string `json:"lastMsgTime"`
-	Count          int32  `json:"count"`
+	LastReadMessageId          int64  `json:"lastReadMessageId"`
+	LastReadMessageCreatedTime string `json:"lastReadMessageCreatedTime,optional"`
+	UnreadMessageCount         int64  `json:"unreadMessageCount"`
+	Type                       int32  `json:"type"`
+	SessionType                int32  `json:"sessionType"`
+	SessionId                  int64  `json:"sessionId"`
+	SenderId                   int64  `json:"senderId"`
+	Avatar                     string `json:"avatar"`
+	Name                       string `json:"name"`
+	LastMsgContent             string `json:"lastMsgContent"`
+	LastMsgTime                string `json:"lastMsgTime"`
+	Count                      int32  `json:"count"`
 }
 
 type OfflineMessageRequest struct {

@@ -76,7 +76,11 @@ func run(ctx context.Context) error {
 		return err
 	}
 	defer publishers.Close()
-	rpcConnection, err := grpc.NewClient(config.UserRPCAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	signer, err := auth.NewIdentitySigner(config.IdentitySecret, time.Minute)
+	if err != nil {
+		return err
+	}
+	rpcConnection, err := grpc.NewClient(config.UserRPCAddr, grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithUnaryInterceptor(signer.UnaryServiceClient("redpacket")))
 	if err != nil {
 		return errors.New("red packet User RPC dependency initialization failed")
 	}
@@ -136,10 +140,6 @@ func run(ctx context.Context) error {
 		return err
 	}
 	expiration, err := redpacket.NewExpirationRunner(store, state, lock, redpacket.ExpirationConfig{Interval: config.ExpirationInterval, LockTTL: config.ExpirationLockTTL, ProcessingTimeout: config.ProcessingTimeout, BatchSize: int(config.BatchSize)}, metric)
-	if err != nil {
-		return err
-	}
-	signer, err := auth.NewIdentitySigner(config.IdentitySecret, time.Minute)
 	if err != nil {
 		return err
 	}

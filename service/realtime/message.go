@@ -142,7 +142,7 @@ func (h *MessageHandler) Handle(ctx context.Context, connection *Connection, pay
 		}
 		return marshalOutbound(Outbound{Type: "ack", Success: false, Code: reason, ClientMessageID: clientID})
 	}
-	created := h.now().UTC()
+	created := event.MessageTime(h.now())
 	message := CanonicalMessage{MessageID: h.ids.NextID(), ClientMessageID: clientID, SenderID: connection.userID, ReceiverID: receiverID, SessionID: sessionID, SessionType: inbound.SessionType, MessageType: inbound.Type, Content: inbound.Content, CreatedTime: created}
 	ctx = auth.WithIdentity(ctx, auth.Identity{UserID: connection.userID, SessionID: connection.sessionID})
 	publishCtx, publishCancel := context.WithTimeout(ctx, h.rpcTimeout)

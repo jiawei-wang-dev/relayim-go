@@ -401,6 +401,53 @@ func TestDeliveryVisibleRouteBeforeLocalReadyRemainsPending(t *testing.T) {
 	}
 }
 
+func TestDeliveryAcknowledgementAtomicallyRemovesPendingAndEntry(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	defer client.Close()
+	consumer, _ := NewDeliveryConsumer(client, NewChannelManager(), DeliveryConsumerConfig{Namespace: "atomic-test", NodeID: "node-a", ConsumerName: "test", ReadBlock: time.Millisecond, ClaimIdle: time.Second, BatchSize: 10, MaxDeliveries: 3})
+	ctx := context.Background()
+	if err := consumer.Initialize(ctx); err != nil {
+		t.Fatal(err)
+	}
+	id := client.XAdd(ctx, &redis.XAddArgs{Stream: consumer.stream, Values: map[string]any{"test": "entry"}}).Val()
+	if _, err := client.XReadGroup(ctx, &redis.XReadGroupArgs{Group: DeliveryConsumerGroup, Consumer: "test", Streams: []string{consumer.stream, ">"}, Count: 1}).Result(); err != nil {
+		t.Fatal(err)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := consumer.ack(cancelled, id); err == nil {
+		t.Fatal("cancelled ACK succeeded")
+	}
+	if client.XPending(ctx, consumer.stream, DeliveryConsumerGroup).Val().Count != 1 || client.XLen(ctx, consumer.stream).Val() != 1 {
+		t.Fatal("failed operation lost pending entry")
+	}
+	if err := consumer.ack(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if client.XPending(ctx, consumer.stream, DeliveryConsumerGroup).Val().Count != 0 || client.XLen(ctx, consumer.stream).Val() != 0 {
+		t.Fatal("pending or entry retained after ACK")
+	}
+	if err := consumer.ack(ctx, id); err != nil {
+		t.Fatalf("ACK replay not idempotent: %v", err)
+	}
+}
+
+func TestMessageHandlerCanonicalizesTimestampBeforePublishing(t *testing.T) {
+	publisher := &publisherStub{}
+	handler, _ := NewMessageHandler(&validatorStub{allowed: true}, publisher, &sequenceIDs{}, time.Second)
+	handler.now = func() time.Time { return time.Date(2026, 11, 16, 0, 0, 0, 123800000, time.UTC) }
+	connection := testConnection(t, 42, "precision", newFakeSocket(), &fakeRoutes{}, 1)
+	response := handler.Handle(context.Background(), connection, []byte(`{"clientMessageId":"precision","receiverId":43,"sessionId":50,"sessionType":0,"type":1,"content":"hello"}`))
+	var ack Outbound
+	if err := json.Unmarshal(response, &ack); err != nil {
+		t.Fatal(err)
+	}
+	if !ack.Success || publisher.message.CreatedTime.Nanosecond() != 124000000 {
+		t.Fatalf("ack=%s published=%v", response, publisher.message.CreatedTime)
+	}
+}
+
 func TestHandshakeAuthOriginAndRevocation(t *testing.T) {
 	config := validConfig()
 	managerTokens, err := auth.NewManager(config.JWT)

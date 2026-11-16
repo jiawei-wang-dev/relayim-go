@@ -196,6 +196,25 @@ of KI-044 through KI-053.
 KI-041, KI-042, KI-051, and external credential rotation remain open or bounded
 as described.
 
+## IM-only follow-up (2026-11-16)
+
+RedPacket is frozen by user request. Historical RedPacket resolutions above
+remain historical; the request-ID collision/intent findings from the latest
+review are deferred, not claimed fixed. See the scope and interview evidence in
+[INTERVIEW_IMPROVEMENTS.md](INTERVIEW_IMPROVEMENTS.md#红包冻结后的-im-优化).
+
+| ID | Finding | Current working-tree correction |
+|---|---|---|
+| KI-054 | Sub-millisecond Kafka time versus MySQL DATETIME(3) produces false duplicate conflicts. | Canonical UTC millisecond event time; explicit Store precision; compatible legacy replay; real MySQL regression. |
+| KI-055 | Own Read Cursor and unread badges disappear after refresh. | Authenticated summary includes own cursor and separate reading unread count; browser restores independently of Offline ACK. |
+| KI-056 | Separate XACK/XDEL leaves unreclaimable retained entries after a failure between commands. | Single-key Lua acknowledgement/removal; cancellation/replay and real Redis assertions. |
+| KI-057 | Internal User RPC methods accept unsigned calls; host port defaults to all interfaces. | Signed service/method/body/time interceptor, deny-default permissions, loopback host publication; seven-method transport tests. |
+
+These rows describe this round's implemented and locally tested changes;
+verify remote CI against the matching commit separately. Production TLS/mTLS, per-service credentials,
+large-group count aggregation and abandoned-node lifecycle automation remain
+outside this bounded change.
+
 ## Resolution rules
 
 1. A row is closed only when its fix and regression test are committed.

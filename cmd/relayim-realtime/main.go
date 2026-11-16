@@ -74,7 +74,11 @@ func run(ctx context.Context) (runErr error) {
 	if err != nil {
 		return err
 	}
-	rpcConn, err := grpc.NewClient(config.UserRPCAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	signer, err := auth.NewIdentitySigner(os.Getenv("RELAYIM_INTERNAL_IDENTITY_SECRET"), time.Minute)
+	if err != nil {
+		return err
+	}
+	rpcConn, err := grpc.NewClient(config.UserRPCAddr, grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithUnaryInterceptor(signer.UnaryServiceClient("realtime")))
 	if err != nil {
 		return errors.New("User RPC dependency initialization failed")
 	}
@@ -98,10 +102,6 @@ func run(ctx context.Context) (runErr error) {
 	defer func() { runErr = errors.Join(runErr, pushers.Close()) }()
 	userClient := pb.NewUserRpcClient(rpcConn)
 	validator, err := realtime.NewGRPCValidator(userClient)
-	if err != nil {
-		return err
-	}
-	signer, err := auth.NewIdentitySigner(os.Getenv("RELAYIM_INTERNAL_IDENTITY_SECRET"), time.Minute)
 	if err != nil {
 		return err
 	}

@@ -129,23 +129,40 @@ try {
     { messageId: '726913028331520120', senderId: '1002', sessionId: '2001', sessionType: 0, content: 'visible incoming', createdTime },
     { messageId: '726913028331520100', senderId: '1001', sessionId: '2001', sessionType: 0, content: 'earlier outgoing', createdTime },
   ];
+  let confirmedReadID;
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     let data;
     if (path === '/api/user/loginPassword') data = { userId: '1001', token: 'browser-test-token', nickname: 'Test' };
     else if (path === '/api/contact/1001/friend') data = { items: [{ sessionId: '2001', userId: '1002', nickname: '测试会话' }], hasMore: false };
-    else if (path === '/api/group/user/1001') data = { items: [], hasMore: false };
-    else if (path === '/api/offline/data') data = [];
+    else if (path === '/api/group/user/1001') data = { items: [{ sessionId: '2003', name: '未打开群聊' }], hasMore: false };
+    else if (path === '/api/offline/data') {
+      const lastRead = await page.evaluate(() => window.testFrames?.filter((frame) => frame.type === 'read_ack' && String(frame.sessionId) === '2001').at(-1)?.messageId);
+      if (lastRead) confirmedReadID = lastRead;
+      data = [
+        { SessionID: '2001', LastMessageID: rows[0].messageId, CreatedTime: createdTime, Content: 'last preview', Unread: 0,
+          lastReadMessageId: confirmedReadID || rows[2].messageId, lastReadMessageCreatedTime: createdTime, unreadMessageCount: confirmedReadID ? 0 : 1 },
+        { SessionID: '2003', LastMessageID: '9000', CreatedTime: createdTime, Content: 'unopened unread', Unread: 0,
+          lastReadMessageId: '0', lastReadMessageCreatedTime: null, unreadMessageCount: 7 },
+      ];
+    }
     else if (path === '/api/offline/historical/messages') data = rows;
     else if (path === '/api/offline/messages') data = { messages: [], lastAckMessageId: '0' };
     else throw new Error(`unexpected browser API request ${path}`);
     await route.fulfill({ json: { code: 0, data, message: 'ok' } });
   });
+  // Synced to the incoming message, but not read: these remain independent.
+  await page.evaluate(async (rows) => {
+    const { messageStore } = await import('/storage.js');
+    await messageStore.save('1001', '2001', rows, rows[1].messageId);
+  }, rows);
   await page.reload();
   await page.locator('#connect').click();
   await page.locator('[name="account"]').fill('browser@example.com');
   await page.locator('[name="password"]').fill('Browser-test-123');
   await page.locator('#sign-in').click();
+  await page.waitForFunction(() => [...document.querySelectorAll('.thread')].some((row) => row.textContent.includes('测试会话') && row.querySelector('.badge')?.textContent === '1'));
+  assert.equal(await page.getByRole('button', { name: /未打开群聊/ }).locator('.badge').textContent(), '7');
   await page.getByRole('button', { name: /测试会话/ }).click();
   await page.bringToFront();
   await page.waitForFunction(() => document.querySelectorAll('#messages article').length === 3);
@@ -170,6 +187,7 @@ try {
   await page.waitForTimeout(150);
   assert.equal(await page.evaluate(() => window.testFrames.some((frame) => frame.type === 'deliver_ack' && String(frame.sessionId) === '2002')), false);
   console.log('PASS browser first-open ReadAck, cumulative read cursor and group delivery boundary');
+  await page.waitForFunction(() => [...document.querySelectorAll('.thread')].some((row) => row.textContent.includes('测试会话') && !row.querySelector('.badge')));
 
   // Exercise the actual composer: storage commit gates network transmission.
   await page.evaluate(async () => {
@@ -193,6 +211,10 @@ try {
   await page.locator('[name="password"]').fill('Browser-test-123');
   await page.locator('#sign-in').click();
   await page.waitForFunction((clientID) => window.testFrames.some((frame) => frame.clientMessageId === clientID), originalClientID);
+  await page.waitForFunction(() => [...document.querySelectorAll('.thread')].some((row) => row.textContent.includes('测试会话') && !row.querySelector('.badge')));
+  assert.equal(await page.getByRole('button', { name: /未打开群聊/ }).locator('.badge').textContent(), '7');
+  assert.equal(await page.locator('#messages article').count(), 0);
+  console.log('PASS refresh restores own Read Cursor and unopened group unread independently of Offline ACK');
   await page.evaluate((clientMessageId) => window.testSocket.onmessage({ data: JSON.stringify({ type: 'ack', success: true, clientMessageId, messageId: '726913028331520160', createdTime: '2026-11-16T00:00:00Z' }) }), originalClientID);
   await page.waitForFunction(async () => {
     const { messageStore } = await import('/storage.js');

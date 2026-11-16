@@ -87,3 +87,24 @@ func TestPublisherDoesNotTrustLegacyUnconfirmedAcceptanceCache(t *testing.T) {
 		t.Fatal("legacy acks=0 cache bypassed broker confirmation")
 	}
 }
+
+func TestPublisherPreservesLegacyReservationBytesAndProjectsSQLTime(t *testing.T) {
+	ctx := context.Background()
+	cache := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: cache.Addr()})
+	defer client.Close()
+	created := time.Date(2026, 11, 16, 0, 0, 0, 123800000, time.UTC)
+	message := CanonicalMessage{MessageID: 11, ClientMessageID: "old-reservation", SenderID: 1, ReceiverID: 2, SessionID: 3, MessageType: 1, Content: "hello", CreatedTime: created}
+	payload, _ := event.EncodeMessage(event.NewMessage("legacy-event", "", "", created, message))
+	pusher := &publishCapture{}
+	publisher, _ := NewKafkaMessagePublisher(client, pusher, &sequenceIDs{}, "test", "n", time.Second, time.Hour, 2*time.Second, &identityStub{payload: payload})
+	for attempt := 0; attempt < 2; attempt++ {
+		got, duplicate, err := publisher.Publish(ctx, message)
+		if err != nil || duplicate != (attempt > 0) || !got.CreatedTime.Equal(event.MessageTime(created)) {
+			t.Fatalf("attempt=%d got=%+v duplicate=%v err=%v", attempt, got, duplicate, err)
+		}
+	}
+	if len(pusher.payloads) != 1 || string(pusher.payloads[0]) != string(payload) {
+		t.Fatal("legacy reserved event was rewritten or republished from accepted cache")
+	}
+}

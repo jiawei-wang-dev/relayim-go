@@ -2,6 +2,53 @@
 
 维护方式：每项记录故障场景、实现取舍和验证结果。面试时可先讲可复现的故障，再说明原有保证的边界。
 
+## 红包冻结后的 IM 优化
+
+范围决定（2026-11-16）：红包保留为历史模块，本轮不新增功能、不修红包业务、不改变资金/领取/过期规则、不增加红包迁移。保留既有测试防止公共设施变更造成回归。冻结不等于删除或关闭现有接口；历史代码存在也不证明由项目介绍者本人实现。面试以 IM 核心链路和能解释、能复现的实际工作为主。
+
+仓库根目录 `AGENTS.md` 同步记录该边界，供后续维护遵守；解除冻结必须由用户明确提出。
+
+唯一公共接入例外：`cmd/relayim-redpacket/main.go` 沿用已有 signer，为现有 RPC 连接添加服务签名，否则 User RPC 加固会阻断它的原有资料查询。没有修改 `service/redpacket/` 业务实现。此前提出的“普通消息与红包请求 ID 冲突”和“红包同 ID 不同意图处理”均冻结，未在本轮修复。
+
+| 项目 | 原问题 | 本轮方案 | 边界 |
+| --- | --- | --- | --- |
+| 毫秒时间一致性 | 事件时间 `.123800`，MySQL `DATETIME(3)` 落成 `.124`，旧比较截断为 `.123`，完全相同的重放被误判冲突 | `event.MessageTime` 统一 UTC + 毫秒四舍五入；新 IM 事件在预留/发布前规范化，Store 显式写同一精度；旧事件保留预留原字节重试，客户端投影采用 SQL 精度 | 重复比较只兼容历史舍入/截断结果，其他身份及内容字段必须完全一致；不重写旧数据 |
+| 自己的阅读状态恢复 | 刷新后线程内存中的 Read Cursor、未读徽标丢失；Offline 已同步不代表已读 | 同一 SQL 快照返回自己的复合 Read Cursor、独立 `unreadMessageCount`；前端登录/刷新/重连恢复，ReadAck 成功后重新对账 | 旧 `Unread` 仍是同步积压；自己的消息不计阅读未读；单聊和群聊各成员独立，未打开的会话也恢复 |
+| Stream 清理原子性 | XACK 成功、XDEL 前进程退出，条目已不在 Pending 中但仍留在 Stream | 同一个单 key Lua 执行 XACK + XDEL；重复调用幂等，失败保留重试能力 | 只适用于该节点单 Delivery Group；不是客户端送达，也不盲目裁剪 Pending |
+| 内部 RPC 边界 | 除预留接口外，业务 RPC 仅校验参数；Compose 将 RPC 暴露到所有宿主机接口 | 全部七个业务方法经过 HMAC 拦截器；签名绑定服务、方法、确定性 protobuf 内容、时间；默认拒绝权限表；宿主机只绑定 127.0.0.1 | Health Check 允许探活；预留仍额外校验最终用户；共享密钥不等于服务间隔离或 TLS |
+
+### 面试讲解路径
+
+1. 先说明 ACK 分层：SendAck 是 broker 接受，Stream XACK 是 Enqueue，DeliverAck 是客户端收到，ReadAck 是用户阅读，Offline ACK 是持久同步。五者不合并。
+2. 用真实 MySQL 例子解释为什么 mock 全绿不够：数据库的时间精度会改变幂等判断。统一精度放在事件产生边界，而不是仅修改比较函数掩盖问题。
+3. 解释为什么不能用当前加载页计算全会话未读：本地页只有最多 200 条，服务端 Read Cursor 才是阅读事实；同步 cursor 即使更靠后也不能清零未读。Read 仍按 `(created_time,message_id)` 排序，不引入 conv_seq。
+4. 对比“网络往返的两个 Redis 命令”和“单 Lua 阶段转换”：关闭清理窗口，但仍保留 At-least-once + 幂等，不宣称 Exactly Once。
+5. 区分服务身份与用户身份：Worker 没有登录用户，使用服务 principal；Realtime 的消息发送者仍取认证 Connection，预留请求另有用户签名。服务认证不替代业务授权，也不加密流量。
+
+### 新增验证入口
+
+- `TestMessageTimeMatchesMillisecondSQLPrecision`：舍入点、跨秒和时区。
+- `TestStoredLegacySubMillisecondReplayUsesKnownSQLProjections`：旧数据舍入/截断兼容；真正内容或时间冲突仍拒绝。
+- `TestMessageHandlerCanonicalizesTimestampBeforePublishing`：预留/Publish 之前规范化。
+- `TestPublisherPreservesLegacyReservationBytesAndProjectsSQLTime`：重试保留事件原字节，SendAck/缓存投影使用毫秒。
+- `TestPositionUsesCanonicalSQLTimeForLegacyEvents`：History/Read 的复合位置使用同一精度。
+- `TestMySQL8MigrationIntegration/sub-millisecond_replay`：真实 MySQL 旧插入重放、新 Store 写入与重复请求，包含 `.123499`、`.123500`、`.123800`、跨秒。
+- `TestMySQL8MigrationIntegration/own_read_summaries`：Offline 积压 0 而阅读未读 2、同毫秒 ID、后生成小 ID、排除自己发出的消息、群成员独立 cursor、非成员隔离、未设置时间 NULL。
+- `TestSQLSummaryHandlesUnsetReadTimeAndKeepsOfflineCountSeparate`、`TestSummaryReturnsOwnReadCursorAndSeparateSyncBacklogWithExactIDs`：NULL 扫描、HTTP 字段与 64 位字符串 ID。
+- Node `restore own reading independently of sync, loaded pages and live duplicates`：旧响应不回退 cursor、有限本地页不吞掉服务端计数、账号隔离。
+- `scripts/browser-smoke.mjs`：真实 Chromium/IndexedDB；已同步但未读、读取后刷新恢复、未打开群会话徽标保留；接口和 WebSocket 使用固定测试数据。
+- `TestDeliveryAcknowledgementAtomicallyRemovesPendingAndEntry`：取消操作保留 Pending、成功后两者清空、重复操作成功；真实 Redis 的 `TestPhase6PendingIsRecoveredByXAUTOCLAIM` 同时断言 Pending 和 XLEN 归零。
+- `TestServiceRPCSignatureRejectsTamperingAndStaleCredentials`：方法/内容篡改、过期、重复 metadata、错误权限拒绝。
+- `TestUserRPCTransportRejectsAllUnsignedBusinessMethods`：真实 gRPC transport 上七个业务方法全部拒绝未签名调用；冻结模块的现有资料查询保持可用，跨角色调用被拒绝。
+
+数据库变化：无新增 migration，复用既有 `user_session.last_read_*`、消息索引与 Offline 序号。本轮不是新的收件箱/会话序号体系，也没有加入多设备、群聊 DeliverAck 或大群已读聚合。精确未读计数为查询时计算，维持原有最多 100 会话摘要边界；Store/Route 在途事件下徽标是最终一致投影。默认历史 MySQL 舍入模型已验证；历史使用截断 SQL mode 的部署需先排空旧事件并用 History 对账。
+
+验证记录：本轮本地 `go test ./...`、`go vet ./...`、`go test -race ./...`、`go mod verify`、真实 MySQL 8.0.45 race、11 项 Node 测试和 Chromium/IndexedDB 检查均通过。完整 Compose 连续两轮以 `full-system e2e passed` 结束，包含真实 Redis Pending/条目清理、现有 IM/ACK/Offline/History、冻结模块兼容回归、Kafka/Redis/MySQL 故障恢复、服务重启、注销旧 WebSocket 和监控校验。隔离测试容器及临时卷清理完毕，没有触碰已有开发数据库。凭据检查、脚本/JS 语法和 `git diff --check` 通过；macOS race 的 LC_DYSYMTAB 链接器警告不影响退出码，未报告数据竞争。
+
+以上是本地验证结果；GitHub CI 应按对应提交的 [Actions 运行](https://github.com/jiawei-wang-dev/relayim-go/actions/workflows/ci.yml) 单独核对，不能用本地通过替代远端结论。除特别说明的环境用例外，普通 `go test ./...` 不会自动启动真实 MySQL/Compose；不能把这些测试的默认环境跳过误报成已执行集成测试。
+
+## 历史改进记录
+
 | 改进 | 故障场景 | 验收 |
 | --- | --- | --- |
 | History 分页 | Canal 滞后时，Redis 返回满页但漏掉中间消息 | 缓存缺条目及同毫秒跨页时，按 MySQL 复合游标返回完整页面 |

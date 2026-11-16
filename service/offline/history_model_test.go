@@ -24,6 +24,24 @@ func TestSQLRepositoryHistorySessionDerivesUniqueSinglePeer(t *testing.T) {
 	}
 }
 
+func TestSQLSummaryHandlesUnsetReadTimeAndKeepsOfflineCountSeparate(t *testing.T) {
+	db, mock, _ := sqlmock.New()
+	defer db.Close()
+	repository, _ := NewSQLRepository(sqlx.NewSqlConnFromDB(db))
+	mock.ExpectQuery("SELECT us.session_id,m.message_id AS last_message_id").WithArgs(int64(1), 100).
+		WillReturnRows(sqlmock.NewRows([]string{"session_id", "last_message_id", "content", "created_time", "unread", "last_read_message_id", "last_read_message_created_time", "unread_message_count"}).AddRow(9, 100, "summary", time.Now().UTC(), 0, 0, nil, 20))
+	rows, err := repository.Summaries(context.Background(), 1, 100)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("rows=%v err=%v", rows, err)
+	}
+	if rows[0].LastReadMessageCreatedTime != nil || rows[0].LastReadMessageID != 0 || rows[0].Unread != 0 || rows[0].UnreadMessageCount != 20 {
+		t.Fatalf("summary=%+v", rows[0])
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSQLRepositoryHistorySessionAllowsGroupAndRejectsAmbiguousSingle(t *testing.T) {
 	for _, test := range []struct {
 		name        string

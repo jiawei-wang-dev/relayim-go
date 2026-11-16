@@ -18,6 +18,8 @@ RelayIM-Go 是一个基于 Go 与 go-zero 构建的分布式即时通信后端�
 
 Kafka 与 Redis Stream 解耦消息持久化和在线投递，MySQL 保存业务事实，Prometheus / Grafana 提供运行状态观测。
 
+当前范围：红包模块冻结，保留历史代码与回归测试，不继续开发红包业务。本轮聚焦 IM 消息时间精度、独立阅读状态恢复、Stream 原子确认和内部 RPC 边界。实现与面试讲解记录见 [持续改进文档](docs/INTERVIEW_IMPROVEMENTS.md#红包冻结后的-im-优化)。
+
 ## 架构预览
 
 <p align="center">

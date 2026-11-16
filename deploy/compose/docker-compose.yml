@@ -239,7 +239,7 @@ services:
       RELAYIM_IDENTITY_CLEANUP_BATCH: ${RELAYIM_IDENTITY_CLEANUP_BATCH:-500}
       RELAYIM_IDENTITY_CLEANUP_BATCHES: ${RELAYIM_IDENTITY_CLEANUP_BATCHES:-20}
       RELAYIM_IDENTITY_STATS_INTERVAL: ${RELAYIM_IDENTITY_STATS_INTERVAL:-10m}
-    ports: ["${RELAYIM_USER_RPC_PORT:-8082}:8082"]
+    ports: ["127.0.0.1:${RELAYIM_USER_RPC_PORT:-8082}:8082"]
     healthcheck: &tcp-rpc-health
       test: ["CMD-SHELL", "nc -z 127.0.0.1 8082 && nc -z mysql 3306 && nc -z redis 6379 && nc -z etcd 2379"]
       interval: 5s

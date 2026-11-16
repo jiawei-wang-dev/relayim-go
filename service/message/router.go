@@ -176,6 +176,13 @@ func (h *RouteHandler) Handle(ctx context.Context, payload []byte) error {
 		}
 		return err
 	}
+	// Legacy events may predate canonical millisecond timestamps. Preserve
+	// their Kafka identity while projecting SQL precision to the websocket.
+	messageEvent.Payload.CreatedTime = event.MessageTime(messageEvent.Payload.CreatedTime)
+	payload, err = event.EncodeMessage(messageEvent)
+	if err != nil {
+		return err
+	}
 	for _, userID := range targets {
 		route, online, resolveErr := h.routes.Resolve(ctx, userID)
 		if resolveErr != nil {

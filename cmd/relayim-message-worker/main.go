@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jiawei-wang-dev/relayim-go/common/auth"
 	"github.com/jiawei-wang-dev/relayim-go/common/event"
 	"github.com/jiawei-wang-dev/relayim-go/common/idgen"
 	commonkafka "github.com/jiawei-wang-dev/relayim-go/common/kafka"
@@ -61,7 +62,11 @@ func run(ctx context.Context) error {
 	if err = commonkafka.CheckTopic(checkCtx, config.KafkaBrokers, event.MessageTopic); err != nil {
 		return errors.New("message worker Kafka dependency initialization failed")
 	}
-	rpcConnection, err := grpc.NewClient(config.UserRPCAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	signer, err := auth.NewIdentitySigner(os.Getenv("RELAYIM_INTERNAL_IDENTITY_SECRET"), time.Minute)
+	if err != nil {
+		return err
+	}
+	rpcConnection, err := grpc.NewClient(config.UserRPCAddr, grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithUnaryInterceptor(signer.UnaryServiceClient("message-worker")))
 	if err != nil {
 		return errors.New("message worker User RPC dependency initialization failed")
 	}

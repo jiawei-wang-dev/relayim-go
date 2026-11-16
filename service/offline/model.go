@@ -230,10 +230,15 @@ func (r *SQLRepository) AdvanceACK(ctx context.Context, userID, sessionID, messa
 }
 
 type Summary struct {
-	SessionID, LastMessageID int64
-	Content                  string
-	CreatedTime              time.Time
-	Unread                   int64
+	SessionID     int64     `db:"session_id"`
+	LastMessageID int64     `db:"last_message_id"`
+	Content       string    `db:"content"`
+	CreatedTime   time.Time `db:"created_time"`
+	// Unread is the legacy Offline synchronization backlog, NOT unread chat.
+	Unread                     int64      `db:"unread"`
+	LastReadMessageID          int64      `db:"last_read_message_id" json:"lastReadMessageId"`
+	LastReadMessageCreatedTime *time.Time `db:"last_read_message_created_time" json:"lastReadMessageCreatedTime,omitempty"`
+	UnreadMessageCount         int64      `db:"unread_message_count" json:"unreadMessageCount"`
 }
 
 func (r *SQLRepository) Summaries(ctx context.Context, userID int64, limit int) ([]Summary, error) {
@@ -241,17 +246,41 @@ func (r *SQLRepository) Summaries(ctx context.Context, userID int64, limit int) 
 		return nil, ErrInvalidCursor
 	}
 	var rows []struct {
-		SessionID, LastMessageID int64
-		Content                  string
-		CreatedTime              time.Time
-		Unread                   int64
+		SessionID                  int64        `db:"session_id"`
+		LastMessageID              int64        `db:"last_message_id"`
+		Content                    string       `db:"content"`
+		CreatedTime                time.Time    `db:"created_time"`
+		Unread                     int64        `db:"unread"`
+		LastReadMessageID          int64        `db:"last_read_message_id"`
+		LastReadMessageCreatedTime sql.NullTime `db:"last_read_message_created_time"`
+		UnreadMessageCount         int64        `db:"unread_message_count"`
 	}
-	err := r.conn.QueryRowsCtx(ctx, &rows, `SELECT us.session_id,m.message_id AS last_message_id,m.content,m.created_time,(SELECT COUNT(*) FROM message u WHERE u.session_id=us.session_id AND u.offline_sequence>us.last_ack_offline_sequence) AS unread FROM user_session us JOIN message m ON m.message_id=(SELECT x.message_id FROM message x WHERE x.session_id=us.session_id ORDER BY x.created_time DESC,x.message_id DESC LIMIT 1) WHERE us.user_id=? AND us.status=0 ORDER BY m.created_time DESC,m.message_id DESC LIMIT ?`, userID, limit)
-	result := make([]Summary, len(rows))
-	for i, row := range rows {
-		result[i] = Summary(row)
+	// One statement gives a consistent snapshot of count, cursor and latest
+	// position. Read ordering is History's (created_time,message_id), never
+	// offline_sequence. A user's own outgoing messages do not count as unread.
+	err := r.conn.QueryRowsCtx(ctx, &rows, `
+SELECT us.session_id,m.message_id AS last_message_id,m.content,m.created_time,
+ (SELECT COUNT(*) FROM message u WHERE u.session_id=us.session_id AND u.offline_sequence>us.last_ack_offline_sequence) AS unread,
+ us.last_read_message_id,us.last_read_message_created_time,
+ (SELECT COUNT(*) FROM message u WHERE u.session_id=us.session_id AND u.sender_id<>us.user_id
+  AND (us.last_read_message_created_time IS NULL OR u.created_time>us.last_read_message_created_time
+   OR (u.created_time=us.last_read_message_created_time AND u.message_id>us.last_read_message_id))) AS unread_message_count
+FROM user_session us JOIN session s ON s.session_id=us.session_id AND s.status=0
+JOIN message m ON m.message_id=(SELECT x.message_id FROM message x WHERE x.session_id=us.session_id ORDER BY x.created_time DESC,x.message_id DESC LIMIT 1)
+WHERE us.user_id=? AND us.status=0 ORDER BY m.created_time DESC,m.message_id DESC LIMIT ?`, userID, limit)
+	if err != nil {
+		return nil, err
 	}
-	return result, err
+	result := make([]Summary, 0, len(rows))
+	for _, row := range rows {
+		value := Summary{SessionID: row.SessionID, LastMessageID: row.LastMessageID, Content: row.Content, CreatedTime: row.CreatedTime.UTC(), Unread: row.Unread, LastReadMessageID: row.LastReadMessageID, UnreadMessageCount: row.UnreadMessageCount}
+		if row.LastReadMessageCreatedTime.Valid {
+			created := row.LastReadMessageCreatedTime.Time.UTC()
+			value.LastReadMessageCreatedTime = &created
+		}
+		result = append(result, value)
+	}
+	return result, nil
 }
 
 func (r *SQLRepository) InsertNotification(ctx context.Context, value event.NotificationPayload) (bool, error) {

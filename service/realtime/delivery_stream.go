@@ -204,12 +204,16 @@ func (c *DeliveryConsumer) process(ctx context.Context, message redis.XMessage) 
 	return nil
 }
 
+// One stream, one delivery group: once this stage completes, remove both the
+// pending reference and entry atomically. A pipeline is not atomic, and an
+// XACK followed by a failed XDEL would leave an entry no consumer can reclaim.
+var acknowledgeDelivery = redis.NewScript(`
+redis.call('XACK', KEYS[1], ARGV[1], ARGV[2])
+return redis.call('XDEL', KEYS[1], ARGV[2])`)
+
 func (c *DeliveryConsumer) ack(ctx context.Context, id string) error {
-	if err := c.client.XAck(ctx, c.stream, DeliveryConsumerGroup, id).Err(); err != nil {
-		return fmt.Errorf("ack Realtime delivery: %w", err)
-	}
-	if err := c.client.XDel(ctx, c.stream, id).Err(); err != nil {
-		return fmt.Errorf("trim acknowledged Realtime delivery: %w", err)
+	if err := acknowledgeDelivery.Run(ctx, c.client, []string{c.stream}, DeliveryConsumerGroup, id).Err(); err != nil {
+		return fmt.Errorf("ack and remove Realtime delivery: %w", err)
 	}
 	return nil
 }

@@ -20,6 +20,30 @@ func testPayload() event.MessagePayload {
 	return event.MessagePayload{MessageID: 101, ClientMessageID: "client-1", SessionID: 201, SessionType: 0, SenderID: 301, ReceiverID: 302, MessageType: 1, Content: "hello", CreatedTime: time.Date(2026, 7, 22, 1, 2, 3, 456000000, time.UTC)}
 }
 
+func TestStoredLegacySubMillisecondReplayUsesKnownSQLProjections(t *testing.T) {
+	message := testPayload()
+	message.CreatedTime = message.CreatedTime.Add(800 * time.Microsecond)
+	stored := StoredMessage{MessageID: message.MessageID, SenderID: message.SenderID,
+		ReceiverID: sql.NullInt64{Int64: message.ReceiverID, Valid: true}, SessionID: message.SessionID,
+		ClientMessageID: sql.NullString{String: message.ClientMessageID, Valid: true}, MessageType: message.MessageType,
+		Content: message.Content, SessionType: message.SessionType}
+	for _, projection := range []time.Time{event.MessageTime(message.CreatedTime), message.CreatedTime.Truncate(time.Millisecond)} {
+		stored.CreatedTime = projection
+		if !sameStoredMessage(stored, message) {
+			t.Fatalf("legacy replay rejected: %v", projection)
+		}
+	}
+	stored.CreatedTime = event.MessageTime(message.CreatedTime).Add(time.Millisecond)
+	if sameStoredMessage(stored, message) {
+		t.Fatal("conflicting timestamp accepted")
+	}
+	stored.CreatedTime = event.MessageTime(message.CreatedTime)
+	stored.Content = "different intent"
+	if sameStoredMessage(stored, message) {
+		t.Fatal("conflicting content accepted")
+	}
+}
+
 func TestSQLMessageStoreInsertsAndTreatsSameIdentityAsIdempotent(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {

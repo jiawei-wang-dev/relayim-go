@@ -103,6 +103,9 @@ func TestPhase6PendingIsRecoveredByXAUTOCLAIM(t *testing.T) {
 		t.Fatal("pending delivery was not reclaimed")
 	}
 	waitPending(t, client, stream, 0)
+	if length, err := client.XLen(context.Background(), stream).Result(); err != nil || length != 0 {
+		t.Fatalf("ACK must remove stream entry atomically: length=%d err=%v", length, err)
+	}
 	cancel2()
 	<-done2
 	recovered.Close()

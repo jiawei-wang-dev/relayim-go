@@ -79,6 +79,7 @@ func NewKafkaMessagePublisher(client redis.UniversalClient, pusher CanonicalPush
 }
 
 func (p *KafkaMessagePublisher) Publish(ctx context.Context, proposed CanonicalMessage) (CanonicalMessage, bool, error) {
+	proposed.CreatedTime = event.MessageTime(proposed.CreatedTime)
 	base := p.baseKey(proposed.SenderID, proposed.ClientMessageID)
 	// Legacy acceptance cache entries may predate broker-confirmed writes.
 	// Revalidate them through the durable identity + confirmed producer path.
@@ -125,7 +126,7 @@ func (p *KafkaMessagePublisher) Publish(ctx context.Context, proposed CanonicalM
 	}
 	if stored {
 		_ = p.redis.Set(ctx, acceptedKey, proposalBytes, p.dedupeTTL).Err()
-		return canonicalEvent.Payload, true, nil
+		return clientMessage(canonicalEvent.Payload), true, nil
 	}
 	publishCtx, cancel := context.WithTimeout(ctx, p.timeout)
 	err = p.pusher.KPushBytes(publishCtx, event.MessageTopic, canonicalEvent.KafkaKey(), proposalBytes)
@@ -134,7 +135,7 @@ func (p *KafkaMessagePublisher) Publish(ctx context.Context, proposed CanonicalM
 		return CanonicalMessage{}, false, fmt.Errorf("%w: publish canonical message: %w", ErrPublisherUnavailable, err)
 	}
 	_ = p.redis.Set(ctx, acceptedKey, proposalBytes, p.dedupeTTL).Err()
-	return canonicalEvent.Payload, false, nil
+	return clientMessage(canonicalEvent.Payload), false, nil
 }
 
 func (p *KafkaMessagePublisher) loadAccepted(ctx context.Context, key string, proposed CanonicalMessage) (CanonicalMessage, bool, error) {
@@ -152,7 +153,14 @@ func (p *KafkaMessagePublisher) loadAccepted(ctx context.Context, key string, pr
 	if !sameMessageIntent(accepted.Payload, proposed) {
 		return CanonicalMessage{}, false, ErrClientIDConflict
 	}
-	return accepted.Payload, true, nil
+	return clientMessage(accepted.Payload), true, nil
+}
+
+func clientMessage(message CanonicalMessage) CanonicalMessage {
+	// Do not rewrite a reserved legacy event before publishing it. Only its
+	// client projection uses SQL precision, matching Route and History.
+	message.CreatedTime = event.MessageTime(message.CreatedTime)
+	return message
 }
 
 func (p *KafkaMessagePublisher) baseKey(senderID int64, clientID string) string {

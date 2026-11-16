@@ -19,3 +19,11 @@ func TestPositionComparisonUsesTimeThenMessageID(t *testing.T) {
 		t.Fatal("cursor inclusion comparison is incorrect")
 	}
 }
+
+func TestPositionUsesCanonicalSQLTimeForLegacyEvents(t *testing.T) {
+	raw := time.Date(2026, 11, 16, 0, 0, 0, 123800000, time.UTC)
+	stored := time.Date(2026, 11, 16, 0, 0, 0, 124000000, time.UTC)
+	if !messagecursor.After(raw, 11, stored, 10) || messagecursor.After(raw, 9, stored, 10) {
+		t.Fatal("legacy event did not share the SQL millisecond tie-breaker")
+	}
+}

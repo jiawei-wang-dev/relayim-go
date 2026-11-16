@@ -7,9 +7,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jiawei-wang-dev/relayim-go/common/auth"
 	"github.com/jiawei-wang-dev/relayim-go/service/user/rpc/pb"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 )
 
 func TestPhase4UserRPCIntegration(t *testing.T) {
@@ -28,16 +31,32 @@ func TestPhase4UserRPCIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	client := pb.NewUserRpcClient(conn)
+	if _, err := pb.NewUserRpcClient(conn).GetUserInfo(ctx, &pb.UserIdReq{UserId: userA}); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("unsigned RPC must be denied: %v", err)
+	}
+	signer, err := auth.NewIdentitySigner(os.Getenv("RELAYIM_INTERNAL_IDENTITY_SECRET"), time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newClient := func(service string) pb.UserRpcClient {
+		t.Helper()
+		connection, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithUnaryInterceptor(signer.UnaryServiceClient(service)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = connection.Close() })
+		return pb.NewUserRpcClient(connection)
+	}
+	client := newClient("realtime")
 	user, err := client.GetUserInfo(ctx, &pb.UserIdReq{UserId: userA})
 	if err != nil || user.UserId != userA {
 		t.Fatalf("GetUserInfo response=%v err=%v", user, err)
 	}
-	batch, err := client.BatchGetUserInfos(ctx, &pb.BatchGetUserInfosReq{UserIds: []int64{userB, userA, userB}})
+	batch, err := newClient("redpacket").BatchGetUserInfos(ctx, &pb.BatchGetUserInfosReq{UserIds: []int64{userB, userA, userB}})
 	if err != nil || len(batch.Users) != 2 {
 		t.Fatalf("BatchGetUserInfos response=%v err=%v", batch, err)
 	}
-	members, err := client.GetGroupMemberIds(ctx, &pb.SessionIdReq{SessionId: groupSession})
+	members, err := newClient("message-worker").GetGroupMemberIds(ctx, &pb.SessionIdReq{SessionId: groupSession})
 	if err != nil || len(members.UserIds) != 2 {
 		t.Fatalf("GetGroupMemberIds response=%v err=%v", members, err)
 	}

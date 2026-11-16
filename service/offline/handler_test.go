@@ -14,6 +14,27 @@ import (
 	"github.com/jiawei-wang-dev/relayim-go/service/model/generated"
 )
 
+func TestSummaryReturnsOwnReadCursorAndSeparateSyncBacklogWithExactIDs(t *testing.T) {
+	created := time.Date(2026, 11, 16, 0, 0, 0, 124000000, time.UTC)
+	repository := &fakeRepository{summaries: []Summary{{SessionID: 726913028331520150, LastMessageID: 726913028331520160,
+		CreatedTime: created, Unread: 0, LastReadMessageID: 726913028331520100, LastReadMessageCreatedTime: &created, UnreadMessageCount: 20}}}
+	service, _ := NewService(repository, &fakeCache{})
+	signer, _ := auth.NewIdentitySigner(strings.Repeat("s", 32), time.Minute)
+	handler, _ := NewHandler(service, signer, func() bool { return true })
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, signedRequest(t, signer, http.MethodGet, "/api/offline/data?idFormat=string", "", 1))
+	var value struct {
+		Data []map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &value); err != nil || len(value.Data) != 1 {
+		t.Fatalf("body=%s err=%v", response.Body.String(), err)
+	}
+	row := value.Data[0]
+	if row["SessionID"] != "726913028331520150" || row["LastMessageID"] != "726913028331520160" || row["lastReadMessageId"] != "726913028331520100" || row["Unread"] != float64(0) || row["unreadMessageCount"] != float64(20) || row["lastReadMessageCreatedTime"] != created.Format(time.RFC3339Nano) {
+		t.Fatalf("summary=%#v", row)
+	}
+}
+
 func signedRequest(t *testing.T, signer *auth.IdentitySigner, method, path, body string, userID int64) *http.Request {
 	t.Helper()
 	request := httptest.NewRequest(method, path, strings.NewReader(body))

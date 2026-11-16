@@ -62,7 +62,7 @@ INSERT INTO message
     (message_id, sender_id, receiver_id, session_id, client_message_id, type, content, reply_id, session_type, created_time, updated_time)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))`,
 			message.MessageID, message.SenderID, receiverID, message.SessionID, clientID, message.MessageType,
-			message.Content, replyID, message.SessionType, message.CreatedTime.UTC())
+			message.Content, replyID, message.SessionType, event.MessageTime(message.CreatedTime))
 		return err
 	})
 	if err == nil {
@@ -102,5 +102,11 @@ ORDER BY message_id=? DESC LIMIT 1`, messageID, senderID, clientID, messageID)
 
 func sameStoredMessage(stored StoredMessage, message event.MessagePayload) bool {
 	expectedReceiver := sql.NullInt64{Int64: message.ReceiverID, Valid: message.SessionType == 0 && message.ReceiverID > 0}
-	return stored.MessageID == message.MessageID && stored.SenderID == message.SenderID && stored.ReceiverID == expectedReceiver && stored.SessionID == message.SessionID && stored.ClientMessageID.String == message.ClientMessageID && stored.MessageType == message.MessageType && stored.Content == message.Content && stored.ReplyMessageID.Int64 == message.ReplyMessageID && stored.SessionType == message.SessionType && stored.CreatedTime.UTC().Truncate(time.Millisecond).Equal(message.CreatedTime.UTC().Truncate(time.Millisecond))
+	// Old events contain sub-millisecond timestamps. Existing rows may have
+	// been rounded (MySQL default) or truncated (TIME_TRUNCATE_FRACTIONAL).
+	// Only these two known lossy projections are valid; all identity/content
+	// fields still have to match exactly. Millisecond events have one result.
+	sameTime := stored.CreatedTime.Equal(event.MessageTime(message.CreatedTime)) ||
+		stored.CreatedTime.Equal(message.CreatedTime.UTC().Truncate(time.Millisecond))
+	return stored.MessageID == message.MessageID && stored.SenderID == message.SenderID && stored.ReceiverID == expectedReceiver && stored.SessionID == message.SessionID && stored.ClientMessageID.String == message.ClientMessageID && stored.MessageType == message.MessageType && stored.Content == message.Content && stored.ReplyMessageID.Int64 == message.ReplyMessageID && stored.SessionType == message.SessionType && sameTime
 }
