@@ -1,0 +1,9 @@
+# Test-only failure-detection budget. Preserve the real probes and intervals;
+# reduce consecutive failures so outage tests need not wait 30 probe cycles.
+services:
+  relayim-gateway:
+    healthcheck:
+      retries: 2
+  relayim-user-api:
+    healthcheck:
+      retries: 2

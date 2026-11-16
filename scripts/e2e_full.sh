@@ -17,10 +17,10 @@ mkdir -p "$runtime_dir"; chmod 777 "$runtime_dir"
 cleanup() {
   status=$?
   if [[ $status -ne 0 ]]; then
-    docker compose --project-name "$project" --env-file "$env_file" -f "$repo_dir/deploy/compose/docker-compose.yml" ps >&2 2>/dev/null || true
-    docker compose --project-name "$project" --env-file "$env_file" -f "$repo_dir/deploy/compose/docker-compose.yml" logs --tail=80 >&2 2>/dev/null || true
+    docker compose --project-name "$project" --env-file "$env_file" -f "$repo_dir/deploy/compose/docker-compose.yml" -f "$repo_dir/deploy/compose/docker-compose.e2e.yml" ps >&2 2>/dev/null || true
+    docker compose --project-name "$project" --env-file "$env_file" -f "$repo_dir/deploy/compose/docker-compose.yml" -f "$repo_dir/deploy/compose/docker-compose.e2e.yml" logs --tail=80 >&2 2>/dev/null || true
   fi
-  docker compose --project-name "$project" --env-file "$env_file" -f "$repo_dir/deploy/compose/docker-compose.yml" down --volumes --remove-orphans >/dev/null 2>&1 || true
+  docker compose --project-name "$project" --env-file "$env_file" -f "$repo_dir/deploy/compose/docker-compose.yml" -f "$repo_dir/deploy/compose/docker-compose.e2e.yml" down --volumes --remove-orphans >/dev/null 2>&1 || true
   rm -rf "$run_dir"
   return "$status"
 }
@@ -46,7 +46,7 @@ printf '%s\n' \
   "RELAYIM_REALTIME_A_PUBLIC_WS_URL=ws://localhost:$realtime_a_port/ws/chat" "RELAYIM_REALTIME_B_PUBLIC_WS_URL=ws://localhost:$realtime_b_port/ws/chat" \
   RELAYIM_REDPACKET_VALID_FOR=6s RELAYIM_REDPACKET_STATE_TTL=90s RELAYIM_REDPACKET_CLAIM_RETENTION=30s RELAYIM_REDPACKET_PROCESSING_TIMEOUT=10s RELAYIM_REDPACKET_EXPIRATION_LOCK_TTL=5s RELAYIM_REDPACKET_EXPIRATION_INTERVAL=500ms >"$env_file"
 chmod 600 "$env_file"
-compose=(docker compose --project-name "$project" --env-file "$env_file" -f "$repo_dir/deploy/compose/docker-compose.yml")
+compose=(docker compose --project-name "$project" --env-file "$env_file" -f "$repo_dir/deploy/compose/docker-compose.yml" -f "$repo_dir/deploy/compose/docker-compose.e2e.yml")
 export COMPOSE_PARALLEL_LIMIT="${COMPOSE_PARALLEL_LIMIT:-1}"
 
 for build_service in minio minio-init migration relayim-user-rpc relayim-user-api relayim-offline relayim-redpacket relayim-message-worker relayim-realtime-a relayim-gateway; do
@@ -193,13 +193,28 @@ echo 'e2e: service restart recovery verified'
 
 # Dependency outages must surface through Compose health and recover without
 # duplicate money/message effects.
-"${compose[@]}" stop redis >/dev/null; sleep 6
-[[ "$(docker inspect -f '{{.State.Health.Status}}' "$("${compose[@]}" ps -q relayim-gateway)")" != healthy ]]
+wait_docker_health() {
+  local service="$1" expected="$2" health_deadline health_state="unknown" container_id
+  health_deadline=$((SECONDS+60))
+  container_id="$("${compose[@]}" ps -q "$service")"
+  [[ -n "$container_id" ]] || { echo "e2e: missing health target $service" >&2; return 1; }
+  while ((SECONDS<health_deadline)); do
+    health_state="$(docker inspect -f '{{.State.Health.Status}}' "$container_id")"
+    [[ "$health_state" == "$expected" ]] && return
+    sleep 1
+  done
+  echo "e2e: Docker health transition timed out: $service expected=$expected actual=$health_state" >&2
+  return 1
+}
+wait_docker_health relayim-gateway healthy
+"${compose[@]}" stop redis >/dev/null
+wait_docker_health relayim-gateway unhealthy
 "${compose[@]}" start redis >/dev/null
 "${compose[@]}" up -d --wait relayim-user-rpc relayim-user-api relayim-offline relayim-redpacket relayim-message-worker relayim-realtime-a relayim-realtime-b relayim-gateway >/dev/null
 echo 'e2e: Redis outage recovery verified'
-"${compose[@]}" stop mysql >/dev/null; sleep 6
-[[ "$(docker inspect -f '{{.State.Health.Status}}' "$("${compose[@]}" ps -q relayim-user-api)")" != healthy ]]
+wait_docker_health relayim-user-api healthy
+"${compose[@]}" stop mysql >/dev/null
+wait_docker_health relayim-user-api unhealthy
 "${compose[@]}" start mysql >/dev/null
 "${compose[@]}" up -d --wait mysql canal relayim-user-rpc relayim-user-api relayim-offline relayim-redpacket relayim-message-worker relayim-realtime-a relayim-realtime-b relayim-gateway >/dev/null
 [[ "$(mysql_scalar "SELECT COUNT(*) FROM message WHERE sender_id=$user_a AND client_message_id='single-once'")" == 1 ]]
