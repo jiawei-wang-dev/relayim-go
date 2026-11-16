@@ -11,11 +11,9 @@ ARG SERVICE
 RUN --mount=type=cache,target=/root/.cache/go-build test -n "$SERVICE" && go build -trimpath -ldflags="-s -w -buildid=" -o "/out/relayim-${SERVICE}" "./cmd/relayim-${SERVICE}"
 
 FROM alpine:3.22.1 AS runtime
-RUN apk add --no-cache ca-certificates curl tzdata netcat-openbsd \
+RUN apk add --no-cache ca-certificates curl tzdata \
     && addgroup -S relayim \
     && adduser -S -D -H -G relayim relayim
-# BusyBox nc can exit 0 on DNS failure; readiness must fail closed.
-RUN if nc -z -w 1 relayim-healthcheck.invalid 1; then exit 1; fi
 ARG SERVICE
 COPY --from=builder --chown=relayim:relayim "/out/relayim-${SERVICE}" "/usr/local/bin/relayim-${SERVICE}"
 USER relayim:relayim

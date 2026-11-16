@@ -112,7 +112,7 @@ Linux CI 还暴露了测试夹具的 UID 差异：容器写出的验证码文件
 
 恢复阶段先确认 Redis/MySQL 自身健康，再启动既有应用并逐项等待 `running/healthy`，允许 Docker 的既有重启退避完成；不能让 `compose up --wait` 对上一次故障遗留的 `unhealthy` 状态立即判失败，也不能把退出容器遗留的健康状态当成恢复。所有业务及资金断言继续保留。
 
-严格断言进一步发现实际探针问题：当前 Alpine BusyBox 的 `nc -z` 在 DNS 解析失败时可能返回 0，导致依赖容器停止、DNS 记录消失后仍被判健康。已用独立容器复现，应用运行镜像改装 `netcat-openbsd`，构建时强制验证不存在的主机必须返回失败。不是单纯延长等待或把健康断言删掉。
+严格断言进一步发现实际探针问题：本地网络代理会给不存在的主机返回 `198.18.*` Fake IP 并接受 TCP 连接；独立容器中 BusyBox 与 OpenBSD nc 都能复现“假连通”。因此推翻了最初“换 nc 即可”的判断，最终不依赖工具替换或不存在域名的断言。Gateway/User API 的 `/readyz` 通过复用 `common/health` 增加带 2 秒总超时的 Redis PING、MySQL Ping 和 MinIO 协议检查（Gateway 仅查其 Redis，MySQL 只由 User API 查询），保留原本的应用就绪条件及独立 liveness，不把纯 TCP 握手视为业务依赖就绪。不修改用户的网络代理设置。
 
 完整回归还发现：`kq.WithSyncPush()` 只保证调用同步，底层 Writer 的默认 `RequiredAcks=0` 仍可能在 Kafka 停机时返回成功。保留现有 PusherManager 接口，使用项目已有 kafka-go 增加小型 Producer 适配器，明确 `RequireAll`、同步写及 Hash 会话分区。`TestProducerRequiresBrokerAcknowledgementAndStableKeyPartition`、`TestProducerCannotReportSuccessWithoutBroker` 与真实 Kafka 停机测试共同验证。上线需停旧 Producer、排空 Store/Route 后切换，不能混跑旧 LeastBytes 与新 Hash 并声称会话有序。单 broker 本地环境仍没有多副本故障容忍能力。
 

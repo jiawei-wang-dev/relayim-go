@@ -10,6 +10,7 @@ import (
 
 	"github.com/jiawei-wang-dev/relayim-go/common/auth"
 	"github.com/jiawei-wang-dev/relayim-go/common/discovery"
+	"github.com/jiawei-wang-dev/relayim-go/common/health"
 	"github.com/jiawei-wang-dev/relayim-go/common/logsafe"
 	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
 	"github.com/jiawei-wang-dev/relayim-go/common/restserver"
@@ -75,7 +76,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	httpgen.Register(server.Server(), httpgen.ScopeGateway, handler)
+	httpgen.Register(server.Server(), httpgen.ScopeGateway, health.GateReadiness(handler, map[string]health.Checker{"redis": sessions.Ping}, 2*time.Second))
 	if err = server.EnableMetrics(metric); err != nil {
 		return err
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/jiawei-wang-dev/relayim-go/common/auth"
 	"github.com/jiawei-wang-dev/relayim-go/common/discovery"
 	register "github.com/jiawei-wang-dev/relayim-go/common/etcd"
+	"github.com/jiawei-wang-dev/relayim-go/common/health"
 	"github.com/jiawei-wang-dev/relayim-go/common/idgen"
 	"github.com/jiawei-wang-dev/relayim-go/common/logsafe"
 	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
@@ -133,7 +134,9 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	httpgen.Register(server.Server(), httpgen.ScopeUser, handler)
+	httpgen.Register(server.Server(), httpgen.ScopeUser, health.GateReadiness(handler, map[string]health.Checker{
+		"mysql": repository.Ping, "redis": sessions.Ping, "minio": minioClient.Ping,
+	}, 2*time.Second))
 	if err = server.EnableMetrics(metric); err != nil {
 		return err
 	}

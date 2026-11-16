@@ -16,6 +16,27 @@ const (
 
 type Checker func(context.Context) error
 
+// GateReadiness adds real dependency protocol checks without changing liveness
+// or replacing the wrapped handler's own readiness conditions. A TCP proxy
+// accepting a socket is not proof that Redis/MySQL/S3 is operational.
+func GateReadiness(next http.Handler, checkers map[string]Checker, timeout time.Duration) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodGet || request.URL.Path != "/readyz" {
+			next.ServeHTTP(w, request)
+			return
+		}
+		ctx, cancel := context.WithTimeout(request.Context(), timeout)
+		defer cancel()
+		for name, check := range checkers {
+			if check == nil || check(ctx) != nil {
+				writeJSON(w, http.StatusServiceUnavailable, Report{Status: StatusNotReady, Components: map[string]string{name: StatusNotReady}})
+				return
+			}
+		}
+		next.ServeHTTP(w, request)
+	})
+}
+
 type Report struct {
 	Status     string            `json:"status"`
 	Components map[string]string `json:"components,omitempty"`
