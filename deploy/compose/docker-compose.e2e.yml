@@ -1,6 +1,18 @@
 # Test-only failure-detection budget. Preserve the real probes and intervals;
 # reduce consecutive failures so outage tests need not wait 30 probe cycles.
 services:
+  mysql:
+    # Empty-volume initialization (including timezone tables) can exceed the
+    # development budget when other test stacks share the Docker VM.
+    healthcheck:
+      timeout: 10s
+      start_period: 3m
+      retries: 30
+  kafka:
+    # The real Java CLI probe can take over five seconds alongside another
+    # development stack. Do not mistake its cold start for broker failure.
+    healthcheck:
+      timeout: 30s
   relayim-gateway:
     healthcheck:
       retries: 2

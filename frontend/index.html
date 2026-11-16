@@ -10,6 +10,8 @@
     <div class="mark" aria-label="RelayIM">R<span>.</span></div>
     <button id="home" class="rail-button current" title="消息" aria-label="消息">▤</button>
     <button id="reload" class="rail-button" title="刷新会话" aria-label="刷新会话">↻</button>
+    <button id="social-open" class="rail-button" title="通讯录与好友申请" aria-label="通讯录">♧</button>
+    <button id="pending-open" class="rail-button" title="待发送与失败消息" aria-label="待发送消息">☷</button>
     <button id="account" class="self" title="连接账号" aria-label="连接账号">林</button>
   </nav>
   <aside class="inbox" id="inbox">
@@ -24,6 +26,7 @@
     <header class="chat-head">
       <button id="back" aria-label="返回会话">‹</button>
       <div id="chat-avatar" class="avatar"></div><div><h2 id="chat-title"></h2><p id="chat-subtitle"></p></div>
+      <div class="chat-actions"><button id="unread-jump" type="button" hidden>首条未读</button><button id="members" type="button" hidden>群成员</button></div>
     </header>
     <details id="demo-tools">
       <summary>消息流程演示</summary>
@@ -38,6 +41,7 @@
       <button id="older" hidden>加载更早消息</button>
       <button id="latest" hidden>返回最新消息</button>
       <div id="messages" role="log" aria-label="消息"></div>
+      <button id="new-messages" type="button" hidden>有新消息 ↓</button>
     </section>
     <form class="composer" id="composer">
       <div id="stickers" class="stickers" aria-label="表情包" hidden></div>
@@ -56,6 +60,15 @@
     <button id="sign-in" type="submit">登录</button>
     <button id="sign-out" type="button" hidden>退出账号并返回演示</button>
   </form>
+</dialog>
+<dialog id="social" aria-labelledby="social-title">
+  <div class="dialog-head"><h2 id="social-title">通讯录</h2><button type="button" data-close aria-label="关闭通讯录">×</button></div>
+  <nav class="tabs" aria-label="通讯录功能"><button type="button" data-social="friends">好友</button><button type="button" data-social="applications">好友申请</button><button type="button" data-social="create">创建群聊</button></nav>
+  <p id="social-notice" role="status"></p><div id="social-body"></div>
+</dialog>
+<dialog id="pending" aria-labelledby="pending-title">
+  <div class="dialog-head"><h2 id="pending-title">待发送与失败消息</h2><button id="pending-close" type="button" aria-label="关闭待发送消息">×</button></div>
+  <p>取消重试仅移除本地待发项，不撤回服务端可能已经接收的消息。</p><div id="pending-body"></div>
 </dialog>
 <script type="module" src="/app.js"></script>
 </body>

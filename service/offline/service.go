@@ -89,6 +89,37 @@ func (s *Service) historyRows(ctx context.Context, sessionID int64, before time.
 	if len(ids) == 0 {
 		return nil, nil
 	}
+	return s.rowsByIDs(ctx, sessionID, ids)
+}
+
+func (s *Service) ReadWindow(ctx context.Context, userID, sessionID int64, limit int) ([]HistoryMessage, ReadPosition, error) {
+	if sessionID <= 0 || limit < 1 || limit > 100 {
+		return nil, ReadPosition{}, ErrInvalidCursor
+	}
+	session, err := s.repository.HistorySession(ctx, userID, sessionID)
+	if err != nil {
+		return nil, ReadPosition{}, err
+	}
+	position, _, err := s.repository.ReadCursor(ctx, userID, sessionID)
+	if err != nil {
+		return nil, ReadPosition{}, err
+	}
+	ids, err := s.repository.ReadWindowIDs(ctx, sessionID, userID, position, limit)
+	if err != nil {
+		return nil, position, err
+	}
+	rows, err := s.rowsByIDs(ctx, sessionID, ids)
+	if err != nil {
+		return nil, position, err
+	}
+	result, err := s.enrichHistory(ctx, userID, sessionID, session, rows)
+	return result, position, err
+}
+
+func (s *Service) rowsByIDs(ctx context.Context, sessionID int64, ids []int64) ([]generated.Message, error) {
+	if len(ids) == 0 {
+		return []generated.Message{}, nil
+	}
 	byID, err := s.cache.ByID(ctx, sessionID, ids)
 	if err != nil || byID == nil {
 		byID = make(map[int64]generated.Message, len(ids))
@@ -165,6 +196,28 @@ func (s *Service) enrichHistory(ctx context.Context, userID, sessionID int64, se
 func boolPointer(value bool) *bool { return &value }
 func (s *Service) Summaries(ctx context.Context, userID int64) ([]Summary, error) {
 	return s.repository.Summaries(ctx, userID, 100)
+}
+
+type SummaryPage struct {
+	Items         []Summary `json:"items"`
+	NextSessionID int64     `json:"nextSessionId"`
+	HasMore       bool      `json:"hasMore"`
+}
+
+func (s *Service) SummaryPage(ctx context.Context, userID, afterSessionID int64, limit int) (SummaryPage, error) {
+	if userID <= 0 || afterSessionID < 0 || limit < 1 || limit > 100 {
+		return SummaryPage{}, ErrInvalidCursor
+	}
+	rows, err := s.repository.SummaryPage(ctx, userID, afterSessionID, limit+1)
+	if err != nil {
+		return SummaryPage{}, err
+	}
+	result := SummaryPage{Items: rows, HasMore: len(rows) > limit}
+	if result.HasMore {
+		result.Items = rows[:limit]
+		result.NextSessionID = result.Items[len(result.Items)-1].SessionID
+	}
+	return result, nil
 }
 func (s *Service) Notifications(ctx context.Context, userID int64, page, size int) ([]generated.SystemNotification, error) {
 	if page < 1 {

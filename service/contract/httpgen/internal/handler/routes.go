@@ -172,6 +172,16 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 				Path:    "/messages/ack",
 				Handler: offline.AcknowledgeOfflineMessagesHandler(serverCtx),
 			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/read-window",
+				Handler: offline.ReadWindowHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/sessions",
+				Handler: offline.SummaryPageHandler(serverCtx),
+			},
 		},
 		rest.WithPrefix("/api/offline"),
 		rest.WithTimeout(10000*time.Millisecond),

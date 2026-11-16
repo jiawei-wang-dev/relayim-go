@@ -3,7 +3,7 @@ let database;
 function open() {
   if (!database) {
     database = new Promise((resolve, reject) => {
-      const request = indexedDB.open('relayim-messages', 3);
+      const request = indexedDB.open('relayim-messages', 4);
       request.onupgradeneeded = () => {
         const db = request.result;
         const messages = db.objectStoreNames.contains('messages')
@@ -19,6 +19,7 @@ function open() {
           };
         }
         if (!db.objectStoreNames.contains('sync')) db.createObjectStore('sync', { keyPath: ['owner', 'sessionID'] });
+        if (!db.objectStoreNames.contains('drafts')) db.createObjectStore('drafts', { keyPath: ['owner', 'sessionID'] });
         for (const name of ['outbox', 'receipts']) if (!db.objectStoreNames.contains(name)) {
           const store = db.createObjectStore(name, { keyPath: ['owner', 'key'] });
           store.createIndex('owner', 'owner');
@@ -104,23 +105,44 @@ export const messageStore = {
       tx.onabort = () => reject(tx.error);
     });
   },
-  async putOutgoing(owner, row) {
+  async putOutgoing(owner, row, { clearDraft } = {}) {
     // Store only wire intent; never persist timers, DOM objects or tokens.
     const value = { owner: String(owner), key: row.clientMessageId, clientMessageId: row.clientMessageId,
       sessionId: row.sessionId, sessionType: row.sessionType, receiverId: row.receiverId,
       senderId: String(owner), type: 1, content: row.content, createdTime: row.createdTime };
-    return mutate('outbox', (store) => {
+    const db = await open();
+    return new Promise((resolve,reject) => {
+      const tx = db.transaction(['outbox','drafts'],'readwrite'), store = tx.objectStore('outbox');
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error || new Error('待发送队列已满或保存失败'));
       const existing = store.get([value.owner, value.key]);
       existing.onsuccess = () => {
         const count = store.index('owner').count(value.owner);
         count.onsuccess = () => {
           if (!existing.result && count.result >= 500) { store.transaction.abort(); return; }
           store.put(value);
+          if (clearDraft !== undefined) {
+            const drafts = tx.objectStore('drafts'), get = drafts.get([value.owner, String(row.sessionId)]);
+            get.onsuccess = () => { if (get.result?.body === clearDraft) drafts.delete([value.owner, String(row.sessionId)]); };
+          }
         };
       };
     });
   },
   outgoing: (owner) => ownedRows('outbox', owner),
+  deleteOutgoing: (owner, key) => mutate('outbox', store => store.delete([String(owner), key])),
+  failOutgoing: (owner, key, failure) => mutate('outbox', store => {
+    const get=store.get([String(owner),key]);
+    get.onsuccess=()=>{ if(get.result) store.put({...get.result,terminal:failure.terminal,reason:failure.reason,status:failure.status}); };
+  }),
+  putDraft: (owner, sessionID, body) => mutate('drafts', store => body ? store.put({owner:String(owner),sessionID:String(sessionID),body}) : store.delete([String(owner),String(sessionID)])),
+  async draft(owner, sessionID) {
+    const db=await open();
+    return new Promise((resolve,reject)=>{
+      const tx=db.transaction('drafts','readonly'), get=tx.objectStore('drafts').get([String(owner),String(sessionID)]);
+      tx.oncomplete=()=>resolve(get.result?.body || '');tx.onabort=()=>reject(tx.error);
+    });
+  },
   async confirmOutgoing(owner, clientID, ack) {
     const db = await open();
     return new Promise((resolve, reject) => {

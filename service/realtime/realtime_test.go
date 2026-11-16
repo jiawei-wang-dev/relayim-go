@@ -36,11 +36,20 @@ type fakeRoutes struct {
 	fail                  error
 	manager               *ChannelManager
 	registerObservedLocal bool
+	registered            chan struct{}
 }
 
 func (r *fakeRoutes) Register(_ context.Context, lease RouteLease, _ time.Duration) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.registered != nil {
+		defer func() {
+			select {
+			case r.registered <- struct{}{}:
+			default:
+			}
+		}()
+	}
 	if r.manager != nil {
 		connection, ok := r.manager.Get(lease.UserID)
 		r.registerObservedLocal = ok && connection.ID() == lease.ConnectionID
@@ -457,7 +466,7 @@ func TestHandshakeAuthOriginAndRevocation(t *testing.T) {
 	store := auth.NewMemoryStore()
 	authenticator, _ := NewAuthenticator(managerTokens, store, false)
 	manager := NewChannelManager()
-	routes := &fakeRoutes{manager: manager}
+	routes := &fakeRoutes{manager: manager, registered: make(chan struct{}, 1)}
 	messageHandler, _ := NewMessageHandler(&validatorStub{allowed: true}, UnavailablePublisher{}, &sequenceIDs{}, time.Second)
 	server, err := NewServer(config, authenticator, manager, routes, messageHandler, &sequenceIDs{})
 	if err != nil {
@@ -488,6 +497,13 @@ func TestHandshakeAuthOriginAndRevocation(t *testing.T) {
 	connection, response, err := websocket.DefaultDialer.Dial(wsURL, headers)
 	if err != nil {
 		t.Fatalf("valid handshake response=%v err=%v", response, err)
+	}
+	// Dial returns once HTTP Upgrade is flushed, before the handler necessarily
+	// registers its lease. Wait for that attempt, then assert the same ordering.
+	select {
+	case <-routes.registered:
+	case <-time.After(time.Second):
+		t.Fatal("route registration did not finish after upgrade")
 	}
 	if !routes.observedLocal() {
 		t.Fatal("Redis route became visible before local ChannelManager registration")

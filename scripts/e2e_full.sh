@@ -7,10 +7,15 @@ repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 run_dir="$(mktemp -d /tmp/relayim-full-e2e.XXXXXX)"
 runtime_dir="$run_dir/runtime"
 env_file="$run_dir/compose.env"
-project=relayim-full-e2e
+project="relayim-full-e2e-$RANDOM-$RANDOM"
 mysql_port=13306 redis_port=16379 kafka_port=19092 etcd_port=12379 minio_port=19000 minio_console_port=19001
 gateway_port=18080 user_api_port=18081 user_rpc_port=18082 realtime_a_port=18083 message_port=18084 offline_port=18085 redpacket_port=18086 realtime_b_port=18087
-prometheus_port=19090 grafana_port=13000
+prometheus_port=19090 grafana_port=13000 canal_port=11111
+port_offset="${RELAYIM_E2E_PORT_OFFSET:-0}"
+[[ "$port_offset" =~ ^[0-9]+$ && ${#port_offset} -le 5 ]] && ((10#$port_offset<=30000)) || { echo 'invalid E2E port offset' >&2; exit 1; }
+for port_name in mysql_port redis_port kafka_port etcd_port minio_port minio_console_port gateway_port user_api_port user_rpc_port realtime_a_port message_port offline_port redpacket_port realtime_b_port prometheus_port grafana_port canal_port; do
+  printf -v "$port_name" '%d' "$(( ${!port_name} + 10#$port_offset ))"
+done
 gateway_url="http://127.0.0.1:$gateway_port"
 mkdir -p "$runtime_dir"; chmod 777 "$runtime_dir"
 
@@ -35,6 +40,7 @@ printf '%s\n' \
   RELAYIM_MYSQL_DATABASE=relayim RELAYIM_MYSQL_USER=relayim \
   "RELAYIM_MYSQL_PASSWORD=$mysql_password" "RELAYIM_MYSQL_ROOT_PASSWORD=$mysql_password" "RELAYIM_CANAL_PASSWORD=$canal_password" \
   "RELAYIM_MYSQL_PORT=$mysql_port" "RELAYIM_REDIS_PORT=$redis_port" "RELAYIM_KAFKA_PORT=$kafka_port" "RELAYIM_ETCD_PORT=$etcd_port" \
+  "RELAYIM_CANAL_PORT=$canal_port" \
   "RELAYIM_REDIS_PASSWORD=$redis_password" RELAYIM_REDIS_NAMESPACE=relayim-full-e2e \
   "RELAYIM_MINIO_PORT=$minio_port" "RELAYIM_MINIO_CONSOLE_PORT=$minio_console_port" \
   "RELAYIM_MINIO_ACCESS_KEY=$minio_access" "RELAYIM_MINIO_SECRET_KEY=$minio_secret" RELAYIM_MINIO_BUCKET=relayim "RELAYIM_MINIO_PUBLIC_URL=http://localhost:$minio_port" \
@@ -48,6 +54,8 @@ printf '%s\n' \
 chmod 600 "$env_file"
 compose=(docker compose --project-name "$project" --env-file "$env_file" -f "$repo_dir/deploy/compose/docker-compose.yml" -f "$repo_dir/deploy/compose/docker-compose.e2e.yml")
 export COMPOSE_PARALLEL_LIMIT="${COMPOSE_PARALLEL_LIMIT:-1}"
+node --input-type=module -e 'import net from "node:net";for(const value of process.argv.slice(1)){await new Promise((resolve,reject)=>{const server=net.createServer();server.once("error",()=>reject(new Error("E2E port occupied: "+value)));server.listen(Number(value),"0.0.0.0",()=>server.close(resolve));});}' \
+  "$mysql_port" "$redis_port" "$kafka_port" "$etcd_port" "$minio_port" "$minio_console_port" "$gateway_port" "$user_api_port" "$user_rpc_port" "$realtime_a_port" "$message_port" "$offline_port" "$redpacket_port" "$realtime_b_port" "$prometheus_port" "$grafana_port" "$canal_port"
 
 for build_service in minio minio-init migration relayim-user-rpc relayim-user-api relayim-offline relayim-redpacket relayim-message-worker relayim-realtime-a relayim-gateway; do
   "${compose[@]}" build "$build_service"
@@ -124,6 +132,20 @@ echo 'e2e: group kick verified'
 curl -fsS "$gateway_url/api/group/invite" -H "Authorization: Bearer $token_a" -H 'Content-Type: application/json' -d "{\"sessionId\":$group_session,\"inviterId\":$user_a,\"inviteeIds\":[$user_c]}" | jq -e --argjson id "$user_c" '.data.successIds == [$id]' >/dev/null
 curl -fsS "$gateway_url/api/group/$group_session/members" -H "Authorization: Bearer $token_c" | jq -e '.data.items|length == 3' >/dev/null
 echo 'e2e: social flows verified'
+
+# These accounts are independent of the protocol/failure fixtures below:
+# browser logins rotate sessions and must not revoke their tokens.
+registered_browser_a="$(register browser-a)"
+registered_browser_b="$(register browser-b)"
+registered_browser_c="$(register browser-c)"
+IFS=$'\t' read -r browser_user_a browser_token_a browser_refresh_a browser_account_a <<<"$registered_browser_a"
+IFS=$'\t' read -r browser_user_b browser_token_b browser_refresh_b browser_account_b <<<"$registered_browser_b"
+IFS=$'\t' read -r browser_user_c browser_token_c browser_refresh_c browser_account_c <<<"$registered_browser_c"
+RELAYIM_BROWSER_ACCOUNT_A="$browser_account_a" RELAYIM_BROWSER_ACCOUNT_B="$browser_account_b" RELAYIM_BROWSER_ACCOUNT_C="$browser_account_c" \
+RELAYIM_BROWSER_PASSWORD=Relay1234 RELAYIM_FRONTEND_GATEWAY="$gateway_url" \
+RELAYIM_BROWSER_WS_A="ws://127.0.0.1:$realtime_a_port/ws/chat" RELAYIM_BROWSER_WS_B="ws://127.0.0.1:$realtime_b_port/ws/chat" \
+node "$repo_dir/scripts/browser-backend-e2e.mjs"
+echo 'e2e: real browser social, messaging, receipts and durable state verified'
 
 export GOTOOLCHAIN=local RELAYIM_TEST_PHASE6=1 RELAYIM_TEST_WS_ORIGIN=http://localhost:3000 RELAYIM_TEST_WS_A="ws://127.0.0.1:$realtime_a_port/ws/chat" RELAYIM_TEST_WS_B="ws://127.0.0.1:$realtime_b_port/ws/chat"
 export RELAYIM_TEST_TOKEN_A="$token_a" RELAYIM_TEST_TOKEN_B="$token_b" RELAYIM_TEST_TOKEN_C="$token_c" RELAYIM_TEST_USER_A="$user_a" RELAYIM_TEST_USER_B="$user_b" RELAYIM_TEST_SINGLE_SESSION="$single_session" RELAYIM_TEST_GROUP_SESSION="$group_session" RELAYIM_TEST_KAFKA_BROKER="127.0.0.1:$kafka_port"

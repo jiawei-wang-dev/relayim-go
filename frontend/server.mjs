@@ -24,6 +24,8 @@ const assets = {
   '/message-state.js': ['message-state.js', 'text/javascript'],
   '/storage.js': ['storage.js', 'text/javascript'],
   '/receipt-queue.js': ['receipt-queue.js', 'text/javascript'],
+  '/conversation-state.js': ['conversation-state.js', 'text/javascript'],
+  '/social.js': ['social.js', 'text/javascript'],
 };
 
 const server = http.createServer(async (req, res) => {

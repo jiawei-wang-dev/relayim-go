@@ -76,7 +76,12 @@ func (event MessageEvent) Validate() error {
 	if payload.SessionType == 0 && (payload.ReceiverID <= 0 || payload.ReceiverID == payload.SenderID) {
 		return fmt.Errorf("%w: receiverId is invalid", ErrInvalidMessageEvent)
 	}
-	if strings.TrimSpace(payload.Content) == "" || len(payload.Content) > 65536 {
+	// Preserve existing internal message types while matching SQL's signed
+	// TINYINT and TEXT bounds. Unsupported client types are checked at ingress.
+	if payload.MessageType < 0 || payload.MessageType > 127 {
+		return fmt.Errorf("%w: messageType exceeds storage bounds", ErrInvalidMessageEvent)
+	}
+	if strings.TrimSpace(payload.Content) == "" || len(payload.Content) > 65535 {
 		return fmt.Errorf("%w: content is invalid", ErrInvalidMessageEvent)
 	}
 	if payload.ClientMessageID != "" && len(payload.ClientMessageID) > 64 {

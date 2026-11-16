@@ -9,6 +9,14 @@ import (
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 )
 
+func TestFriendSearchEscapesLiteralWildcards(t *testing.T) {
+	for input, want := range map[string]string{"plain": "plain", `_%!\name`: `!_!%!!\name`} {
+		if got := escapeLike(input); got != want {
+			t.Fatalf("escapeLike(%q)=%q want %q", input, got, want)
+		}
+	}
+}
+
 func TestAcceptFriendCommitsWholeAggregateInOneTransaction(t *testing.T) {
 	store, mock, cleanup := newMockStore(t)
 	defer cleanup()

@@ -17,7 +17,26 @@ import (
 
 	"github.com/jiawei-wang-dev/relayim-go/common/restserver"
 	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen"
+	"github.com/jiawei-wang-dev/relayim-go/service/offline"
 )
+
+func TestSummaryPageContractMatchesActualProjection(t *testing.T) {
+	now := time.Date(2026, 11, 16, 0, 0, 0, 0, time.UTC)
+	value := offline.SummaryPage{Items: []offline.Summary{{SessionID: 726913028331520001, LastMessageID: 726913028331520002, Content: "summary", CreatedTime: now, Unread: 3, LastReadMessageID: 726913028331520000, LastReadMessageCreatedTime: &now, UnreadMessageCount: 2}}, NextSessionID: 726913028331520001, HasMore: true}
+	body, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var contract httpgen.SummaryPageResponse
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&contract); err != nil {
+		t.Fatalf("summary projection does not match contract: %v", err)
+	}
+	if len(contract.Items) != 1 || contract.Items[0].SessionId != value.Items[0].SessionID || contract.Items[0].LastMessageId != value.Items[0].LastMessageID || contract.Items[0].Unread != 3 || contract.Items[0].UnreadMessageCount != 2 || contract.NextSessionId != value.NextSessionID || !contract.HasMore {
+		t.Fatalf("summary projection lost fields: %+v", contract)
+	}
+}
 
 func TestGeneratedRoutesUseRuntimeLogicAdapter(t *testing.T) {
 	called := false
@@ -29,8 +48,8 @@ func TestGeneratedRoutesUseRuntimeLogicAdapter(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	routes := httpgen.Routes(httpgen.ScopeGateway, adapter)
-	if len(routes) != 43 {
-		t.Fatalf("gateway generated route count = %d, want 43", len(routes))
+	if len(routes) != 45 {
+		t.Fatalf("gateway generated route count = %d, want 45", len(routes))
 	}
 	var target http.Handler
 	for _, route := range routes {
@@ -176,9 +195,9 @@ func TestGeneratedRouteScopesHaveCanonicalOwnership(t *testing.T) {
 		want  int
 	}{
 		{httpgen.ScopeUser, 30},
-		{httpgen.ScopeOffline, 9},
+		{httpgen.ScopeOffline, 11},
 		{httpgen.ScopeRedPacket, 4},
-		{httpgen.ScopeGateway, 43},
+		{httpgen.ScopeGateway, 45},
 	} {
 		if got := len(httpgen.Routes(test.scope, adapter)); got != test.want {
 			t.Fatalf("%s route count = %d, want %d", test.scope, got, test.want)
@@ -271,7 +290,7 @@ func TestOfflineContractPayloadShapesMatchRuntime(t *testing.T) {
 	}
 }
 
-func TestAll43RoutesReachGeneratedHandlerLogicRuntimeOverHTTP(t *testing.T) {
+func TestAll45RoutesReachGeneratedHandlerLogicRuntimeOverHTTP(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -334,8 +353,8 @@ func TestAll43RoutesReachGeneratedHandlerLogicRuntimeOverHTTP(t *testing.T) {
 			t.Fatalf("%s %s did not reach generated Handler -> Logic -> runtime", route.Method, route.Path)
 		}
 	}
-	if len(seen) != 43 {
-		t.Fatalf("unique live runtime calls=%d, want 43", len(seen))
+	if len(seen) != 45 {
+		t.Fatalf("unique live runtime calls=%d, want 45", len(seen))
 	}
 	trailingRequest, err := http.NewRequest(http.MethodPost, baseURL+"/api/group/", bytes.NewReader(contractBody("/api/group")))
 	if err != nil {
@@ -387,7 +406,7 @@ func materializeRoute(path string) string {
 }
 
 func contractQuery() string {
-	return "?account=a%40example.test&purpose=register&fileName=avatar.png&fileSize=10&pageNum=1&pageSize=20&keyword=a&redPacketId=1&userId=1"
+	return "?account=a%40example.test&purpose=register&fileName=avatar.png&fileSize=10&pageNum=1&pageSize=20&keyword=a&redPacketId=1&userId=1&sessionId=1"
 }
 
 func contractBody(path string) []byte {

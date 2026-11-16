@@ -5,5 +5,7 @@ export function parseWire(json) {
 }
 
 export function wireBody(data) {
-  return JSON.stringify(data).replace(/("(?:sessionId|receiverId|messageId|beforeMessageId|lastAckMessageId|userId)"\s*:\s*)"(\d+)"/g, '$1$2');
+  return JSON.stringify(data)
+    .replace(/("(?:sessionId|receiverId|messageId|beforeMessageId|lastAckMessageId|userId|creatorId|inviterId|operatorId)"\s*:\s*)"(\d+)"/g, '$1$2')
+    .replace(/("(?:memberIds|inviteeIds)"\s*:\s*)\[([^\]]*)\]/g, (_, key, values) => key + '[' + values.replace(/"(\d+)"/g, '$1') + ']');
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	mysql "github.com/go-sql-driver/mysql"
 	"github.com/jiawei-wang-dev/relayim-go/common/event"
 	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
 )
@@ -61,13 +62,21 @@ func (h *StoreHandler) Handle(ctx context.Context, payload []byte) error {
 		return err
 	}
 	_, err = h.store.InsertIdempotent(ctx, messageEvent.Payload)
-	if errors.Is(err, ErrMessageIdentityConflict) {
-		err = h.dlq.Record(ctx, DeadLetter{Source: "message-store", Topic: event.MessageTopic, Group: event.StoreConsumerGroup, EventID: messageEvent.EventID, EventType: messageEvent.EventType, EventVersion: messageEvent.Version, ErrorCode: "IDENTITY_CONFLICT", ErrorMessage: "canonical message identity conflict", Payload: payload})
+	if errors.Is(err, ErrMessageIdentityConflict) || permanentMessageDataError(err) {
+		code := "IDENTITY_CONFLICT"
+		if !errors.Is(err, ErrMessageIdentityConflict) {
+			code = "INVALID_MESSAGE_DATA"
+		}
+		err = h.dlq.Record(ctx, DeadLetter{Source: "message-store", Topic: event.MessageTopic, Group: event.StoreConsumerGroup, EventID: messageEvent.EventID, EventType: messageEvent.EventType, EventVersion: messageEvent.Version, ErrorCode: code, ErrorMessage: "canonical message rejected", Payload: payload})
 		if h.metrics != nil {
 			result := "failed"
 			if err == nil {
 				result = "dlq"
-				h.metrics.DeadLetter(messageEvent.EventType, "identity_conflict")
+				reason := "identity_conflict"
+				if code == "INVALID_MESSAGE_DATA" {
+					reason = "invalid_payload"
+				}
+				h.metrics.DeadLetter(messageEvent.EventType, reason)
 			}
 			h.metrics.MessageStore(result)
 		}
@@ -83,4 +92,17 @@ func (h *StoreHandler) Handle(ctx context.Context, payload []byte) error {
 		h.metrics.MessageStore("success")
 	}
 	return nil
+}
+
+func permanentMessageDataError(err error) bool {
+	var dbError *mysql.MySQLError
+	if !errors.As(err, &dbError) {
+		return false
+	}
+	switch dbError.Number {
+	case 1264, 1292, 1366, 1406, 3819: // Range, date/value, encoding, length, CHECK.
+		return true
+	default: // Deadlocks, outages and missing schema must still retry.
+		return false
+	}
 }

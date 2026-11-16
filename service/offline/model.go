@@ -40,11 +40,13 @@ type Repository interface {
 	HistorySession(context.Context, int64, int64) (HistorySession, error)
 	MessagesAfter(context.Context, int64, int64, int) ([]generated.Message, error)
 	HistoryIDs(context.Context, int64, time.Time, int64, int) ([]int64, error)
+	ReadWindowIDs(context.Context, int64, int64, ReadPosition, int) ([]int64, error)
 	MessagesByID(context.Context, int64, []int64) ([]generated.Message, error)
 	DeliveryReceipts(context.Context, int64, []int64) (map[int64]DeliveryReceipt, error)
 	ReadCursor(context.Context, int64, int64) (ReadPosition, bool, error)
 	AdvanceACK(context.Context, int64, int64, int64) (int64, error)
 	Summaries(context.Context, int64, int) ([]Summary, error)
+	SummaryPage(context.Context, int64, int64, int) ([]Summary, error)
 	InsertNotification(context.Context, event.NotificationPayload) (bool, error)
 	UnreadNotifications(context.Context, int64, int, int) ([]generated.SystemNotification, error)
 	UnreadNotificationCount(context.Context, int64) (int64, error)
@@ -149,6 +151,36 @@ func (r *SQLRepository) MessagesByID(ctx context.Context, sessionID int64, ids [
 	return rows, err
 }
 
+func (r *SQLRepository) ReadWindowIDs(ctx context.Context, sessionID, userID int64, position ReadPosition, limit int) ([]int64, error) {
+	if limit < 1 || limit > 100 {
+		return nil, ErrInvalidCursor
+	}
+	// Start at the first incoming unread message, not a potentially unbounded
+	// prefix of the requester's own messages. Include subsequent context rows.
+	query := `SELECT m.message_id FROM message m JOIN (
+SELECT created_time,message_id FROM message WHERE session_id=? AND sender_id<>?`
+	args := []any{sessionID, userID}
+	if position.MessageID > 0 {
+		query += ` AND (created_time>? OR (created_time=? AND message_id>?))`
+		args = append(args, position.CreatedTime, position.CreatedTime, position.MessageID)
+	}
+	query += ` ORDER BY created_time,message_id LIMIT 1) first_unread
+ON (m.created_time>first_unread.created_time OR (m.created_time=first_unread.created_time AND m.message_id>=first_unread.message_id))
+WHERE m.session_id=? ORDER BY m.created_time,m.message_id LIMIT ?`
+	args = append(args, sessionID, limit)
+	var rows []struct {
+		ID int64 `db:"message_id"`
+	}
+	if err := r.conn.QueryRowsCtx(ctx, &rows, query, args...); err != nil {
+		return nil, err
+	}
+	ids := make([]int64, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.ID)
+	}
+	return ids, nil
+}
+
 func (r *SQLRepository) DeliveryReceipts(ctx context.Context, receiverUserID int64, messageIDs []int64) (map[int64]DeliveryReceipt, error) {
 	if receiverUserID <= 0 || len(messageIDs) > 100 {
 		return nil, ErrInvalidCursor
@@ -242,6 +274,17 @@ type Summary struct {
 }
 
 func (r *SQLRepository) Summaries(ctx context.Context, userID int64, limit int) ([]Summary, error) {
+	return r.summaryRows(ctx, userID, limit, nil)
+}
+
+func (r *SQLRepository) SummaryPage(ctx context.Context, userID, afterSessionID int64, limit int) ([]Summary, error) {
+	if afterSessionID < 0 {
+		return nil, ErrInvalidCursor
+	}
+	return r.summaryRows(ctx, userID, limit, &afterSessionID)
+}
+
+func (r *SQLRepository) summaryRows(ctx context.Context, userID int64, limit int, after *int64) ([]Summary, error) {
 	if limit < 1 || limit > 200 {
 		return nil, ErrInvalidCursor
 	}
@@ -258,7 +301,7 @@ func (r *SQLRepository) Summaries(ctx context.Context, userID int64, limit int) 
 	// One statement gives a consistent snapshot of count, cursor and latest
 	// position. Read ordering is History's (created_time,message_id), never
 	// offline_sequence. A user's own outgoing messages do not count as unread.
-	err := r.conn.QueryRowsCtx(ctx, &rows, `
+	query := `
 SELECT us.session_id,m.message_id AS last_message_id,m.content,m.created_time,
  (SELECT COUNT(*) FROM message u WHERE u.session_id=us.session_id AND u.offline_sequence>us.last_ack_offline_sequence) AS unread,
  us.last_read_message_id,us.last_read_message_created_time,
@@ -267,7 +310,18 @@ SELECT us.session_id,m.message_id AS last_message_id,m.content,m.created_time,
    OR (u.created_time=us.last_read_message_created_time AND u.message_id>us.last_read_message_id))) AS unread_message_count
 FROM user_session us JOIN session s ON s.session_id=us.session_id AND s.status=0
 JOIN message m ON m.message_id=(SELECT x.message_id FROM message x WHERE x.session_id=us.session_id ORDER BY x.created_time DESC,x.message_id DESC LIMIT 1)
-WHERE us.user_id=? AND us.status=0 ORDER BY m.created_time DESC,m.message_id DESC LIMIT ?`, userID, limit)
+WHERE us.user_id=? AND us.status=0`
+	args := []any{userID}
+	if after != nil {
+		// Stable membership identity ordering: incoming messages cannot reorder
+		// subsequent pages while the client is collecting all its summaries.
+		query += ` AND us.session_id>? ORDER BY us.session_id LIMIT ?`
+		args = append(args, *after, limit)
+	} else {
+		query += ` ORDER BY m.created_time DESC,m.message_id DESC LIMIT ?`
+		args = append(args, limit)
+	}
+	err := r.conn.QueryRowsCtx(ctx, &rows, query, args...)
 	if err != nil {
 		return nil, err
 	}

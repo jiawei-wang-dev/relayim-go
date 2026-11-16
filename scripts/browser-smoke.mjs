@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
+import { parseWire } from '../frontend/wire.js';
 
 const { chromium } = await import(process.env.RELAYIM_PLAYWRIGHT_MODULE || 'playwright');
 const listener = net.createServer();
@@ -28,6 +29,7 @@ try {
   }
   browser = await chromium.launch({ headless: true, executablePath: process.env.RELAYIM_CHROME_PATH || undefined });
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.on('pageerror',error=>console.error('browser page error:',error.message));
   await page.goto(origin);
   await page.evaluate(async () => {
     await new Promise((resolve, reject) => {
@@ -106,6 +108,20 @@ try {
   assert.equal(outgoing.saved.rows[0].messageId, '726913028331520155');
   console.log('PASS bounded IndexedDB pagination and durable outgoing identity with atomic SendAck completion');
 
+  const drafts = await page.evaluate(async () => {
+    const { messageStore } = await import('/storage.js');
+    await messageStore.putDraft('draft-owner', 's1', 'old draft');
+    await messageStore.putDraft('draft-owner', 's2', 'other conversation');
+    await messageStore.putDraft('other-owner', 's1', 'other account');
+    await messageStore.putDraft('draft-owner', 's1', 'new typing');
+    await messageStore.putOutgoing('draft-owner', { clientMessageId:'draft-send', sessionId:'s1', content:'old draft' }, { clearDraft:'old draft' });
+    const preserved = await messageStore.draft('draft-owner', 's1');
+    await messageStore.putOutgoing('draft-owner', { clientMessageId:'draft-send', sessionId:'s1', content:'new typing' }, { clearDraft:'new typing' });
+    return [preserved, await messageStore.draft('draft-owner','s1'), await messageStore.draft('draft-owner','s2'), await messageStore.draft('other-owner','s1')];
+  });
+  assert.deepEqual(drafts, ['new typing', '', 'other conversation', 'other account']);
+  console.log('PASS durable drafts isolate account/session and conditional atomic clearing preserves newer typing');
+
   await page.addInitScript(() => {
     window.testFrames = [];
     window.WebSocket = class {
@@ -116,7 +132,9 @@ try {
         setTimeout(() => this.onopen?.(), 0);
       }
       send(payload) {
-        const frame = JSON.parse(payload);
+        // Match lossless wire parsing: JSON.parse would round 64-bit ACK IDs
+        // in the test recorder before the assertion sees them.
+        const frame = JSON.parse(payload.replace(/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g, token=>/^-?\d{16,}$/.test(token)?'"'+token+'"':token));
         window.testFrames.push(frame);
         if (frame.type === 'read_ack') queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ ...frame, type: 'read_ack_result', success: true }) }));
       }
@@ -130,13 +148,14 @@ try {
     { messageId: '726913028331520100', senderId: '1001', sessionId: '2001', sessionType: 0, content: 'earlier outgoing', createdTime },
   ];
   let confirmedReadID;
+  let lateOffline, lateAcknowledged=false;
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     let data;
     if (path === '/api/user/loginPassword') data = { userId: '1001', token: 'browser-test-token', nickname: 'Test' };
     else if (path === '/api/contact/1001/friend') data = { items: [{ sessionId: '2001', userId: '1002', nickname: '测试会话' }], hasMore: false };
     else if (path === '/api/group/user/1001') data = { items: [{ sessionId: '2003', name: '未打开群聊' }], hasMore: false };
-    else if (path === '/api/offline/data') {
+    else if (path === '/api/offline/sessions') {
       const lastRead = await page.evaluate(() => window.testFrames?.filter((frame) => frame.type === 'read_ack' && String(frame.sessionId) === '2001').at(-1)?.messageId);
       if (lastRead) confirmedReadID = lastRead;
       data = [
@@ -145,9 +164,19 @@ try {
         { SessionID: '2003', LastMessageID: '9000', CreatedTime: createdTime, Content: 'unopened unread', Unread: 0,
           lastReadMessageId: '0', lastReadMessageCreatedTime: null, unreadMessageCount: 7 },
       ];
+      data={items:data,hasMore:false,nextSessionId:'0'};
     }
+    else if (path === '/api/offline/read-window') data={messages:[...rows].reverse(),lastReadMessageId:confirmedReadID || rows[2].messageId,lastReadMessageCreatedTime:createdTime};
     else if (path === '/api/offline/historical/messages') data = rows;
-    else if (path === '/api/offline/messages') data = { messages: [], lastAckMessageId: '0' };
+    else if (path === '/api/offline/messages') data = { messages: lateOffline && !lateAcknowledged ? [lateOffline] : [], lastAckMessageId: '0' };
+    else if (path === '/api/offline/messages/ack') {
+      const request=parseWire(route.request().postData());
+      const local=await page.evaluate(async()=>{const {messageStore}=await import('/storage.js');return messageStore.load('1001','2001');});
+      assert.equal(request.lastAckMessageId,lateOffline.messageId);
+      assert.equal(local.cursor,lateOffline.messageId);
+      assert.ok(local.rows.some(row=>row.messageId===lateOffline.messageId));
+      lateAcknowledged=true;data={lastAckMessageId:lateOffline.messageId};
+    }
     else throw new Error(`unexpected browser API request ${path}`);
     await route.fulfill({ json: { code: 0, data, message: 'ok' } });
   });
@@ -165,7 +194,7 @@ try {
   assert.equal(await page.getByRole('button', { name: /未打开群聊/ }).locator('.badge').textContent(), '7');
   await page.getByRole('button', { name: /测试会话/ }).click();
   await page.bringToFront();
-  await page.waitForFunction(() => document.querySelectorAll('#messages article').length === 3);
+  await page.waitForFunction(() => document.querySelectorAll('#messages article').length === 3).catch(async error=>{console.error(await page.evaluate(()=>({notice:document.querySelector('#notice').textContent,rows:document.querySelectorAll('#messages article').length,connection:document.querySelector('#connection').textContent})));throw error;});
   for (let attempt = 0; !await page.evaluate(() => window.testFrames.some((frame) => frame.type === 'read_ack')); attempt++) {
     if (attempt === 50) {
       const state = await page.evaluate(() => ({
@@ -238,6 +267,20 @@ try {
   await page.locator('#latest').click();
   await page.waitForFunction((newest) => document.querySelector('#messages article:last-child')?.dataset.messageId === newest, newest);
   console.log('PASS composer commit-before-send, refresh retry identity, local paging and bounded DOM window');
+
+  await page.bringToFront();
+  await page.locator('.transcript').evaluate(el=>{el.scrollTop=0;});
+  const readingWindow=await page.locator('#messages article').evaluateAll(rows=>rows.map(row=>row.dataset.messageId));
+  // No WebSocket delivery: Store commits only after the first reconnect Pull
+  // has already returned empty. The existing sync API must reconcile it.
+  lateOffline={...rows[1],messageId:'726913028331520199',createdTime:'2026-11-16T00:01:00Z',content:'late Store persistence after reconnect'};
+  await page.locator('#new-messages').waitFor();
+  assert.equal(lateAcknowledged,true);
+  assert.deepEqual(await page.locator('#messages article').evaluateAll(rows=>rows.map(row=>row.dataset.messageId)),readingWindow);
+  assert.equal(await page.evaluate(messageID=>window.testFrames.some(frame=>frame.type==='read_ack' && String(frame.messageId)===messageID),lateOffline.messageId),false);
+  await page.locator('#new-messages').click();
+  await page.waitForFunction(messageID=>window.testFrames.some(frame=>frame.type==='read_ack' && String(frame.messageId)===messageID),lateOffline.messageId);
+  console.log('PASS foreground reconciliation recovers late Store after empty Pull without moving a full reading window or marking it read');
 } finally {
   await browser?.close();
   server.kill('SIGTERM');

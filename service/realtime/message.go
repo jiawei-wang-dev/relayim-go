@@ -92,7 +92,7 @@ func (h *MessageHandler) Handle(ctx context.Context, connection *Connection, pay
 		}
 		return marshalOutbound(Outbound{Type: "error", Success: false, Code: "INVALID_MESSAGE"})
 	}
-	if inbound.SessionID <= 0 || (inbound.SessionType != SessionSingle && inbound.SessionType != SessionGroup) || len(strings.TrimSpace(inbound.Content)) == 0 || len(inbound.Content) > 65536 {
+	if inbound.SessionID <= 0 || (inbound.SessionType != SessionSingle && inbound.SessionType != SessionGroup) || len(strings.TrimSpace(inbound.Content)) == 0 || len(inbound.Content) > 65535 {
 		if h.metrics != nil {
 			h.metrics.MessageReceived(kind, "failed")
 		}
@@ -104,6 +104,11 @@ func (h *MessageHandler) Handle(ctx context.Context, connection *Connection, pay
 		kind = "group"
 	}
 	clientID := strings.TrimSpace(inbound.ClientMessageID)
+	// The browser/native chat boundary currently supports text only. Internal
+	// event types (including the frozen module's type 3) are not client commands.
+	if inbound.Type != 1 {
+		return marshalOutbound(Outbound{Type: "ack", Success: false, Code: "UNSUPPORTED_MESSAGE_TYPE", ClientMessageID: clientID})
+	}
 	if clientID == "" {
 		clientID = fmt.Sprintf("legacy:%s:%d", connection.connectionID, h.legacySequence.Add(1))
 	}

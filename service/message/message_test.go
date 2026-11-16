@@ -1,6 +1,7 @@
 package message
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -96,6 +97,35 @@ func TestSQLMessageStoreRetriesTransientErrorAndRejectsClientIdentityConflict(t 
 func expectSessionWriteLock(mock sqlmock.Sqlmock, sessionID int64) {
 	mock.ExpectBegin()
 	mock.ExpectExec("INSERT INTO message_session_write_lock").WithArgs(sessionID).WillReturnResult(sqlmock.NewResult(0, 1))
+}
+
+func TestStorePermanentDataFailureUsesDLQButTransientErrorsStillRetry(t *testing.T) {
+	payload, _ := event.EncodeMessage(event.NewMessage("poison", "", "", time.Now(), testPayload()))
+	for _, number := range []uint16{1264, 1406, 1292, 1366, 3819, 1213, 1146} {
+		failure := &mysql.MySQLError{Number: number}
+		store := &fakeMessageStore{err: failure}
+		dlq := &fakeDLQ{}
+		handler, _ := NewStoreHandler(store, dlq)
+		err := handler.Handle(context.Background(), payload)
+		permanent := number != 1213 && number != 1146
+		if permanent && (err != nil || len(dlq.entries) != 1 || dlq.entries[0].ErrorCode != "INVALID_MESSAGE_DATA") {
+			t.Fatalf("number=%d dlq=%+v err=%v", number, dlq.entries, err)
+		}
+		if !permanent && (!errors.Is(err, failure) || len(dlq.entries) != 0) {
+			t.Fatalf("dependency error lost: %v", err)
+		}
+	}
+	store := &fakeMessageStore{}
+	dlq := &fakeDLQ{}
+	handler, _ := NewStoreHandler(store, dlq)
+	bad := bytes.Replace(payload, []byte(`"messageType":1`), []byte(`"messageType":200`), 1)
+	if err := handler.Handle(context.Background(), bad); err != nil || store.inserted != 0 || len(dlq.entries) != 1 {
+		t.Fatalf("legacy poison not quarantined: %v", err)
+	}
+	dlq.err = errors.New("DLQ down")
+	if handler.Handle(context.Background(), bad) == nil {
+		t.Fatal("confirmed before durable DLQ")
+	}
 }
 
 type fakeMessageStore struct {

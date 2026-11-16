@@ -209,6 +209,11 @@ review are deferred, not claimed fixed. See the scope and interview evidence in
 | KI-055 | Own Read Cursor and unread badges disappear after refresh. | Authenticated summary includes own cursor and separate reading unread count; browser restores independently of Offline ACK. |
 | KI-056 | Separate XACK/XDEL leaves unreclaimable retained entries after a failure between commands. | Single-key Lua acknowledgement/removal; cancellation/replay and real Redis assertions. |
 | KI-057 | Internal User RPC methods accept unsigned calls; host port defaults to all interfaces. | Signed service/method/body/time interceptor, deny-default permissions, loopback host publication; seven-method transport tests. |
+| KI-058 | Unsupported client types can poison Store retries after SQL range rejection. | Text-only ingress, storage-bound event validation, durable DLQ for permanent SQL data errors. |
+| KI-059 | Incoming messages force historical readers to newest and spuriously advance ReadAck. | Visible-anchor restoration, near-bottom following, unread/newest navigation, focused reading only. |
+| KI-060 | DeliverAck can overtake asynchronous SendAck persistence and identity binding. | Serialized frame handling plus bounded early-receipt projection and History recovery. |
+| KI-061 | Explicit send refusals replay automatically after reconnect. | Durable terminal failures, original-identity retry, explicit cancel management. |
+| KI-062 | Empty XAUTOCLAIM results with a nonzero cursor strand older Pending entries. | Cursor continuation, bounded passes and cross-tick resumption; real Redis regression. |
 
 These rows describe this round's implemented and locally tested changes;
 verify remote CI against the matching commit separately. Production TLS/mTLS, per-service credentials,
@@ -216,6 +221,15 @@ large-group count aggregation and abandoned-node lifecycle automation remain
 outside this bounded change.
 
 ## Resolution rules
+
+Current follow-up scope (RedPacket remains frozen): KI-058 rejects invalid
+client/storage message types and classifies permanent SQL data failures;
+KI-059 preserves reading anchors instead of forcing scroll/ReadAck; KI-060
+orders asynchronous frame handling and retains unmatched receipts; KI-061
+persists terminal outgoing failures with explicit retry/cancel management;
+KI-062 follows XAUTOCLAIM cursors across empty pages with a bounded scan.
+Additional work: existing social APIs in the client, account-scoped drafts,
+unread navigation, additive summary pagination and real browser/backend E2E.
 
 1. A row is closed only when its fix and regression test are committed.
 2. Critical money, message-loss, or identity issues take precedence over minimal code change.

@@ -2,6 +2,43 @@
 
 维护方式：每项记录故障场景、实现取舍和验证结果。面试时可先讲可复现的故障，再说明原有保证的边界。
 
+## 五项正确性修复与浏览器使用闭环
+
+本轮范围：修复审查复现的五项问题，补齐轻量客户端可实际操作的社交、阅读、草稿与失败管理，并把真实浏览器接入既有 Compose E2E。红包继续冻结，未改红包业务、入口或资金规则；原有回归保留。MySQL 无新增 migration，浏览器 IndexedDB v3 升级到 v4，仅增加按账号/会话隔离的 drafts store。
+
+| 故障场景 | 实现取舍 | 回归入口 |
+| --- | --- | --- |
+| `type=200` 被接受但 SQL TINYINT 拒绝，Store 一直重试 | 客户端只允许当前已实现的文本 type=1；事件层兼容既有内部类型但限制存储范围/TEXT 字节上限；永久数据错误必须先持久化 DLQ，死锁、断连和缺失 schema 仍重试 | `TestMessageHandlerRejectsUnsupportedClientTypeBeforePublish`、`TestStorePermanentDataFailureUsesDLQButTransientErrorsStillRetry`、真实 Kafka `TestPhase6PoisonDataDoesNotBlockFollowingStoreMessage` |
+| 新消息把历史阅读者拉到底部，随后错误推进已读 | 保存可见消息锚点；只为原本靠近底部的读者跟随新消息，其他读者看到新消息按钮；弹窗/无焦点不发 ReadAck | 真实浏览器阅读锚点场景 |
+| SendAck 等待 IndexedDB 时，后到的 DeliverAck 找不到正式 ID | FrameQueue 串行处理持久化与身份绑定；仍为真正提前到达的通知保留有界投影，绑定 ID 后再次应用累计状态，History 保留事实恢复职责 | `conversation-state.test.js`；真实浏览器故意延迟本地 SendAck 保存、由真实服务产生 DeliverAck |
+| 明确业务拒绝被重连自动重发 | outbox 持久化 terminal/reason；永久拒绝不自动重放，暂态/结果未知保留原 clientMessageId；用户可在消息卡片或待发送面板手动重试/取消重试 | Node 失败分类；真实浏览器删除好友后拒绝发送、重连/刷新不重发及取消 |
+| XAUTOCLAIM 空页被误当 EOF | 按非零游标继续；每轮最多 32 页，跨轮保留游标，让新消息也有处理机会 | `TestClaimCursorContinuesEmptyPagesAndResumesBudget`；真实 Redis `TestPhase6ClaimScansPastFreshPendingPrefix` 持续刷新前 20 项，验证末尾老 Pending 可回收 |
+
+### 功能与接口
+
+- 通讯录使用现有好友搜索（邮箱/手机号）、申请、同意/拒绝、发消息与删除接口；群聊使用现有建群、成员列表、邀请、退出接口。群主退出限制由既有服务规则决定，未新增解散/转让规则。所有异步面板绑定打开代次和账号，过期响应不能写进另一账号的界面。
+- 联合测试额外暴露好友列表 SQL 的 `ESCAPE` 过度转义：MySQL 8 返回 1210，申请虽已通过却无法列出好友。改用单字符 `!` 转义并同时转义用户输入的 `!/%/_`，增加真实 MySQL 列表与字面通配符搜索回归，不以 Mock 通过代替数据库执行。
+- 阅读提供未读分隔线、首条未读窗口、新消息提示及返回最新消息。新 `GET /api/offline/read-window` 从 authenticated user 的数据库 Read Cursor 找最早入站未读，再返回后续上下文；它不是 Offline Pull，也不推进任何 ACK。先检查会话成员权限，使用既有 `(created_time,message_id)` 索引；本人发出的长前缀不能掩盖第一条入站未读。
+- 新 `GET /api/offline/sessions?afterSessionId=0&limit=100&idFormat=string` 返回 `items/nextSessionId/hasMore`；旧 `/offline/data` 数组响应不变。分页按稳定 session_id，而不是会随消息到达改变的最后消息时间。这里比较的是会话分页身份，**不是**用消息 ID 数值推进 Read Cursor。前端遍历全部页并检测不前进的游标。
+- 草稿逐次写 IndexedDB，按账号与会话隔离。发送意图保存成功后才清空对应旧草稿；清草稿与入 outbox 共用事务，新输入不能被较早完成的发送覆盖。配额/事务失败时保留草稿，令牌不写 IndexedDB。取消重试不等于撤回服务端可能已接受的消息。
+- 借鉴 Ember 的是滚动锚点、未读分隔与清晰状态边界，并未迁移 Cloudflare/Durable Objects、加入 AI 或重写为另一套前端框架。本轮不包含消息搜索、附件、多设备、群已读聚合或 Presence。
+
+### 如何证明不是“两个独立测试都绿”
+
+`scripts/browser-smoke.mjs` 保留真实 Chromium/IndexedDB + 固定业务响应的细粒度回归；`scripts/browser-backend-e2e.mjs` 则不 mock HTTP 业务响应或 WebSocket 帧，通过两套本地代理连接两个真实 Realtime 节点，使用独立的三个测试账号完成社交与聊天动作。测试会延迟本地存储以扩大竞态窗口，但回执由真实 Kafka、MySQL、Redis Stream 和服务端生成。三组账号与后续协议/故障测试账号分离，避免登录轮换令牌破坏其他断言。
+
+Compose E2E 现在包含上述浏览器测试，CI integration job 安装固定 Playwright/Chromium 后执行它。测试 project 使用随机后缀；`RELAYIM_E2E_PORT_OFFSET=10000` 可以避开已有开发服务，端口预检失败就停止，不关停别的项目。测试数据和卷只在自己的 project 中清理。
+
+真实联合测试补出的客户端边界：首条未读窗口若少于请求条数，已包含当时全部后续消息，不能继续锁成历史窗口；否则后来的消息被挡在窗口外。短页恢复普通“靠近底部才跟随”策略，满页保留显式返回最新入口。离线浏览器断言必须核对本次消息 ID 与持久同步游标相等，旧的非空游标不足以证明新消息已同步。并行开发栈下 Kafka 的 Java CLI 探针超过原 5 秒预算，E2E override 仅把 timeout 提高到 30 秒，保留真实探针及故障断言，未改生产健康配置。
+
+SendAck 也不保证重连首次 Pull 时 Store 已完成：Route 可能已将接收者判断为离线，随后客户端先于 Store 拉到空页。客户端为**当前可见会话**每 5 秒复用一次既有 Pull/ACK，仍先提交本地事务，不扩为全会话后台 Inbox，不改变 Read Cursor。恢复互斥防止并发重叠；隐藏页面、无当前账号/会话或 Socket 未连接时不轮询。满 200 条的阅读窗口在接收新行前固定边界，避免为保持 DOM 上限而淘汰当前可见首行。浏览器细粒度测试让消息晚于首次空 Pull 出现，检查 Offline ACK 前本地消息/同步游标已提交、原窗口不变、新消息未自动已读，用户跳转后才产生 ReadAck。测试录帧也使用精确 64 位解析，不能让 `JSON.parse` 把断言中的 ID 自己舍入。
+
+E2E 冷启动仍执行完整 MySQL 初始化（含时区表），只在测试 override 中设 3 分钟启动宽限、10 秒探针超时和 30 次失败预算；不修改生产配置，不省略初始化。群聊浏览器场景另检查真实消息的本人 `read_ack_result` 成功、没有群 `deliver_ack`，发送方也不接收群 `read_ack` 广播。
+
+本轮新增真实 MySQL 测试覆盖 105 个摘要、NULL 阅读位置、长本人消息前缀、复合排序、非成员拒绝和只读接口无游标副作用。本地 `go test ./...`、`go vet ./...`、`go test -race ./...`、16 项 Node 测试、7 项 Chromium/IndexedDB 场景、真实 MySQL 8.0.45 race 均已通过。共享 Docker 多栈环境的完整 Compose 多次遇到冷启动/登录超时，不能记为通过；完整联合 E2E 通过隔离的 GitHub CI 验收，交付前必须按最终提交 SHA 单独确认，不能用上一提交的绿灯代替。
+
+全量复跑还暴露 `TestHandshakeAuthOriginAndRevocation` 的测试同步错误：客户端收到 Upgrade 响应不代表服务端已执行后续路由注册。测试增加注册尝试完成信号后再检查原有“先本地、后 Redis”断言；未改变生产顺序、未跳过测试，`-race -count=100` 重复验证通过。DDL/迁移故障测试使用专用 MySQL 实例，不能与持续运行的业务 E2E 共用实例进行破坏性 schema 演练。
+
 ## 红包冻结后的 IM 优化
 
 范围决定（2026-11-16）：红包保留为历史模块，本轮不新增功能、不修红包业务、不改变资金/领取/过期规则、不增加红包迁移。保留既有测试防止公共设施变更造成回归。冻结不等于删除或关闭现有接口；历史代码存在也不证明由项目介绍者本人实现。面试以 IM 核心链路和能解释、能复现的实际工作为主。

@@ -55,6 +55,8 @@ func NewHandler(service *Service, signer *auth.IdentitySigner, ready func() bool
 	})
 	mux.HandleFunc("GET /readyz", h.readiness)
 	mux.Handle("GET /api/offline/data", h.protected(http.HandlerFunc(h.summaries)))
+	mux.Handle("GET /api/offline/sessions", h.protected(http.HandlerFunc(h.summaryPage)))
+	mux.Handle("GET /api/offline/read-window", h.protected(http.HandlerFunc(h.readWindow)))
 	mux.Handle("POST /api/offline/messages", h.protected(http.HandlerFunc(h.pull)))
 	mux.Handle("POST /api/offline/messages/ack", h.protected(http.HandlerFunc(h.ack)))
 	mux.Handle("POST /api/offline/historical/messages", h.protected(http.HandlerFunc(h.history)))
@@ -87,6 +89,27 @@ func (h *Handler) summaries(w http.ResponseWriter, r *http.Request) {
 	value, err := h.service.Summaries(r.Context(), id.UserID)
 	respondMessages(w, r, value, err)
 }
+func (h *Handler) summaryPage(w http.ResponseWriter, r *http.Request) {
+	id, _ := auth.GetIdentity(r.Context())
+	after, limit := int64(0), 100
+	var err error
+	if raw := r.URL.Query().Get("afterSessionId"); raw != "" {
+		after, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil || after < 0 || strconv.FormatInt(after, 10) != raw {
+			fail(w, ErrInvalidCursor)
+			return
+		}
+	}
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		limit, err = strconv.Atoi(raw)
+		if err != nil {
+			fail(w, ErrInvalidCursor)
+			return
+		}
+	}
+	value, err := h.service.SummaryPage(r.Context(), id.UserID, after, limit)
+	respondMessages(w, r, value, err)
+}
 func (h *Handler) pull(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.GetIdentity(r.Context())
 	var body struct {
@@ -103,6 +126,29 @@ func (h *Handler) pull(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, ack, err := h.service.Pull(r.Context(), id.UserID, int64(body.SessionID), body.Limit)
 	respondMessages(w, r, map[string]any{"messages": messageViews(rows), "lastAckMessageId": ack, "unreadOfflineCount": len(rows)}, err)
+}
+
+func (h *Handler) readWindow(w http.ResponseWriter, r *http.Request) {
+	identity, _ := auth.GetIdentity(r.Context())
+	sessionID, err := strconv.ParseInt(r.URL.Query().Get("sessionId"), 10, 64)
+	if err != nil || sessionID <= 0 {
+		fail(w, ErrInvalidCursor)
+		return
+	}
+	limit := 40
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		limit, err = strconv.Atoi(raw)
+		if err != nil {
+			fail(w, ErrInvalidCursor)
+			return
+		}
+	}
+	rows, position, err := h.service.ReadWindow(r.Context(), identity.UserID, sessionID, limit)
+	value := map[string]any{"messages": historyMessageViews(rows), "lastReadMessageId": position.MessageID}
+	if position.MessageID > 0 {
+		value["lastReadMessageCreatedTime"] = position.CreatedTime
+	}
+	respondMessages(w, r, value, err)
 }
 func (h *Handler) ack(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.GetIdentity(r.Context())
@@ -252,7 +298,10 @@ func respondMessages(w http.ResponseWriter, r *http.Request, value any, err erro
 func fail(w http.ResponseWriter, err error) {
 	code := appcommon.SystemError
 	status := http.StatusInternalServerError
-	if errors.Is(err, ErrForbidden) {
+	if appcommon.CodeOf(err).Code == appcommon.NoAuthError.Code {
+		code = appcommon.NoAuthError
+		status = http.StatusUnauthorized
+	} else if errors.Is(err, ErrForbidden) {
 		code = appcommon.ForbiddenError
 		status = http.StatusForbidden
 	} else if errors.Is(err, ErrInvalidCursor) || errors.Is(err, ErrACKBeyondKnownMessage) {

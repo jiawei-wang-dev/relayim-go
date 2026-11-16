@@ -62,6 +62,24 @@ currently in flight.
 
 ## History
 
+### Additive session pagination and own reading window
+
+`GET /api/offline/sessions?afterSessionId=0&limit=100` returns
+`items`, `nextSessionId` and `hasMore`. The caller is derived from authenticated
+identity; `limit` is 1–100 and the cursor is a nonnegative exact int64. Pages use
+stable ascending session IDs, so changes to a conversation's latest message do
+not move it across pagination boundaries. New memberships inserted behind a
+previously consumed cursor appear on the next refresh; this is not a global
+snapshot token. The legacy `/data` list and its ordering/shape remain unchanged.
+Use `idFormat=string` for exact browser IDs, including `nextSessionId`.
+
+`GET /api/offline/read-window?sessionId=...&limit=40` validates active membership,
+reads that user's persisted Read Cursor, locates the first incoming message
+after the composite cursor, and returns it with subsequent context in ascending
+History order. The response includes `messages`, `lastReadMessageId` and optional
+`lastReadMessageCreatedTime`. Both endpoints are read-only; neither substitutes
+for Offline ACK or ReadAck. No new MySQL schema or conversation sequence is used.
+
 History uses the exclusive cursor `(beforeCreatedTime,beforeMessageId)` and the
 matching predicate/order:
 

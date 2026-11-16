@@ -124,3 +124,88 @@ func waitPending(t *testing.T, client *redis.Client, stream string, expected int
 	}
 	t.Fatalf("pending count did not reach %d", expected)
 }
+
+func TestPhase6ClaimScansPastFreshPendingPrefix(t *testing.T) {
+	if os.Getenv("RELAYIM_TEST_PHASE6") == "" {
+		t.Skip("phase-6 integration environment is not set")
+	}
+	client := redis.NewClient(&redis.Options{Addr: os.Getenv("RELAYIM_REDIS_ADDR"), Password: os.Getenv("RELAYIM_REDIS_PASSWORD")})
+	defer client.Close()
+	namespace := os.Getenv("RELAYIM_REDIS_NAMESPACE") + "-empty-page"
+	consumer, err := realtime.NewDeliveryConsumer(client, realtime.NewChannelManager(), realtime.DeliveryConsumerConfig{Namespace: namespace, NodeID: "empty-page", ConsumerName: "recover", ReadBlock: 50 * time.Millisecond, ClaimIdle: 500 * time.Millisecond, BatchSize: 1, MaxDeliveries: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := consumer.Initialize(ctx); err != nil {
+		t.Fatal(err)
+	}
+	stream := consumer.StreamName()
+	ids := make([]string, 21)
+	for i := range ids {
+		payload, err := event.EncodeMessage(event.NewMessage("scan-event", "", "", time.Now(), event.MessagePayload{MessageID: int64(99000 + i), ClientMessageID: "scan", SessionID: 99100, SenderID: 3, ReceiverID: 2, MessageType: 1, Content: "scan", CreatedTime: time.Now()}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[i], err = client.XAdd(ctx, &redis.XAddArgs{Stream: stream, Values: map[string]any{"messageId": 99000 + i, "userId": 2, "connectionId": "obsolete", "event": string(payload)}}).Result()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := client.XReadGroup(ctx, &redis.XReadGroupArgs{Group: realtime.DeliveryConsumerGroup, Consumer: "prior", Streams: []string{stream, ">"}, Count: 21}).Err(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(600 * time.Millisecond)
+	refresh := func() error {
+		return client.XClaim(ctx, &redis.XClaimArgs{Stream: stream, Group: realtime.DeliveryConsumerGroup, Consumer: "busy", Messages: ids[:20]}).Err()
+	}
+	if err := refresh(); err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan struct{})
+	refreshed := make(chan struct{})
+	refreshErrors := make(chan error, 1)
+	go func() {
+		defer close(refreshed)
+		ticker := time.NewTicker(50 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				if err := refresh(); err != nil {
+					refreshErrors <- err
+					return
+				}
+			}
+		}
+	}()
+	defer func() { close(stop); <-refreshed }()
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- consumer.Run(runCtx) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("consumer: %v", err)
+		}
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		pending, err := client.XPendingExt(ctx, &redis.XPendingExtArgs{Stream: stream, Group: realtime.DeliveryConsumerGroup, Start: ids[20], End: ids[20], Count: 1}).Result()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(pending) == 0 {
+			select {
+			case err := <-refreshErrors:
+				t.Fatal(err)
+			default:
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("old pending entry behind continually fresh prefix was not reclaimed")
+}

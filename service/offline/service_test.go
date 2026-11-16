@@ -139,6 +139,48 @@ func (f *fakeRepository) Summaries(context.Context, int64, int) ([]Summary, erro
 	}
 	return []Summary{{SessionID: 9, Unread: 2}}, nil
 }
+
+func (f *fakeRepository) SummaryPage(ctx context.Context, userID, after int64, limit int) ([]Summary, error) {
+	rows, err := f.Summaries(ctx, userID, limit)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]Summary, 0)
+	for _, row := range rows {
+		if row.SessionID > after {
+			result = append(result, row)
+		}
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].SessionID < result[j].SessionID })
+	if len(result) > limit {
+		result = result[:limit]
+	}
+	return result, nil
+}
+
+func (f *fakeRepository) ReadWindowIDs(_ context.Context, sessionID, userID int64, position ReadPosition, limit int) ([]int64, error) {
+	rows := append([]generated.Message(nil), f.messages...)
+	sort.Slice(rows, func(i, j int) bool {
+		return messagecursor.After(rows[j].CreatedTime, rows[j].MessageId, rows[i].CreatedTime, rows[i].MessageId)
+	})
+	ids := make([]int64, 0)
+	started := false
+	for _, row := range rows {
+		if row.SessionId == sessionID && (position.MessageID == 0 || messagecursor.After(row.CreatedTime, row.MessageId, position.CreatedTime, position.MessageID)) {
+			if row.SenderId != userID {
+				started = true
+			}
+			if !started {
+				continue
+			}
+			ids = append(ids, row.MessageId)
+			if len(ids) == limit {
+				break
+			}
+		}
+	}
+	return ids, nil
+}
 func (f *fakeRepository) InsertNotification(_ context.Context, p event.NotificationPayload) (bool, error) {
 	f.notifications = append(f.notifications, generated.SystemNotification{Id: p.NotificationID, MessageId: p.MessageID, ReceiverId: p.ReceiverID})
 	return true, nil

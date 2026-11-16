@@ -20,6 +20,9 @@ type Scope string
 
 type OfflineMessageResponse = contracttypes.OfflineMessageResponse
 type OfflinePullResponse = contracttypes.OfflinePullResponse
+type SummaryPageResponse = contracttypes.SummaryPageResponse
+type SessionSummary = contracttypes.SessionSummary
+type ReadWindowResponse = contracttypes.ReadWindowResponse
 type NotificationMarkResponse = contracttypes.NotificationMarkResponse
 
 const (

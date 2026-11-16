@@ -1,0 +1,188 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import net from 'node:net';
+import { fileURLToPath } from 'node:url';
+
+// No route.fulfill, fake WebSocket, synthetic receipt or business response:
+// three real users drive the checked-in client through Gateway and both nodes.
+const { chromium } = await import(process.env.RELAYIM_PLAYWRIGHT_MODULE || 'playwright');
+for (const key of ['RELAYIM_BROWSER_ACCOUNT_A','RELAYIM_BROWSER_ACCOUNT_B','RELAYIM_BROWSER_ACCOUNT_C','RELAYIM_BROWSER_PASSWORD','RELAYIM_FRONTEND_GATEWAY','RELAYIM_BROWSER_WS_A','RELAYIM_BROWSER_WS_B']) {
+  if (!process.env[key]) throw new Error('missing browser E2E configuration: '+key);
+}
+const servers=[], contexts=[];
+let browser;
+async function serve(realtime) {
+  const listener=net.createServer();listener.listen(0,'127.0.0.1');await once(listener,'listening');
+  const port=listener.address().port;await new Promise(resolve=>listener.close(resolve));
+  const server=spawn(process.execPath,['frontend/server.mjs'],{cwd:fileURLToPath(new URL('..',import.meta.url)),env:{...process.env,RELAYIM_FRONTEND_PORT:String(port),RELAYIM_FRONTEND_REALTIME:realtime,RELAYIM_FRONTEND_WS_ORIGIN:'http://localhost:3000'},stdio:'ignore'});
+  servers.push(server);const origin='http://127.0.0.1:'+port;
+  for(let attempt=0;;attempt++){try{if((await fetch(origin)).ok)return origin;}catch{}if(attempt>50)throw new Error('browser proxy not ready');await new Promise(resolve=>setTimeout(resolve,100));}
+}
+async function signIn(page,origin,email){
+  await page.goto(origin);await page.locator('#connect').click();await page.locator('[name=account]').fill(email);await page.locator('[name=password]').fill(process.env.RELAYIM_BROWSER_PASSWORD);
+  await page.locator('#sign-in').click();await page.waitForFunction(()=>document.querySelector('#connection').textContent==='实时连接' || document.querySelector('#login-error').textContent);
+  const loginError=await page.locator('#login-error').textContent();if(loginError)throw new Error('browser login failed: '+loginError);
+}
+async function makePage(origin,email){
+  const context=await browser.newContext({viewport:{width:1280,height:900}});contexts.push(context);
+  await context.addInitScript(()=>{
+    const Native=window.WebSocket;window.__sent=[];window.__received=[];window.__connections=0;
+    const decode=payload=>JSON.parse(payload.replace(/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g, token=>/^-?\d{16,}$/.test(token)?'"'+token+'"':token));
+    window.WebSocket=new Proxy(Native,{construct(Target,args){
+      const socket=Reflect.construct(Target,args);window.__live=socket;window.__connections++;
+      const send=socket.send.bind(socket);
+      socket.send=payload=>{try{const frame=decode(payload);window.__sent.push({type:frame.type,clientMessageId:frame.clientMessageId,messageId:frame.messageId,sessionId:frame.sessionId});}catch{}send(payload);};
+      socket.addEventListener('message',({data})=>{try{const frame=JSON.parse(data);window.__received.push({type:frame.type,success:frame.success,code:frame.code,clientMessageId:frame.clientMessageId,messageId:frame.messageId ?? frame.payload?.messageId,sessionId:frame.sessionId ?? frame.payload?.sessionId});}catch{}});
+      return socket;
+    }});
+  });
+  const page=await context.newPage();page.setDefaultTimeout(30000);page.setDefaultNavigationTimeout(30000);
+  await signIn(page,origin,email);return {page,context,origin,email};
+}
+async function closeSocial(page){if(await page.locator('#social').evaluate(el=>el.open))await page.locator('#social [data-close]').click();}
+async function requestFriend(sender,receiver){
+  const page=sender.page;await page.locator('#social-open').click();await page.getByRole('textbox',{name:'搜索用户',exact:true}).fill(receiver.email);
+  await page.locator('#social-body button[type=submit]').click();await page.getByRole('button',{name:'发送好友申请',exact:true}).click();
+  await page.getByText('好友申请已发送',{exact:true}).waitFor();await closeSocial(page);
+}
+async function acceptFriend(receiver,senderName){
+  const page=receiver.page;await page.locator('#social-open').click();await page.locator('[data-social=applications]').click();
+  const row=page.locator('#social-body .social-row').filter({hasText:senderName});await row.getByRole('button',{name:'同意',exact:true}).click();
+  await page.getByText('已同意好友申请',{exact:true}).waitFor();await closeSocial(page);
+}
+async function conversation(user,name){
+  await user.page.locator('#reload').click();
+  try{await user.page.getByRole('button',{name:new RegExp(name)}).click();await user.page.locator('#draft:enabled').waitFor();}
+  catch(error){console.error('conversation UI diagnostic',await user.page.evaluate(()=>({notice:document.querySelector('#notice').textContent,threads:document.querySelector('#threads').textContent})));throw error;}
+}
+async function send(page,text){
+  await page.bringToFront();
+  await page.locator('#draft').fill(text);await page.locator('#send:enabled').click();
+  const row=page.locator('#messages article').filter({hasText:text});await row.waitFor();return row;
+}
+
+try{
+  const originA=await serve(process.env.RELAYIM_BROWSER_WS_A), originB=await serve(process.env.RELAYIM_BROWSER_WS_B);
+  browser=await chromium.launch({headless:true,executablePath:process.env.RELAYIM_CHROME_PATH || undefined});
+  const a=await makePage(originA,process.env.RELAYIM_BROWSER_ACCOUNT_A),b=await makePage(originB,process.env.RELAYIM_BROWSER_ACCOUNT_B),c=await makePage(originB,process.env.RELAYIM_BROWSER_ACCOUNT_C);
+  await requestFriend(a,b);await acceptFriend(b,'Full browser-a');await conversation(a,'Full browser-b');
+  const first='real-browser-message-'+Date.now();const outgoing=await send(a.page,first);
+  await outgoing.locator('[aria-label="已送达"]').waitFor(); // B has NOT opened this conversation.
+  await conversation(b,'Full browser-a');await b.page.bringToFront();
+  await b.page.locator('#messages article').filter({hasText:first}).waitFor();await outgoing.locator('[aria-label="已读"]').waitFor();
+  console.log('PASS real UI friend request/accept and cross-node Kafka/Stream DeliverAck + ReadAck');
+
+  for(let i=0;i<12;i++)await send(a.page,'reading-context-'+i+'-'+Date.now());
+  await b.page.waitForFunction(()=>document.querySelectorAll('#messages article').length>=13);
+  await b.page.locator('.transcript').evaluate(el=>{el.scrollTop=0;});
+  const before=await b.page.locator('.transcript').evaluate(el=>el.scrollTop);
+  const anchorText='preserve-reading-anchor-'+Date.now();const anchorRow=await send(a.page,anchorText);
+  await b.page.locator('#messages article').filter({hasText:anchorText}).waitFor();await b.page.bringToFront();
+  const after=await b.page.locator('.transcript').evaluate(el=>el.scrollTop);
+  assert.ok(Math.abs(after-before)<4,'incoming message moved the reading anchor');
+  await b.page.locator('#new-messages').waitFor();await b.page.waitForTimeout(700);
+  assert.equal(await anchorRow.locator('[aria-label="已读"]').count(),0);
+  await b.page.locator('#new-messages').click();await anchorRow.locator('[aria-label="已读"]').waitFor();
+  console.log('PASS real incoming message preserves historical reading position and requires navigation before ReadAck');
+
+  await a.page.evaluate(async()=>{const {messageStore}=await import('/storage.js');const original=messageStore.confirmOutgoing;let gate=true;messageStore.confirmOutgoing=async(...args)=>{const row=(await messageStore.outgoing(args[0])).find(row=>row.clientMessageId===args[1] && row.content.startsWith('delayed-real-SendAck-'));if(gate && row){gate=false;await new Promise(resolve=>window.__releaseAck=resolve);}return original(...args);};});
+  const delayed='delayed-real-SendAck-'+Date.now();const delayedRow=await send(a.page,delayed);
+  const delayedID=await a.page.evaluate(()=>window.__sent.filter(frame=>frame.type===1).at(-1).clientMessageId);
+  await a.page.waitForFunction(clientID=>{const ack=window.__received.find(frame=>frame.type==='ack'&&frame.clientMessageId===clientID);return ack && window.__received.some(frame=>frame.type==='delivery_ack'&&frame.messageId===ack.messageId);},delayedID);
+  await a.page.evaluate(()=>window.__releaseAck());await delayedRow.locator('[aria-label="已送达"]').waitFor();
+  console.log('PASS real DeliverAck remains applied when SendAck persistence is deliberately delayed');
+
+  // Reject unsupported types before publishing; a subsequent valid send must
+  // remain deliverable. This is the real authenticated socket, not a stub.
+  const session=await a.page.locator('#messages article').first().evaluate(async()=>{
+    const {messageStore}=await import('/storage.js');
+    const db=await new Promise((resolve,reject)=>{const open=indexedDB.open('relayim-messages');open.onsuccess=()=>resolve(open.result);open.onerror=()=>reject(open.error);});
+    const rows=await new Promise(resolve=>{const tx=db.transaction('messages','readonly'),get=tx.objectStore('messages').getAll();tx.oncomplete=()=>resolve(get.result);});db.close();
+    return rows.find(row=>row.content.startsWith('real-browser-message-'));
+  });
+  await a.page.evaluate(row=>window.__live.send(JSON.stringify({type:200,clientMessageId:'browser-invalid-type',sessionId:row.sessionID,receiverId:row.receiverId,sessionType:0,content:'must reject'})),session);
+  await a.page.waitForFunction(()=>window.__received.some(frame=>frame.clientMessageId==='browser-invalid-type' && frame.code==='UNSUPPORTED_MESSAGE_TYPE'));
+
+  const draft='durable browser draft';await a.page.locator('#draft').fill(draft);
+  await a.page.waitForFunction(async ({owner,sessionID,draft})=>{const {messageStore}=await import('/storage.js');return await messageStore.draft(owner,sessionID)===draft;},{owner:session.owner,sessionID:session.sessionID,draft});
+  await signIn(a.page,originA,a.email);await conversation(a,'Full browser-b');
+  await a.page.waitForFunction(value=>document.querySelector('#draft').value===value,draft);
+  await a.page.locator('#draft').fill('');
+  await a.page.locator('#messages article').filter({hasText:first}).locator('[aria-label="已读"]').waitFor();
+  console.log('PASS real reload restores account-scoped draft and persisted peer read state');
+
+  await b.page.close();const offline='real-offline-'+Date.now();await send(a.page,offline);
+  b.page=await b.context.newPage();b.page.setDefaultTimeout(30000);await signIn(b.page,originB,b.email);
+  await conversation(b,'Full browser-a');await b.page.bringToFront();
+  await b.page.locator('#messages article').filter({hasText:offline}).waitFor();
+  await a.page.locator('#messages article').filter({hasText:offline}).locator('[aria-label="已读"]').waitFor();
+  await b.page.waitForFunction(async content=>{
+    const {messageStore}=await import('/storage.js');
+    const request=indexedDB.open('relayim-messages');const db=await new Promise(resolve=>{request.onsuccess=()=>resolve(request.result);});
+    const rows=await new Promise(resolve=>{const tx=db.transaction('messages','readonly'),get=tx.objectStore('messages').getAll();tx.oncomplete=()=>resolve(get.result);});db.close();
+    const row=rows.find(row=>row.content===content);if(!row)return false;return String((await messageStore.load(row.owner,row.sessionID)).cursor)===String(row.messageId);
+  },offline);
+  console.log('PASS real offline pull commits IndexedDB and synchronization ACK separately from reading');
+
+  await requestFriend(a,c);await acceptFriend(c,'Full browser-a');
+  await a.page.locator('#social-open').click();await a.page.locator('[data-social=create]').click();
+  await a.page.getByLabel('Full browser-b',{exact:true}).check();await a.page.locator('#social-body button[type=submit]').click();
+  await a.page.waitForFunction(()=>!document.querySelector('#social').open && document.querySelector('#chat-subtitle').textContent.includes('群聊'));
+  await a.page.locator('#members').click();await a.page.getByRole('button',{name:'邀请好友',exact:true}).click();
+  await a.page.getByLabel('Full browser-c',{exact:true}).check();await a.page.locator('#social-body button[type=submit]').click();
+  await a.page.locator('#social-body .social-row').filter({hasText:'Full browser-c'}).waitFor();await closeSocial(a.page);
+  const groupText='real-group-read-'+Date.now(), groupRow=await send(a.page,groupText);
+  await groupRow.locator('[aria-label="已发送"]').waitFor();
+  const groupMessageID=await groupRow.getAttribute('data-message-id');
+  const groupSessionID=await a.page.evaluate(()=>window.__sent.filter(frame=>frame.type===1).at(-1).sessionId);
+  await conversation(b,'RelayIM 群聊');await b.page.bringToFront();
+  await b.page.locator('#messages article').filter({hasText:groupText}).waitFor();
+  await b.page.waitForFunction(messageID=>window.__received.some(frame=>frame.type==='read_ack_result' && frame.success && frame.messageId===messageID),groupMessageID);
+  assert.equal(await b.page.evaluate(messageID=>window.__sent.some(frame=>frame.type==='deliver_ack' && frame.messageId===messageID),groupMessageID),false);
+  assert.equal(await a.page.evaluate(sessionID=>window.__received.some(frame=>frame.type==='read_ack' && frame.sessionId===sessionID),groupSessionID),false);
+  assert.equal(await groupRow.locator('[aria-label="已读"], [aria-label="已送达"]').count(),0);
+  console.log('PASS real group message stores per-user ReadAck without group DeliverAck or read fan-out');
+  await conversation(c,'RelayIM 群聊');await c.page.locator('#members').click();await c.page.getByRole('button',{name:'退出群聊',exact:true}).click();
+  await c.page.getByText('已退出群聊',{exact:true}).waitFor();await closeSocial(c.page);
+  await a.page.locator('#members').click();await a.page.getByText('RelayIM 群聊 · 2 位成员',{exact:true}).waitFor();assert.equal(await a.page.locator('#social-body .social-row').filter({hasText:'Full browser-c'}).count(),0);await closeSocial(a.page);
+  console.log('PASS real UI group creation, member list, invitation and member exit');
+
+  // A definite server rejection must survive reload/reconnect as terminal work,
+  // not silently become another automatic publish attempt.
+  await b.page.locator('#social-open').click();
+  b.page.once('dialog',dialog=>dialog.accept());
+  await b.page.locator('#social-body .social-row').filter({hasText:'Full browser-a'}).getByRole('button',{name:'删除好友',exact:true}).click();
+  await b.page.getByText('好友已删除',{exact:true}).waitFor();await closeSocial(b.page);
+  await conversation(a,'Full browser-b');const refused='terminal-browser-'+Date.now();await send(a.page,refused);
+  const failed=await a.page.waitForFunction(async content=>{const {messageStore}=await import('/storage.js');
+    const request=indexedDB.open('relayim-messages');const db=await new Promise(resolve=>request.onsuccess=()=>resolve(request.result));
+    const rows=await new Promise(resolve=>{const tx=db.transaction('outbox','readonly'),get=tx.objectStore('outbox').getAll();tx.oncomplete=()=>resolve(get.result);});db.close();return rows.find(row=>row.content===content && row.terminal) || false;
+  },refused);
+  const failure=await failed.jsonValue();
+  const connections=await a.page.evaluate(()=>window.__connections);await a.page.evaluate(()=>window.__live.close());
+  await a.page.waitForFunction(before=>window.__connections>before && document.querySelector('#connection').textContent==='实时连接',connections);
+  await a.page.waitForTimeout(1000);
+  assert.equal(await a.page.evaluate(clientID=>window.__sent.filter(frame=>frame.clientMessageId===clientID).length,failure.clientMessageId),1);
+  await signIn(a.page,originA,a.email);await a.page.waitForTimeout(1000);
+  assert.equal(await a.page.evaluate(clientID=>window.__sent.filter(frame=>frame.clientMessageId===clientID).length,failure.clientMessageId),0);
+  await a.page.locator('#pending-open').click();await a.page.locator('#pending-body .social-row').filter({hasText:refused}).getByRole('button',{name:'取消重试',exact:true}).click();
+  await a.page.getByText('没有待发送消息',{exact:true}).waitFor();await a.page.locator('#pending-close').click();
+  console.log('PASS real permanent rejection persists, does not replay on reconnect, and supports cancel retry');
+}catch(error){
+  // Fixture-only UI and frame identities; never log bearer protocols, tokens
+  // or HTTP headers. Keep enough evidence to distinguish send vs receipt bugs.
+  for(const context of contexts)for(const page of context.pages()){
+    console.error('browser failure state',await page.evaluate(()=>({
+      connection:document.querySelector('#connection')?.textContent,
+      notice:document.querySelector('#notice')?.textContent,
+      loginError:document.querySelector('#login-error')?.textContent,
+      messages:[...document.querySelectorAll('#messages article')].map(el=>el.textContent),
+      sent:window.__sent,received:window.__received,
+    })).catch(()=>({closed:true})));
+  }
+  throw error;
+}finally{
+  for(const context of contexts)await context.close();await browser?.close();
+  for(const server of servers){if(server.exitCode===null && server.signalCode===null){const stopped=once(server,'exit');server.kill('SIGTERM');await stopped;}}
+}

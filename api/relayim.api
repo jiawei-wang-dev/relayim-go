@@ -241,6 +241,40 @@ type OfflineDataReq {
 	UserId int64 `form:"userId"`
 }
 
+type SummaryPageRequest {
+	AfterSessionId string `form:"afterSessionId,optional"`
+	Limit int `form:"limit,default=100,range=[1:100]"`
+}
+
+type SummaryPageResponse {
+	Items []SessionSummary `json:"items"`
+	NextSessionId int64 `json:"nextSessionId"`
+	HasMore bool `json:"hasMore"`
+}
+
+// Match the existing summary projection, including its legacy key casing.
+type SessionSummary {
+	SessionId int64 `json:"SessionID"`
+	LastMessageId int64 `json:"LastMessageID"`
+	Content string `json:"Content"`
+	CreatedTime string `json:"CreatedTime"`
+	Unread int64 `json:"Unread"`
+	LastReadMessageId int64 `json:"lastReadMessageId"`
+	LastReadMessageCreatedTime string `json:"lastReadMessageCreatedTime,optional"`
+	UnreadMessageCount int64 `json:"unreadMessageCount"`
+}
+
+type ReadWindowRequest {
+	SessionId string `form:"sessionId"`
+	Limit int `form:"limit,default=40,range=[1:100]"`
+}
+
+type ReadWindowResponse {
+	Messages []OfflineMessageResponse `json:"messages"`
+	LastReadMessageId int64 `json:"lastReadMessageId"`
+	LastReadMessageCreatedTime string `json:"lastReadMessageCreatedTime,optional"`
+}
+
 type OfflineMessageRequest {
 	SessionId int64 `json:"sessionId"`
 	// Deprecated compatibility hint; it is not an authoritative message cursor.
@@ -555,6 +589,12 @@ service relayim-api {
 service relayim-api {
 	@handler offlineData
 	get /data (OfflineDataReq) returns ([]OfflineDataResponse)
+
+	@handler summaryPage
+	get /sessions (SummaryPageRequest) returns (SummaryPageResponse)
+
+	@handler readWindow
+	get /read-window (ReadWindowRequest) returns (ReadWindowResponse)
 
 	@handler offlineMessage
 	post /messages (OfflineMessageRequest) returns (OfflinePullResponse)

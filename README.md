@@ -300,11 +300,23 @@ make observability-smoke
 |---|---|
 | Unit Test | 事务、幂等、权限、游标和状态机 |
 | Race Test | WebSocket 连接管理与并发路径 |
-| Contract Test | 43 个 HTTP 路由和 6 个 RPC |
-| E2E | 注册、好友、消息、离线、通知、红包和故障恢复 |
+| Contract Test | 45 个 HTTP 路由和 7 个 RPC |
+| E2E | 真实浏览器社交/阅读/草稿/失败管理、双节点消息、离线、通知、冻结模块兼容回归和故障恢复 |
 | Observability Smoke | 10 个 Target、Dashboard、PromQL 和真实消息指标 |
 
 `make e2e` 会初始化空数据库、Kafka Topic 和 MinIO Bucket，注入 Kafka、Redis、MySQL、Canal 与服务重启场景，并检查幂等效果、恢复路径、指标和日志脱敏。
+
+完整 E2E 还需要 Node.js 22+、Playwright 1.56.1 和 Chromium（仅测试依赖，静态前端运行无需 npm 安装）：
+
+```bash
+npm install --prefix /tmp/relayim-browser playwright@1.56.1 --no-audit --no-fund
+/tmp/relayim-browser/node_modules/.bin/playwright install chromium
+export RELAYIM_PLAYWRIGHT_MODULE=/tmp/relayim-browser/node_modules/playwright/index.mjs
+node --test frontend/*.test.js
+make e2e
+```
+
+若已有开发栈占用测试端口，使用 `RELAYIM_E2E_PORT_OFFSET=10000 make e2e`，不必停止已有服务。真实联合 E2E 不 mock 业务 HTTP/WebSocket；固定响应的浏览器细粒度回归及客户端使用说明见 [RelayIM Web](frontend/README.md)。红包继续冻结，保留原有兼容回归，不新增业务。
 
 ### 故障边界
 

@@ -245,6 +245,17 @@ type OfflinePullResponse struct {
 	UnreadOfflineCount int                      `json:"unreadOfflineCount"`
 }
 
+type ReadWindowRequest struct {
+	SessionId string `form:"sessionId"`
+	Limit     int    `form:"limit,default=40,range=[1:100]"`
+}
+
+type ReadWindowResponse struct {
+	Messages                   []OfflineMessageResponse `json:"messages"`
+	LastReadMessageId          int64                    `json:"lastReadMessageId"`
+	LastReadMessageCreatedTime string                   `json:"lastReadMessageCreatedTime,optional"`
+}
+
 type ReceiveResultVO struct {
 	Status  int    `json:"status"`
 	Message string `json:"message"`
@@ -347,6 +358,28 @@ type SendFriendRequestReq struct {
 
 type SessionIdPathReq struct {
 	SessionId int64 `path:"sessionId"`
+}
+
+type SessionSummary struct {
+	SessionId                  int64  `json:"SessionID"`
+	LastMessageId              int64  `json:"LastMessageID"`
+	Content                    string `json:"Content"`
+	CreatedTime                string `json:"CreatedTime"`
+	Unread                     int64  `json:"Unread"`
+	LastReadMessageId          int64  `json:"lastReadMessageId"`
+	LastReadMessageCreatedTime string `json:"lastReadMessageCreatedTime,optional"`
+	UnreadMessageCount         int64  `json:"unreadMessageCount"`
+}
+
+type SummaryPageRequest struct {
+	AfterSessionId string `form:"afterSessionId,optional"`
+	Limit          int    `form:"limit,default=100,range=[1:100]"`
+}
+
+type SummaryPageResponse struct {
+	Items         []SessionSummary `json:"items"`
+	NextSessionId int64            `json:"nextSessionId"`
+	HasMore       bool             `json:"hasMore"`
 }
 
 type TokenResponse struct {

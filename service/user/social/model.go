@@ -150,7 +150,7 @@ SELECT u.user_id,u.nickname,u.avatar,u.email,u.phone,u.description,u.gender,u.st
 FROM friend f
 JOIN user u ON u.user_id=f.friend_id AND u.is_delete=0
 LEFT JOIN single_session_pair sp ON sp.user_low_id=LEAST(f.user_id,f.friend_id) AND sp.user_high_id=GREATEST(f.user_id,f.friend_id)
-WHERE f.user_id=? AND f.status<>? AND (?='' OR u.nickname LIKE ? ESCAPE '\\\\' OR u.phone LIKE ? ESCAPE '\\\\' OR CAST(u.user_id AS CHAR) LIKE ? ESCAPE '\\\\')
+WHERE f.user_id=? AND f.status<>? AND (?='' OR u.nickname LIKE ? ESCAPE '!' OR u.phone LIKE ? ESCAPE '!' OR CAST(u.user_id AS CHAR) LIKE ? ESCAPE '!')
 ORDER BY f.updated_time DESC,f.friend_id
 LIMIT ? OFFSET ?`, userID, FriendDeleted, keyword, like, like, like, limit, offset)
 	return rows, err
@@ -618,7 +618,6 @@ func makeInQuery(template string, ids []int64) (string, []any) {
 }
 
 func escapeLike(value string) string {
-	value = strings.ReplaceAll(value, `\`, `\\`)
-	value = strings.ReplaceAll(value, `%`, `\%`)
-	return strings.ReplaceAll(value, `_`, `\_`)
+	// A single non-backslash escape works with either MySQL SQL mode.
+	return strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(value)
 }

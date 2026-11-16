@@ -32,14 +32,15 @@ func (c DeliveryConsumerConfig) Validate() error {
 }
 
 type DeliveryConsumer struct {
-	client  redis.UniversalClient
-	manager *ChannelManager
-	routes  RouteStore
-	config  DeliveryConsumerConfig
-	stream  string
-	dlq     string
-	ready   atomic.Bool
-	metrics *relaymetrics.Metrics
+	client      redis.UniversalClient
+	manager     *ChannelManager
+	routes      RouteStore
+	config      DeliveryConsumerConfig
+	stream      string
+	dlq         string
+	ready       atomic.Bool
+	metrics     *relaymetrics.Metrics
+	claimCursor string
 }
 
 func NewDeliveryConsumer(client redis.UniversalClient, manager *ChannelManager, config DeliveryConsumerConfig, metric ...*relaymetrics.Metrics) (*DeliveryConsumer, error) {
@@ -111,8 +112,16 @@ func (c *DeliveryConsumer) Run(ctx context.Context) error {
 }
 
 func (c *DeliveryConsumer) claimPending(ctx context.Context) error {
-	start := "0-0"
-	for {
+	start := c.claimCursor
+	if start == "" {
+		start = "0-0"
+	}
+	// Empty results can still carry a forward cursor. Bound each pass so a
+	// large PEL cannot starve new deliveries, and resume its scan next tick.
+	for batch := 0; batch < 32; batch++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		messages, next, err := c.client.XAutoClaim(ctx, &redis.XAutoClaimArgs{Stream: c.stream, Group: DeliveryConsumerGroup, Consumer: c.config.ConsumerName, MinIdle: c.config.ClaimIdle, Start: start, Count: c.config.BatchSize}).Result()
 		if err != nil && !errors.Is(err, redis.Nil) {
 			if c.metrics != nil {
@@ -132,11 +141,13 @@ func (c *DeliveryConsumer) claimPending(ctx context.Context) error {
 				c.metrics.StreamClaim(c.stream, "success")
 			}
 		}
-		if len(messages) == 0 || next == "0-0" || next == start {
+		c.claimCursor = next
+		if next == "0-0" || next == start {
 			return nil
 		}
 		start = next
 	}
+	return nil
 }
 
 func (c *DeliveryConsumer) process(ctx context.Context, message redis.XMessage) error {

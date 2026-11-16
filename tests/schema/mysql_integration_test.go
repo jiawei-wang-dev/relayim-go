@@ -100,6 +100,8 @@ VALUES (920,901,902,1,'previously skipped',0),(930,901,902,1,'previously acknowl
 	assertPublishIdentity(t, ctx, db)
 	t.Run("sub-millisecond replay", func(t *testing.T) { assertMessageTimeReplay(t, ctx, db) })
 	t.Run("own read summaries", func(t *testing.T) { assertOwnReadSummaries(t, ctx, db) })
+	t.Run("summary pagination and first unread window", func(t *testing.T) { assertSummaryPaginationAndReadWindow(t, ctx, db) })
+	t.Run("social friend listing and literal wildcard search", func(t *testing.T) { assertSocialFriendList(t, ctx, db) })
 	assertConcurrentOfflineCommitOrder(t, ctx, db)
 	t.Run("outbox metrics with strict SQL mode", func(t *testing.T) { assertOutboxMetrics(t, db) })
 	repository, _ := offline.NewSQLRepository(sqlx.NewSqlConnFromDB(db))
