@@ -23,6 +23,7 @@ const assets = {
   '/wire.js': ['wire.js', 'text/javascript'],
   '/message-state.js': ['message-state.js', 'text/javascript'],
   '/storage.js': ['storage.js', 'text/javascript'],
+  '/receipt-queue.js': ['receipt-queue.js', 'text/javascript'],
 };
 
 const server = http.createServer(async (req, res) => {

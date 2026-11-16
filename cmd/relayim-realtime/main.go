@@ -126,6 +126,10 @@ func run(ctx context.Context) (runErr error) {
 		return err
 	}
 	manager := realtime.NewChannelManager(metric)
+	limitedFrames, err := realtime.NewLimitedFrames(redisClient, frameDispatcher, config.RedisNamespace, config.MessageRate, config.ReceiptRate, config.RPCTimeout)
+	if err != nil {
+		return err
+	}
 	deliveryConsumer, err := realtime.NewDeliveryConsumer(redisClient, manager, realtime.DeliveryConsumerConfig{Namespace: config.RedisNamespace, NodeID: config.NodeID, ConsumerName: config.DeliveryConsumerName, ReadBlock: config.DeliveryReadBlock, ClaimIdle: config.DeliveryClaimIdle, BatchSize: config.DeliveryBatchSize, MaxDeliveries: config.DeliveryMaxAttempts}, metric)
 	if err != nil {
 		return err
@@ -137,7 +141,7 @@ func run(ctx context.Context) (runErr error) {
 	if err != nil {
 		return err
 	}
-	realtimeServer, err := realtime.NewServer(config, authenticator, manager, routes, frameDispatcher, generator, metric)
+	realtimeServer, err := realtime.NewServer(config, authenticator, manager, routes, limitedFrames, generator, metric)
 	if err != nil {
 		return err
 	}

@@ -92,8 +92,16 @@ func run(ctx context.Context) error {
 		return err
 	}
 	maintenanceCtx, cancelMaintenance := context.WithCancel(ctx)
+	maintenanceConfig := message.IdentityMaintenanceConfig{Interval: config.IdentityCleanupInterval, StatsInterval: config.IdentityStatsInterval, Budget: config.IdentityCleanupBudget, BatchSize: config.IdentityCleanupBatch, MaxBatches: config.IdentityCleanupBatches}
+	if err = maintenanceConfig.Validate(); err != nil {
+		cancelMaintenance()
+		return err
+	}
 	maintenanceDone := make(chan struct{})
-	go func() { defer close(maintenanceDone); identities.MaintainIdentities(maintenanceCtx, metric) }()
+	go func() {
+		defer close(maintenanceDone)
+		identities.MaintainIdentities(maintenanceCtx, metric, maintenanceConfig)
+	}()
 	defer func() { cancelMaintenance(); <-maintenanceDone }()
 	registrar, err := register.RegisterService(ctx, register.RegisterOptions{Endpoints: config.EtcdEndpoints, ServiceKey: "/relayim/rpc/user", AdvertiseAddr: config.AdvertiseAddr, LeaseTTL: 10 * time.Second, DialTimeout: 5 * time.Second, ShutdownTimeout: config.ShutdownTimeout})
 	if err != nil {

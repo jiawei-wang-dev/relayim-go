@@ -75,7 +75,7 @@ func (s *Server) serveWS(writer http.ResponseWriter, request *http.Request) {
 		http.Error(writer, "service unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	identity, err := s.auth.Authenticate(request)
+	identity, validateSession, err := s.auth.AuthenticateConnection(request)
 	if err != nil {
 		if s.metrics != nil {
 			s.metrics.WebSocketConnect(s.config.NodeID, "failed")
@@ -100,6 +100,8 @@ func (s *Server) serveWS(writer http.ResponseWriter, request *http.Request) {
 		_ = socket.Close()
 		return
 	}
+	connection.validateSession = validateSession
+	connection.authTimeout = s.config.RPCTimeout
 	s.manager.Register(connection)
 	leaseCtx, cancel := context.WithTimeout(request.Context(), s.config.RPCTimeout)
 	err = s.routes.Register(leaseCtx, lease, s.config.LeaseTTL)

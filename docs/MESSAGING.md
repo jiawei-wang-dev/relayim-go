@@ -3,9 +3,10 @@
 ## Publish and idempotency
 
 After WS authentication and one User RPC permission check, Realtime constructs
-the server-owned message and publishes exactly one canonical event to
-`message-topic`, keyed by `sessionId`. A synchronous publish deadline is
-mandatory; Kafka failure returns a failed ACK.
+the server-owned message and publishes its canonical event to `message-topic`,
+keyed by `sessionId` using Hash partitioning. Publication is synchronous with
+`RequireAll` broker/ISR acknowledgements and a deadline; Kafka failure returns
+a failed ACK. Ambiguous outcomes can repeat the same canonical event.
 
 For `(senderId,clientMessageId)`, MySQL reserves the canonical event via an
 authenticated User RPC call before the first publish. Redis holds a short

@@ -30,6 +30,23 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   await page.goto(origin);
   await page.evaluate(async () => {
+    await new Promise((resolve, reject) => {
+      const request = indexedDB.open('relayim-messages', 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        const messages = db.createObjectStore('messages', { keyPath: ['owner', 'sessionID', 'messageId'] });
+        messages.createIndex('conversation', ['owner', 'sessionID']);
+        db.createObjectStore('sync', { keyPath: ['owner', 'sessionID'] });
+        messages.put({ owner: 'v1-owner', sessionID: 'v1-session', messageId: '99', createdTime: '2026-11-16T00:00:00Z', content: 'legacy local message' });
+      };
+      request.onsuccess = () => { request.result.close(); resolve(); };
+      request.onerror = () => reject(request.error);
+    });
+    const { messageStore } = await import('/storage.js');
+    const migrated = await messageStore.load('v1-owner', 'v1-session');
+    if (migrated.rows[0]?.content !== 'legacy local message') throw new Error('IndexedDB v1 upgrade lost history');
+  });
+  await page.evaluate(async () => {
     const { messageStore } = await import('/storage.js');
     await messageStore.save('persist-owner', 'session', [{ messageId: '120', content: 'persisted' }], '120');
   });
@@ -60,7 +77,34 @@ try {
   assert.equal(restored.acked, false);
   assert.equal(restored.after.cursor, '100');
   assert.equal(restored.after.rows.length, 2);
-  console.log('PASS real IndexedDB reload, account isolation, retry deduplication and abort-before-ACK');
+  console.log('PASS IndexedDB v1 upgrade, reload, account isolation, retry deduplication and abort-before-ACK');
+
+  const durable = await page.evaluate(async () => {
+    const { messageStore } = await import('/storage.js');
+    const rows = Array.from({ length: 450 }, (_, index) => ({ messageId: String(index + 1), createdTime: '2026-11-16T00:00:00Z', content: 'row ' + index }));
+    await messageStore.save('paged-owner', 'paged-session', rows);
+    const first = await messageStore.load('paged-owner', 'paged-session');
+    const second = await messageStore.load('paged-owner', 'paged-session', { before: first.rows[0] });
+    const third = await messageStore.load('paged-owner', 'paged-session', { before: second.rows[0] });
+    const pending = { clientMessageId: 'stable-retry', sessionId: 'pending-session', sessionType: 0, receiverId: '1002', content: 'durable outgoing', createdTime: '2026-11-16T00:00:00Z' };
+    await messageStore.putOutgoing('pending-owner', pending);
+    return { pages: [first, second, third], other: await messageStore.outgoing('other-owner') };
+  });
+  assert.deepEqual(durable.pages.map((page) => page.rows.length), [200, 200, 50]);
+  assert.deepEqual(durable.pages.map((page) => page.hasMore), [true, true, false]);
+  assert.equal(new Set(durable.pages.flatMap((page) => page.rows.map((row) => row.messageId))).size, 450);
+  assert.equal(durable.other.length, 0);
+  await page.reload();
+  const outgoing = await page.evaluate(async () => {
+    const { messageStore } = await import('/storage.js');
+    const before = await messageStore.outgoing('pending-owner');
+    await messageStore.confirmOutgoing('pending-owner', 'stable-retry', { messageId: '726913028331520155', createdTime: '2026-11-16T00:00:00Z' });
+    return { before, after: await messageStore.outgoing('pending-owner'), saved: await messageStore.load('pending-owner', 'pending-session') };
+  });
+  assert.equal(outgoing.before[0].clientMessageId, 'stable-retry');
+  assert.equal(outgoing.after.length, 0);
+  assert.equal(outgoing.saved.rows[0].messageId, '726913028331520155');
+  console.log('PASS bounded IndexedDB pagination and durable outgoing identity with atomic SendAck completion');
 
   await page.addInitScript(() => {
     window.testFrames = [];
@@ -126,6 +170,52 @@ try {
   await page.waitForTimeout(150);
   assert.equal(await page.evaluate(() => window.testFrames.some((frame) => frame.type === 'deliver_ack' && String(frame.sessionId) === '2002')), false);
   console.log('PASS browser first-open ReadAck, cumulative read cursor and group delivery boundary');
+
+  // Exercise the actual composer: storage commit gates network transmission.
+  await page.evaluate(async () => {
+    const { messageStore } = await import('/storage.js');
+    const original = messageStore.putOutgoing;
+    messageStore.putOutgoing = async (...args) => {
+      await new Promise((resolve) => { window.releaseOutgoingCommit = resolve; });
+      return original(...args);
+    };
+  });
+  await page.locator('#draft').fill('durable composer message');
+  await page.locator('#composer').evaluate((form) => form.requestSubmit());
+  await page.waitForFunction(() => typeof window.releaseOutgoingCommit === 'function');
+  assert.equal(await page.evaluate(() => window.testFrames.some((frame) => frame.content === 'durable composer message')), false);
+  await page.evaluate(() => window.releaseOutgoingCommit());
+  await page.waitForFunction(() => window.testFrames.some((frame) => frame.content === 'durable composer message'));
+  const originalClientID = await page.evaluate(() => window.testFrames.find((frame) => frame.content === 'durable composer message').clientMessageId);
+  await page.reload();
+  await page.locator('#connect').click();
+  await page.locator('[name="account"]').fill('browser@example.com');
+  await page.locator('[name="password"]').fill('Browser-test-123');
+  await page.locator('#sign-in').click();
+  await page.waitForFunction((clientID) => window.testFrames.some((frame) => frame.clientMessageId === clientID), originalClientID);
+  await page.evaluate((clientMessageId) => window.testSocket.onmessage({ data: JSON.stringify({ type: 'ack', success: true, clientMessageId, messageId: '726913028331520160', createdTime: '2026-11-16T00:00:00Z' }) }), originalClientID);
+  await page.waitForFunction(async () => {
+    const { messageStore } = await import('/storage.js');
+    return (await messageStore.outgoing('1001')).length === 0;
+  });
+  await page.evaluate(async () => {
+    const { messageStore } = await import('/storage.js');
+    await messageStore.save('1001', '2001', Array.from({ length: 450 }, (_, index) => ({ messageId: String(index + 2000), senderId: '1002', sessionId: '2001', sessionType: 0, createdTime: '2026-11-16T00:00:00Z', content: 'local page ' + index })));
+  });
+  await page.reload();
+  await page.locator('#connect').click();
+  await page.locator('[name="account"]').fill('browser@example.com');
+  await page.locator('[name="password"]').fill('Browser-test-123');
+  await page.locator('#sign-in').click();
+  await page.getByRole('button', { name: /测试会话/ }).click();
+  await page.waitForFunction(() => document.querySelectorAll('#messages article').length === 200);
+  const newest = await page.locator('#messages article').last().getAttribute('data-message-id');
+  await page.locator('#older').click();
+  await page.waitForFunction((newest) => document.querySelector('#messages article:last-child')?.dataset.messageId !== newest, newest);
+  assert.ok(await page.locator('#messages article').count() <= 200);
+  await page.locator('#latest').click();
+  await page.waitForFunction((newest) => document.querySelector('#messages article:last-child')?.dataset.messageId === newest, newest);
+  console.log('PASS composer commit-before-send, refresh retry identity, local paging and bounded DOM window');
 } finally {
   await browser?.close();
   server.kill('SIGTERM');

@@ -136,7 +136,7 @@ func deleteAcceptedCache(t *testing.T, senderID int64, clientID string) {
 	client := redis.NewClient(&redis.Options{Addr: os.Getenv("RELAYIM_REDIS_ADDR"), Password: os.Getenv("RELAYIM_REDIS_PASSWORD")})
 	defer client.Close()
 	digest := sha256.Sum256([]byte(clientID))
-	key := os.Getenv("RELAYIM_REDIS_NAMESPACE") + ":message:dedupe:" + strconv.FormatInt(senderID, 10) + ":" + hex.EncodeToString(digest[:16]) + ":accepted"
+	key := os.Getenv("RELAYIM_REDIS_NAMESPACE") + ":message:dedupe:" + strconv.FormatInt(senderID, 10) + ":" + hex.EncodeToString(digest[:16]) + ":accepted:v2"
 	if err := client.Del(context.Background(), key).Err(); err != nil {
 		t.Fatal(err)
 	}

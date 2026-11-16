@@ -13,17 +13,19 @@ import (
 )
 
 type Config struct {
-	ListenAddr      string
-	MetricsAddr     string
-	AdvertiseAddr   string
-	MySQLDSN        string
-	RedisAddr       string
-	RedisPassword   string
-	RedisNamespace  string
-	RedisDB         int
-	EtcdEndpoints   []string
-	Snowflake       idgen.Config
-	ShutdownTimeout time.Duration
+	ListenAddr                                                            string
+	MetricsAddr                                                           string
+	AdvertiseAddr                                                         string
+	MySQLDSN                                                              string
+	RedisAddr                                                             string
+	RedisPassword                                                         string
+	RedisNamespace                                                        string
+	RedisDB                                                               int
+	EtcdEndpoints                                                         []string
+	Snowflake                                                             idgen.Config
+	ShutdownTimeout                                                       time.Duration
+	IdentityCleanupInterval, IdentityStatsInterval, IdentityCleanupBudget time.Duration
+	IdentityCleanupBatch, IdentityCleanupBatches                          int
 }
 
 func Load() (Config, error) {
@@ -36,17 +38,22 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	c := Config{
-		ListenAddr:      env("RELAYIM_USER_RPC_LISTEN_ADDR", "127.0.0.1:8082"),
-		MetricsAddr:     env("RELAYIM_USER_RPC_METRICS_ADDR", "127.0.0.1:9091"),
-		AdvertiseAddr:   os.Getenv("RELAYIM_USER_RPC_ADVERTISE_ADDR"),
-		MySQLDSN:        os.Getenv("RELAYIM_MYSQL_DSN"),
-		RedisAddr:       os.Getenv("RELAYIM_REDIS_ADDR"),
-		RedisPassword:   os.Getenv("RELAYIM_REDIS_PASSWORD"),
-		RedisNamespace:  env("RELAYIM_REDIS_NAMESPACE", "relayim"),
-		RedisDB:         optionalInt("RELAYIM_REDIS_DB", 0),
-		EtcdEndpoints:   split(os.Getenv("RELAYIM_ETCD_ENDPOINTS")),
-		Snowflake:       idgen.Config{WorkerID: int64(worker), DataCenterID: int64(datacenter)},
-		ShutdownTimeout: optionalDuration("RELAYIM_SHUTDOWN_TIMEOUT", 10*time.Second),
+		ListenAddr:              env("RELAYIM_USER_RPC_LISTEN_ADDR", "127.0.0.1:8082"),
+		MetricsAddr:             env("RELAYIM_USER_RPC_METRICS_ADDR", "127.0.0.1:9091"),
+		AdvertiseAddr:           os.Getenv("RELAYIM_USER_RPC_ADVERTISE_ADDR"),
+		MySQLDSN:                os.Getenv("RELAYIM_MYSQL_DSN"),
+		RedisAddr:               os.Getenv("RELAYIM_REDIS_ADDR"),
+		RedisPassword:           os.Getenv("RELAYIM_REDIS_PASSWORD"),
+		RedisNamespace:          env("RELAYIM_REDIS_NAMESPACE", "relayim"),
+		RedisDB:                 optionalInt("RELAYIM_REDIS_DB", 0),
+		EtcdEndpoints:           split(os.Getenv("RELAYIM_ETCD_ENDPOINTS")),
+		Snowflake:               idgen.Config{WorkerID: int64(worker), DataCenterID: int64(datacenter)},
+		ShutdownTimeout:         optionalDuration("RELAYIM_SHUTDOWN_TIMEOUT", 10*time.Second),
+		IdentityCleanupInterval: optionalDuration("RELAYIM_IDENTITY_CLEANUP_INTERVAL", 5*time.Second),
+		IdentityStatsInterval:   optionalDuration("RELAYIM_IDENTITY_STATS_INTERVAL", 10*time.Minute),
+		IdentityCleanupBudget:   optionalDuration("RELAYIM_IDENTITY_CLEANUP_BUDGET", 2*time.Second),
+		IdentityCleanupBatch:    optionalInt("RELAYIM_IDENTITY_CLEANUP_BATCH", 500),
+		IdentityCleanupBatches:  optionalInt("RELAYIM_IDENTITY_CLEANUP_BATCHES", 20),
 	}
 	if c.AdvertiseAddr == "" {
 		c.AdvertiseAddr = c.ListenAddr

@@ -80,7 +80,9 @@ func NewKafkaMessagePublisher(client redis.UniversalClient, pusher CanonicalPush
 
 func (p *KafkaMessagePublisher) Publish(ctx context.Context, proposed CanonicalMessage) (CanonicalMessage, bool, error) {
 	base := p.baseKey(proposed.SenderID, proposed.ClientMessageID)
-	acceptedKey, lockKey := base+":accepted", base+":lock"
+	// Legacy acceptance cache entries may predate broker-confirmed writes.
+	// Revalidate them through the durable identity + confirmed producer path.
+	acceptedKey, lockKey := base+":accepted:v2", base+":lock"
 	if accepted, found, err := p.loadAccepted(ctx, acceptedKey, proposed); err != nil {
 		return CanonicalMessage{}, false, err
 	} else if found {

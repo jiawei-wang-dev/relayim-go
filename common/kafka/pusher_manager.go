@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-
-	"github.com/zeromicro/go-queue/kq"
 )
 
 var ErrPusherManagerClosed = errors.New("kafka pusher manager is closed")
@@ -60,7 +58,7 @@ type PusherManager struct {
 
 func NewPusherManager(config Config) (*PusherManager, error) {
 	return NewPusherManagerWithFactory(config, func(brokers []string, topic string) (Producer, error) {
-		return kq.NewPusher(brokers, topic, kq.WithSyncPush()), nil
+		return newConfirmedProducer(brokers, topic), nil
 	})
 }
 

@@ -37,7 +37,7 @@ MySQL receipt/read cursor 成功后，Redis 在线通知只尝试有限时间，
 
 Realtime 在 Kafka Publish 前，通过签名的内部 User RPC 在 MySQL 预留 canonical event。请求签名绑定身份、RPC 方法和请求内容。Redis 短租约减少并行 Publish，已接受缓存加速重试。Redis 丢键后，已落库消息直接返回原 ID，未落库请求仍沿用预留事件重试 Publish。同一个事件可能重复投递，消费者和客户端继续按身份去重。
 
-已落库消息可以替代预留记录。User RPC 每分钟最多清理 500 条已有对应消息的预留，重试找到已落库消息时也在事务内删除预留。预留锁和当前读保障清理并发时能恢复原身份。未落库预留继续保留原事件，保持重试身份承诺。
+已落库消息可以替代预留记录。User RPC 默认每 5 秒执行一轮清理，每批 500 条、最多 20 批，并受 2 秒时间预算约束；参数可配置，实际吞吐以数据库耗时为准。重试找到已落库消息时也在事务内删除预留。预留锁和当前读保障清理并发时能恢复原身份。未落库预留继续保留原事件，保持重试身份承诺。精确库存统计启动时执行一次，之后默认每 10 分钟扫描一次，单独受 5 秒超时约束，不在请求链路执行。
 
 验证入口：`TestPublisherKeepsIdentityAfterRedisLossBeforeAndAfterStore` 和 `TestPhase6MultiNodeDelivery`。前者覆盖 Kafka 结果不明后 Redis 丢失，后者覆盖已落库后的重试和内容冲突。
 
@@ -92,3 +92,26 @@ GitHub Actions 配置包含 Go 测试、vet、race、MySQL 8 迁移检查和 Com
 2026-11-16 验证时，原 MinIO 与 mc 预构建镜像已无法拉取。Compose 改为从原发布版本对应的固定官方提交构建，并将上游许可证包含在镜像中。应用 Dockerfile 将服务选择参数移到依赖层之后，复用依赖下载和编译缓存。
 
 完整栈验证发现并修正了监控聚合 SQL 的别名歧义：按派生状态分组，兼容 MySQL `ONLY_FULL_GROUP_BY`，真实数据库测试覆盖待处理、有效租约、过期租约、终止失败及已发布状态。Canal v1.1.8 的 TSDB CHECK 约束解析失败，Compose 明确使用当前表结构而不开启 TSDB；保留数据库约束，不支持跨版本在线 DDL 回放，升级必须停止写入与 Canal 并处理完旧结构事件。详见依赖决策文档。
+
+## 第二轮审查：会话、客户端恢复与可复现 CI
+
+| 项目 | 原问题 | 本轮实现与验证入口 |
+| --- | --- | --- |
+| CI 环境 | `ubuntu-latest` 已使用 Ubuntu 26.04，Playwright 1.56.1 安装失败；E2E 初始化断言缺少定位 | 固定 Ubuntu 24.04，Kafka 业务 topic 验证排除内部 topic，失败报告行号而不输出展开后的凭据命令 |
+| 已建立连接撤销 | 握手后仅检查 route，退出登录无法及时阻止旧 socket | 每帧及续租检查 access JTI/有效期，失效返回 Close 1008；`TestEstablishedSocketRejectsRevokedSessions` 覆盖注销、改密码、新登录、空闲连接及到期 |
+| ACK 收敛 | 发布失败帧未处理，超时缺少重试，旧请求结果可能携带另一个消息 ID | 持久化回执队列、退避重试、ReadAck 最大位置合并；业务结果关联请求 ID，对端仍通知真实最大 cursor；`receipt-queue.test.js` 与 `TestOldReadAckResultCorrelatesRequestWithoutRegressingPeerCursor` |
+| 待发送持久化 | 刷新丢失未确认消息及其重试身份 | IndexedDB 保存意图后发送，SendAck 事务内保存消息并删除待发送项，原账号重登后按同一 ID 重试；真实 composer 浏览器检查 |
+| 资源治理 | 单批清理跟不上持续写入，每分钟全量统计，消息和 ACK 缺少专门限流 | 有界多批清理与低频统计；Redis 原子用户级独立消息/回执配额；`TestIdentityMaintenanceHasBoundedMultiBatchRounds`、`TestFrameLimitsAreSharedPerUserAndSeparateReceipts` |
+| 长会话 | 本地 `getAll()`、页面全量重建 | 复合索引分页、每页与 DOM 最多 200 条、旧窗口及最新窗口切换；浏览器检查覆盖 450 条分成 200/200/50、无遗漏及旧版本升级 |
+
+本轮不新增 MySQL migration；IndexedDB 从 v1 升到 v3，迁移保留既有消息。登录令牌仍不落本地数据库。未发送意图最多每账号 500 项；清除站点数据仍会丢失仅存在浏览器中的工作，不能宣称服务端已经接受这些消息。
+
+完整回归还发现：`kq.WithSyncPush()` 只保证调用同步，底层 Writer 的默认 `RequiredAcks=0` 仍可能在 Kafka 停机时返回成功。保留现有 PusherManager 接口，使用项目已有 kafka-go 增加小型 Producer 适配器，明确 `RequireAll`、同步写及 Hash 会话分区。`TestProducerRequiresBrokerAcknowledgementAndStableKeyPartition`、`TestProducerCannotReportSuccessWithoutBroker` 与真实 Kafka 停机测试共同验证。上线需停旧 Producer、排空 Store/Route 后切换，不能混跑旧 LeastBytes 与新 Hash 并声称会话有序。单 broker 本地环境仍没有多副本故障容忍能力。
+
+确认 Kafka 真正失败后，恢复测试进一步暴露过期红包 Outbox 的初始化死循环。现在迟到事件创建不可领取的过期标记并进入原退款调度，仍可完成历史消息 Publish；已有领取记录不覆盖，已清理的红包也不会重建可领取金额。`TestExpiredOutboxReplayPublishesWithoutResurrectingClaimableMoney` 覆盖首次过期初始化、已有领取记录及清理后的重复回放。故障恢复等待上限与既有最大 64 秒退避保持一致，不删除或跳过故障断言。
+
+撤销语义是：后续入站帧重新校验；空闲连接在续租间隔加校验超时内断开，默认约 30s + 3s，不宣称瞬时踢下线，也不回滚已经在途的业务。限流使用一秒固定窗口，可在相邻窗口边界产生突发，不宣称严格滑动窗口。
+
+回执重试与 Offline ACK 完全独立。`*_ack` 只表示回执请求 Publish 成功，`*_result` 表示业务持久化成功或明确拒绝；仅前者成功不能删除待确认工作。结果通知丢失时客户端重复请求，服务端保持 At-least-once + 幂等。
+
+验证状态：本轮 `go test ./...`、`go vet ./...`、`go test -race ./...`、真实 MySQL race 集成、10 项 Node 测试及 Chromium/IndexedDB 检查已通过。完整 Compose 已输出 `full-system e2e passed`，覆盖 Kafka 实确认故障恢复、过期红包回放与注销旧 WebSocket。另补充测试确保旧版 `:accepted` 缓存不能绕过新的 broker 确认，当前缓存使用 `:accepted:v2`，不清空用户 Redis 命名空间。GitHub CI 的实际结果以本提交对应的 [Actions](https://github.com/jiawei-wang-dev/relayim-go/actions) 为准。上一提交 `44b75be` 的 CI 并非全绿，浏览器安装与集成初始化失败是本轮明确处理的问题。

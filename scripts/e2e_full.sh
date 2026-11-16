@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
+# Report locations, never expanded commands (which may contain credentials).
+trap 'printf "e2e: assertion/command failed at line %s\n" "$LINENO" >&2' ERR
 
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 run_dir="$(mktemp -d /tmp/relayim-full-e2e.XXXXXX)"
@@ -63,8 +65,8 @@ wait_http() {
 for endpoint in "$gateway_port" "$user_api_port" "$realtime_a_port" "$message_port" "$offline_port" "$redpacket_port" "$realtime_b_port"; do wait_http "http://127.0.0.1:$endpoint/readyz"; done
 echo 'e2e: runtime ready'
 [[ "$("${compose[@]}" ps --services --filter status=running | wc -l | tr -d ' ')" -ge 13 ]]
-topics="$("${compose[@]}" exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list | sort)"
-[[ "$topics" == $'message-topic\nnotification-topic\nredpacket-claimed-topic' ]]
+topics="$("${compose[@]}" exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list --exclude-internal | sort)"
+[[ "$topics" == $'message-topic\nnotification-topic\nredpacket-claimed-topic' ]] || { echo "e2e: business Kafka topic set mismatch" >&2; false; }
 for init_service in mysql-init migration kafka-init minio-init; do
   init_id="$("${compose[@]}" ps -q -a "$init_service")"
   [[ -n "$init_id" && "$(docker inspect -f '{{.State.ExitCode}}' "$init_id")" == 0 ]]
@@ -117,7 +119,17 @@ export RELAYIM_REDIS_ADDR="127.0.0.1:$redis_port" RELAYIM_REDIS_PASSWORD="$redis
 (cd "$repo_dir" && go test ./tests/messaging -run Phase6 -count=1 -timeout=90s)
 
 mysql_scalar() { "${compose[@]}" exec -T mysql mysql -urelayim -p"$mysql_password" relayim -Nse "$1" 2>/dev/null; }
-wait_sql() { query=$1 expected=$2; for _ in $(seq 1 100); do value="$(mysql_scalar "$query")"; [[ "$value" == "$expected" ]] && return; sleep .2; done; echo "SQL wait failed: $query => $value" >&2; return 1; }
+wait_sql() {
+  local query="$1" expected="$2" wait_seconds="${3:-30}" value="" sql_deadline
+  sql_deadline=$((SECONDS+wait_seconds))
+  while ((SECONDS<sql_deadline)); do
+    value="$(mysql_scalar "$query")"
+    [[ "$value" == "$expected" ]] && return
+    sleep .2
+  done
+  echo "SQL wait failed after ${wait_seconds}s: $query => $value" >&2
+  return 1
+}
 offline_id="$(mysql_scalar "SELECT message_id FROM message WHERE sender_id=$user_a AND client_message_id='single-offline'")"
 pull_file="$(mktemp)"; pull_status="$(curl -sS -o "$pull_file" -w '%{http_code}' "$gateway_url/api/offline/messages" -H "Authorization: Bearer $token_b" -H 'Content-Type: application/json' -d "{\"sessionId\":$single_session}")"; pull="$(<"$pull_file")"; rm -f "$pull_file"; [[ "$pull_status" == 200 ]] || { echo "offline pull failed: HTTP $pull_status $pull" >&2; false; }; [[ "$(jq --argjson id "$offline_id" '[.data.messages[]|select(.messageId==$id)]|length' <<<"$pull")" == 1 ]]
 pull_file="$(mktemp)"; pull_status="$(curl -sS -o "$pull_file" -w '%{http_code}' "$gateway_url/api/offline/messages" -H "Authorization: Bearer $token_b" -H 'Content-Type: application/json' -d "{\"sessionId\":$single_session}")"; pull_again="$(<"$pull_file")"; rm -f "$pull_file"; [[ "$pull_status" == 200 ]] || { echo "repeated offline pull failed: HTTP $pull_status $pull_again" >&2; false; }; [[ "$(jq '.data.messages|length' <<<"$pull_again")" -ge 1 ]]
@@ -153,8 +165,9 @@ unset RELAYIM_TEST_PHASE9_KAFKA_OUTAGE
 "${compose[@]}" start kafka >/dev/null
 for _ in $(seq 1 90); do [[ "$(docker inspect -f '{{.State.Health.Status}}' "$("${compose[@]}" ps -q kafka)")" == healthy ]] && break; sleep 1; done
 "${compose[@]}" up -d --wait relayim-redpacket >/dev/null
-wait_sql "SELECT status FROM outbox_event WHERE aggregate_id='$replay_packet'" 1
-wait_sql "SELECT COUNT(*) FROM red_packet_claim_failure WHERE red_packet_id=$replay_packet AND status=1" 1
+# Recovery must allow the configured bounded exponential retry (up to 64s).
+wait_sql "SELECT status FROM outbox_event WHERE aggregate_id='$replay_packet'" 1 90
+wait_sql "SELECT COUNT(*) FROM red_packet_claim_failure WHERE red_packet_id=$replay_packet AND status=1" 1 90
 echo 'e2e: Kafka outage recovery verified'
 
 "${compose[@]}" restart canal >/dev/null; canal_id="$("${compose[@]}" ps -q canal)"; for _ in $(seq 1 60); do [[ "$(docker inspect -f '{{.State.Health.Status}}' "$canal_id")" == healthy ]] && break; sleep 1; done
@@ -180,7 +193,11 @@ echo 'e2e: Redis outage recovery verified'
 [[ "$(mysql_scalar "SELECT COUNT(*) FROM balance_log WHERE user_id=$user_a AND type=12 AND related_id=$expired")" == 1 ]]
 echo 'e2e: MySQL outage recovery verified'
 
-logout_file="$(mktemp)"; logout_status="$(curl -sS -o "$logout_file" -w '%{http_code}' "$gateway_url/api/user/logout" -H "Authorization: Bearer $token_a" -H 'Content-Type: application/json' -d '{}')"; logout_body="$(<"$logout_file")"; rm -f "$logout_file"; [[ "$logout_status" == 200 ]] || { echo "logout failed: HTTP $logout_status $logout_body" >&2; false; }
+export RELAYIM_TEST_PHASE9_SESSION_REVOCATION=1
+(cd "$repo_dir" && go test ./tests/messaging -run Phase9LogoutRejectsEstablishedSocket -count=1 -timeout=30s)
+unset RELAYIM_TEST_PHASE9_SESSION_REVOCATION
+[[ "$(mysql_scalar "SELECT COUNT(*) FROM message WHERE sender_id=$user_a AND client_message_id='after-logout-rejected'")" == 0 ]]
+echo 'e2e: logout revoked established WebSocket verified'
 [[ "$(curl -sS -o /dev/null -w '%{http_code}' "$gateway_url/api/user/balance/$user_a" -H "Authorization: Bearer $token_a")" == 401 ]]
 if "${compose[@]}" logs --no-color | rg -n "$token_a|$token_b|$token_c|$refresh_a|$mysql_password|$redis_password|$minio_secret|$jwt_secret" >/dev/null; then echo 'secret found in Compose logs' >&2; exit 1; fi
 for _ in $(seq 1 30); do

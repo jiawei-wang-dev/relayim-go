@@ -3,6 +3,7 @@ package message
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -23,6 +24,31 @@ type memoryReceiptStore struct {
 	readErr     error
 	sessionType int32
 	peerID      int64
+}
+
+func TestOldReadAckResultCorrelatesRequestWithoutRegressingPeerCursor(t *testing.T) {
+	base := time.Now().UTC()
+	store := &memoryReceiptStore{cursors: map[[2]int64]ReadCursor{}, messageAt: map[int64]time.Time{100: base, 120: base.Add(time.Second)}, peerID: 1}
+	routes := &fakeRoutes{routes: map[int64]OnlineRoute{1: {UserID: 1, NodeID: "n", ConnectionID: "a"}, 2: {UserID: 2, NodeID: "n", ConnectionID: "b"}}}
+	stream := &fakeStream{}
+	handler, _ := NewReceiptHandler(store, routes, stream, &fakeDLQ{})
+	for _, id := range []int64{120, 100} {
+		if err := handler.Handle(context.Background(), readEventBytes(t, id, 200, 2, base)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var peer, result struct {
+		Type      string `json:"type"`
+		MessageID int64  `json:"messageId"`
+	}
+	_ = json.Unmarshal([]byte(stream.items[2].EventJSON), &peer)
+	_ = json.Unmarshal([]byte(stream.items[3].EventJSON), &result)
+	if peer.MessageID != 120 || result.MessageID != 100 || result.Type != "read_ack_result" {
+		t.Fatalf("peer=%+v result=%+v", peer, result)
+	}
+	if store.cursors[[2]int64{2, 200}].MessageID != 120 {
+		t.Fatal("stored cursor regressed")
+	}
 }
 
 func (s *memoryReceiptStore) RecordDelivery(_ context.Context, ack event.DeliveryAckPayload) (DeliveryReceipt, error) {

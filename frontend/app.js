@@ -1,6 +1,7 @@
 import { parseWire, wireBody } from './wire.js';
 import { comparePosition, advancePosition, applyReadCursor, latestVisibleIncoming, persistAndAcknowledge } from './message-state.js';
 import { messageStore } from './storage.js';
+import { ReceiptQueue } from './receipt-queue.js';
 
 const $ = (id) => document.getElementById(id);
 const transcript = document.querySelector('.transcript');
@@ -42,6 +43,8 @@ const demoRows = [
   ['许安然', 0, '好，那我们明天见。', 0],
 ];
 let threads = new Map(), active, account, socket, tab = 'all', reconnect, reconnectDelay = 1000;
+let receipts, replaying;
+const RENDER_LIMIT = 200;
 const now = () => new Date().toISOString();
 const id = (value) => String(value ?? '');
 function node(tag, className, value) {
@@ -141,12 +144,15 @@ function render(bottom = false) {
   $('send').disabled = !active || (account ? socket?.readyState !== WebSocket.OPEN || active.kind !== 1 && !active.peer : demoOffline);
   $('sticker-toggle').disabled = $('send').disabled;
   if ($('send').disabled) setStickerPanel(false);
-  $('older').hidden = !account || !active?.more;
+  $('older').hidden = !account || !(active?.more || active?.localMore || (active?.windowEnd ?? active?.messages.length) > RENDER_LIMIT);
+  $('latest').hidden = !account || active?.windowEnd === undefined;
   const messages = $('messages');
   messages.replaceChildren();
   if (!active?.messages.length) messages.append(node('p', 'empty', active ? (active.loading ? '正在加载消息…' : '暂无消息') : '从左侧打开一个会话'));
   let previousDay;
-  for (const m of active?.messages || []) {
+  const windowEnd = active?.windowEnd ?? active?.messages.length ?? 0;
+  const visibleMessages = active?.messages.slice(Math.max(0, windowEnd - RENDER_LIMIT), windowEnd) || [];
+  for (const m of visibleMessages) {
     const label = format(day, m.createdTime);
     if (label !== previousDay) messages.append(node('div', 'date', label));
     previousDay = label;
@@ -189,7 +195,10 @@ async function api(path, data, token = account?.token) {
   if (data !== undefined) headers['Content-Type'] = 'application/json';
   const res = await fetch(path, { method: data === undefined ? 'GET' : 'POST', headers, body: data === undefined ? undefined : wireBody(data) });
   const result = parseWire(await res.text());
-  if (!res.ok || result.code !== 0) throw new Error(result.message || '请求失败');
+  if (!res.ok || result.code !== 0) {
+    if (res.status === 401 && account?.token === token) expireAccount();
+    throw new Error(result.message || '请求失败');
+  }
   return result.data;
 }
 async function pages(path, token) {
@@ -231,6 +240,37 @@ async function sync() {
   }
   render();
   $('notice').textContent = results.some((r) => r.status === 'rejected') ? '部分会话未能同步，请点击刷新重试。' : '';
+  try { await restoreOutgoing(owner); }
+  catch (error) { if (account === owner) $('notice').textContent = error.message; }
+}
+
+async function restoreOutgoing(owner) {
+  const rows = await messageStore.outgoing(id(owner.userId));
+  if (account !== owner) return;
+  for (const row of rows) {
+    const t = addThread(id(row.sessionId), { name: '会话 ' + row.sessionId, kind: row.sessionType, peer: id(row.receiverId) });
+    if (!t.messages.some((m) => m.clientMessageId === row.clientMessageId)) {
+      t.messages.push({ ...row, mine: true, failed: true, status: '等待重试' });
+      t.messages.sort(comparePosition);
+    }
+  }
+  render();
+}
+
+async function replayOutgoing(owner, live) {
+  if (replaying === live) return;
+  replaying = live;
+  try {
+    await restoreOutgoing(owner);
+    for (const row of await messageStore.outgoing(id(owner.userId))) {
+      if (account !== owner || socket !== live || live.readyState !== WebSocket.OPEN) break;
+      const t = threads.get(id(row.sessionId));
+      const m = t?.messages.find((m) => m.clientMessageId === row.clientMessageId);
+      if (m?.failed) await transmit(t, m);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+  } catch (error) { if (account === owner) $('notice').textContent = error.message; }
+  finally { if (replaying === live) replaying = undefined; }
 }
 function merge(t, rows) {
   for (const row of rows) {
@@ -243,6 +283,10 @@ function merge(t, rows) {
     const message = { ...row, messageId, mine, failed: false, status };
     if (existing) Object.assign(existing, message);
     else t.messages.push(message);
+    if (mine && row.clientMessageId && messageId) {
+      messageStore.confirmOutgoing(id(account.userId), row.clientMessageId, row)
+        .catch((error) => { $('notice').textContent = error.message; });
+    }
   }
   t.messages.sort(comparePosition);
   if (t.peerRead) applyReadCursor(t.messages, t.peerRead);
@@ -255,7 +299,7 @@ function merge(t, rows) {
 async function history(t, older = false) {
   if (t.loading) return;
   const owner = account;
-  const cursor = t.cursor;
+  const cursor = older ? t.messages[0] || t.cursor : t.cursor;
   const height = transcript.scrollHeight, top = transcript.scrollTop;
   t.loading = true;
   render();
@@ -269,6 +313,9 @@ async function history(t, older = false) {
     await messageStore.save(id(owner.userId), t.key, rows || []);
     if (account !== owner) return;
     merge(t, rows || []);
+    if (older && rows?.length) {
+      t.windowEnd = t.messages.findIndex((m) => m.messageId === id(rows[0].messageId)) + 1;
+    } else t.windowEnd = undefined;
     t.cursor = rows?.at(-1);
     t.more = (rows || []).length === 40;
     t.loaded = true;
@@ -333,6 +380,8 @@ async function openConversation(t) {
       if (account !== owner) return;
       merge(t, local.rows);
       t.localCursor = local.cursor;
+      t.localMore = local.hasMore;
+      t.localBefore = local.rows[0];
       t.localLoaded = true;
       if (active === t) render(true);
     } catch (error) {
@@ -358,15 +407,21 @@ function markVisibleRead() {
   active.localRead = advancePosition(active.localRead, candidate);
   if (!active.sentRead || comparePosition(active.localRead, active.sentRead) > 0) {
     active.sentRead = active.localRead;
-    receipt('read_ack', active.key, active.localRead.messageId);
+    receipt('read_ack', active.key, active.localRead.messageId, active.localRead.createdTime);
   }
 }
 transcript.addEventListener('scroll', () => requestAnimationFrame(markVisibleRead), { passive: true });
 document.addEventListener('visibilitychange', () => requestAnimationFrame(markVisibleRead));
 window.addEventListener('focus', () => requestAnimationFrame(markVisibleRead));
 window.addEventListener('resize', () => requestAnimationFrame(markVisibleRead));
-function receipt(type, sessionId, messageId) {
-  if (socket?.readyState === WebSocket.OPEN) socket.send(wireBody({ type, sessionId, messageId }));
+function receipt(type, sessionId, messageId, createdTime) {
+  const queue = receipts;
+  queue?.enqueue(type, sessionId, messageId, createdTime).catch((error) => {
+    if (receipts !== queue) return;
+    const t = threads.get(sessionId);
+    if (t && type === 'read_ack') t.sentRead = undefined;
+    $('notice').textContent = error.message;
+  });
 }
 function connect() {
   if (!account) return;
@@ -379,27 +434,42 @@ function connect() {
     $('connection').textContent = '实时连接';
     render();
     sync();
+    replayOutgoing(account, live);
     if (active) {
       for (const t of threads.values()) t.sentRead = undefined;
       openConversation(active);
       history(active);
     }
   };
-  live.onclose = () => {
+  live.onclose = ({ code } = {}) => {
     if (socket !== live || !account) return;
     $('connection').textContent = '连接中断 · 重试中';
     for (const t of threads.values()) {
       for (const m of t.messages) if (m.status === '发送中') failMessage(m, '发送结果未知');
     }
     render();
+    if (code === 1008) {
+      expireAccount();
+      return;
+    }
     reconnect = setTimeout(connect, reconnectDelay);
     reconnectDelay = Math.min(reconnectDelay * 2, 15000);
   };
-  live.onmessage = ({ data }) => {
+  live.onmessage = async ({ data }) => {
     if (socket !== live) return;
     let frame;
     try { frame = parseWire(data); } catch { return; }
+    const owner = account;
+    if (!owner) return;
+    if (/^(read_ack|deliver_ack)_(ack|result)$/.test(frame.type)) {
+      receipts?.handle(frame).catch((error) => { if (account === owner) $('notice').textContent = error.message; });
+    }
     if (frame.type === 'ack' || (frame.type === 'error' && frame.clientMessageId)) {
+      if (frame.success) {
+        try { await messageStore.confirmOutgoing(id(owner.userId), frame.clientMessageId, frame); }
+        catch (error) { if (account === owner) $('notice').textContent = error.message; }
+        if (account !== owner) return;
+      }
       for (const t of threads.values()) {
         const m = t.messages.find((row) => row.mine && row.clientMessageId === frame.clientMessageId);
         if (!m) continue;
@@ -412,6 +482,9 @@ function connect() {
     }
     const row = frame.payload;
     if (row?.messageId && row.sessionId) {
+      try { await messageStore.save(id(owner.userId), id(row.sessionId), [row]); }
+      catch (error) { if (account === owner) $('notice').textContent = error.message; return; }
+      if (account !== owner || socket !== live) return;
       const key = id(row.sessionId), mine = id(row.senderId) === id(account.userId);
       const t = addThread(key, { name: '会话 ' + key, kind: row.sessionType, peer: id(mine ? row.receiverId : row.senderId) });
       t.kind ??= row.sessionType;
@@ -461,8 +534,18 @@ function failMessage(m, status) {
   m.failed = true;
   m.status = status;
 }
-function transmit(t, m) {
+async function transmit(t, m) {
+  const owner = account;
+  if (!owner) return;
+  try {
+    await messageStore.putOutgoing(id(owner.userId), { ...m, sessionId: t.key, sessionType: t.kind, receiverId: t.peer });
+  } catch (error) {
+    if (account === owner) { failMessage(m, '本地保存失败'); $('notice').textContent = error.message; render(); }
+    return;
+  }
+  if (account !== owner) return;
   if (socket?.readyState !== WebSocket.OPEN) {
+    failMessage(m, '等待重试');
     $('notice').textContent = '实时连接暂不可用';
     return;
   }
@@ -568,7 +651,25 @@ for (const button of document.querySelectorAll('[data-tab]')) button.onclick = (
   for (const sibling of document.querySelectorAll('[data-tab]')) sibling.setAttribute('aria-pressed', String(sibling === button));
   renderList();
 };
-$('older').onclick = () => history(active, true);
+$('older').onclick = async () => {
+  const t = active, owner = account;
+  const end = t.windowEnd ?? t.messages.length;
+  if (end > RENDER_LIMIT) { t.windowEnd = end - RENDER_LIMIT; render(true); return; }
+  if (t.localMore) {
+    try {
+      const page = await messageStore.load(id(owner.userId), t.key, { before: t.localBefore });
+      if (account !== owner || active !== t) return;
+      merge(t, page.rows);
+      t.localMore = page.hasMore;
+      t.localBefore = page.rows[0];
+      t.windowEnd = page.rows.length ? t.messages.findIndex((m) => m.messageId === page.rows.at(-1).messageId) + 1 : end;
+      render(true);
+      return;
+    } catch (error) { $('notice').textContent = error.message; return; }
+  }
+  await history(t, true);
+};
+$('latest').onclick = () => { active.windowEnd = undefined; render(true); };
 $('back').onclick = $('home').onclick = () => {
   $('draft').blur();
   setStickerPanel(false);
@@ -590,6 +691,17 @@ $('credentials').onsubmit = async (event) => {
   $('login-error').textContent = '';
   try {
     account = await api('/api/user/loginPassword', Object.fromEntries(new FormData(event.currentTarget)));
+    clearTimeout(reconnect);
+    receipts?.close();
+    const owner = account;
+    receipts = new ReceiptQueue({ owner: id(owner.userId), store: messageStore,
+      send: (frame) => {
+        if (account !== owner || socket?.readyState !== WebSocket.OPEN) return false;
+        socket.send(wireBody(frame)); return true;
+      },
+      onError: (error) => { if (account === owner) $('notice').textContent = error.message; },
+    });
+    await receipts.restore();
     $('credentials').reset();
     $('login').close();
     threads = new Map();
@@ -602,6 +714,7 @@ $('credentials').onsubmit = async (event) => {
     render();
     sync();
   } catch (error) {
+    if (account) expireAccount();
     $('login-error').textContent = error.message;
   } finally {
     $('sign-in').disabled = false;
@@ -611,6 +724,7 @@ $('sign-out').onclick = async () => {
   $('sign-out').disabled = true;
   try {
     await api('/api/user/logout', { userId: id(account.userId) });
+    receipts?.close();
     account = undefined;
     const oldSocket = socket;
     socket = undefined;
@@ -628,4 +742,17 @@ $('sign-out').onclick = async () => {
     $('sign-out').disabled = false;
   }
 };
+
+function expireAccount() {
+  receipts?.close();
+  account = undefined;
+  const old = socket;
+  socket = undefined;
+  old?.close();
+  clearTimeout(reconnect);
+  $('connection').textContent = '登录已失效，请重新登录';
+  $('connect').textContent = '连接账号 ↗';
+  $('account').textContent = '我';
+  demo();
+}
 demo();

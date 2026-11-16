@@ -212,7 +212,9 @@ func (h *ReceiptHandler) Handle(ctx context.Context, payload []byte) error {
 			}
 			h.notifyOnline(ctx, cursor.PeerUserID, cursor.MessageID, notification)
 		}
-		return h.notifyResult(ctx, "read_ack", true, "", cursor.ReaderUserID, cursor.SessionID, cursor.MessageID)
+		// Correlate the result with the requested position, even when an old
+		// request leaves a newer stored cursor unchanged.
+		return h.notifyResult(ctx, "read_ack", true, "", cursor.ReaderUserID, cursor.SessionID, value.Payload.MessageID)
 	default:
 		return h.reject(ctx, payload, eventType, "UNSUPPORTED_ACK_EVENT")
 	}

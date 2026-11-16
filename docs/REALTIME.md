@@ -26,6 +26,23 @@ checks the current Redis route owner. A connection replaced on another node is
 therefore rejected on its next send instead of remaining authorized until its
 lease-renew interval.
 
+The handshake also binds a session validator to the exact access JTI and token
+expiry. Every inbound business frame and every route-renew tick rechecks it
+with a deadline. Logout, password-change revocation, single-login replacement,
+access rotation and expiry close an established socket with code 1008. Idle
+connections are detected within the route-renew interval plus check timeout
+(defaults: 30s + 3s); this is bounded revocation, not an instantaneous broadcast.
+Already in-flight operations are not rolled back. The browser asks for a new
+login after this close and retains durable pending work for that account.
+
+Before dispatching to RPC/Kafka, Redis Lua enforces separate per-user message
+and receipt windows across nodes and reconnects. Defaults are 20 chat frames
+and 60 ACK frames per one-second window, configured by
+`RELAYIM_REALTIME_MESSAGE_RATE` and `RELAYIM_REALTIME_RECEIPT_RATE`.
+`RATE_LIMITED` preserves request correlation; Redis failures fail closed with
+`DEPENDENCY_UNAVAILABLE`. Fixed windows may allow adjacent-window bursts;
+these are admission limits, not a strict sliding-window bandwidth guarantee.
+
 Only `writePump` calls the socket write API. Business frames, errors, ACKs,
 protocol Ping, and Close therefore cannot write concurrently. `readPump` owns
 all reads, enforces the size limit, installs Pong deadline renewal, binds sender
@@ -56,6 +73,26 @@ User RPC before publish, with a Redis lease and accepted-event cache. Kafka
 publish success or a previously stored message establishes acceptance. The
 canonical event is keyed by session on `message-topic` for independent Store
 and Route groups. Retries can replay the same event identity.
+
+PusherManager uses the existing kafka-go dependency with synchronous
+`RequireAll` publication and `Hash` balancing. Merely enabling kq's synchronous
+executor mode is insufficient: its raw Writer defaults to `RequireNone`.
+SendAck therefore waits for the broker's ISR acknowledgement, not just a
+successful local socket write. A timeout remains an unknown outcome, retried
+under the same durable identity. Local Compose has replication factor one;
+`acks=all` does not make that a replicated production cluster.
+
+The accepted-event cache uses the `:accepted:v2` suffix. Old `acks=0` cache
+entries are not trusted as broker acceptance; retries recover the original
+identity from MySQL and take the confirmed publication path. Old cache keys
+expire normally without a destructive namespace flush.
+
+Upgrading from the old LeastBytes producer changes key-to-partition affinity.
+Stop old producers and drain old Store/Route consumer work before deploying
+the new producers. Keep the partition count fixed during this transition;
+adding partitions also requires an ordering-aware migration. This is not an
+online mixed-producer ordering guarantee. See the upstream
+[Writer acknowledgement contract](https://pkg.go.dev/github.com/segmentio/kafka-go#Writer).
 
 Realtime and User RPC share `RELAYIM_INTERNAL_IDENTITY_SECRET` for message
 identity reservations. Browser connections can request the

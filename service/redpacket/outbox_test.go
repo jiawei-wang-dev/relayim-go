@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strconv"
 	"testing"
 	"time"
 
@@ -87,6 +89,59 @@ func TestOutboxStateUpdateFailureReturnsForRecovery(t *testing.T) {
 	runner, _ := NewOutboxRunner(store, state, &fakeRPPublisher{}, "owner", time.Millisecond, time.Second, 3)
 	if err := runner.runBatch(context.Background()); err == nil {
 		t.Fatal("state update failure swallowed")
+	}
+}
+
+func TestExpiredOutboxReplayPublishesWithoutResurrectingClaimableMoney(t *testing.T) {
+	for _, initialized := range []bool{false, true} {
+		t.Run(fmt.Sprint("initialized=", initialized), func(t *testing.T) {
+			state, client := newTestState(t)
+			row := outboxRow(t)
+			var payload event.RedPacketOutboxPayload
+			if err := json.Unmarshal(row.Payload, &payload); err != nil {
+				t.Fatal(err)
+			}
+			if initialized {
+				if err := state.Initialize(context.Background(), payload.RedPacketID, payload.ExpiresTime, payload.Amounts); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := state.Claim(context.Background(), payload.RedPacketID, 99, "accepted-before-expiry"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			state.now = func() time.Time { return payload.ExpiresTime.Add(time.Hour) }
+			store := &fakeRPOutbox{rows: []generated.OutboxEvent{row}}
+			publisher := &fakeRPPublisher{}
+			runner, _ := NewOutboxRunner(store, state, publisher, "owner", time.Millisecond, time.Second, 3)
+			if err := runner.runBatch(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if len(store.published) != 1 || len(store.retried) != 0 || len(publisher.values) != 1 {
+				t.Fatalf("expired replay was stuck: %+v", store)
+			}
+			claim, err := state.Claim(context.Background(), payload.RedPacketID, 100, "after-expiry")
+			if err != nil || claim.Code != ClaimExpired {
+				t.Fatalf("expired replay allowed claim: %+v %v", claim, err)
+			}
+			if !initialized && client.LLen(context.Background(), state.keys.Pool(payload.RedPacketID)).Val() != 0 {
+				t.Fatal("expired replay recreated pool")
+			}
+			if initialized && client.HGet(context.Background(), state.keys.Records(payload.RedPacketID), "99").Val() == "" {
+				t.Fatal("existing accepted claim was lost")
+			}
+			if _, err := client.ZScore(context.Background(), state.keys.Expire(), strconv.FormatInt(payload.RedPacketID, 10)).Result(); err != nil {
+				t.Fatal("expired refund work not scheduled")
+			}
+			if err := state.Cleanup(context.Background(), payload.RedPacketID); err != nil {
+				t.Fatal(err)
+			}
+			if err := runner.runBatch(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if client.LLen(context.Background(), state.keys.Pool(payload.RedPacketID)).Val() != 0 {
+				t.Fatal("replay after cleanup resurrected pool")
+			}
+		})
 	}
 }
 

@@ -8,7 +8,7 @@
 | Module | `github.com/jiawei-wang-dev/relayim-go` | The configured Git remote is `github.com/jiawei-wang-dev/relayim-go` |
 | go-zero | `github.com/zeromicro/go-zero v1.9.2` | Matches the requested stack and passes the phase-1 Go 1.24.10 checks |
 | REST/RPC | go-zero REST and zrpc/gRPC | Preserve architecture; no replacement framework |
-| Kafka | `github.com/zeromicro/go-queue v1.2.2` | Its `kq.Pusher` is used in synchronous mode so broker errors are returned to callers |
+| Kafka | `github.com/zeromicro/go-queue v1.2.2` and existing `segmentio/kafka-go` | Keep existing consumers and PusherManager; the narrow producer adapter explicitly requires ISR acknowledgements and hashes stable session keys |
 | WebSocket | `github.com/gorilla/websocket v1.5.0` initially | Matches reference and supports required one-reader/one-writer model |
 | etcd | `go.etcd.io/etcd/client/v3 v3.5.15` | Lease grant, registration, keepalive, revoke, and close are explicit lifecycle operations |
 | MySQL | `github.com/go-sql-driver/mysql v1.9.0` through go-zero/sqlx | Required by the migration command; business repositories are not part of phase 1 |
@@ -197,7 +197,9 @@ dependency or fake production publisher is added in this phase.
 already selected transitively by pinned `go-queue v1.2.2`; making it direct
 allows explicit consumer-group `FetchMessage`/synchronous commit control and
 topic/partition health checks without adding a second Kafka client. The
-existing synchronous go-queue Pusher remains the one producer implementation.
+PusherManager remains the single producer boundary. Its current adapter uses
+the same kafka-go dependency with explicit `RequireAll` and stable-key Hash
+balancing; the older synchronous kq wrapper did not configure broker ACKs.
 
 No Redis test server or mock library is added. Redis Stream, publish-dedupe,
 Pending, and XAUTOCLAIM behavior is verified against pinned Redis 7.4.2 in the

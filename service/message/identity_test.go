@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
@@ -26,6 +27,42 @@ func TestIdentityCleanupRequiresCommittedMessageAndUsesBoundedBatch(t *testing.T
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+type pruneStub struct {
+	calls int
+	count int64
+}
+
+func (s *pruneStub) PruneStoredIdentities(ctx context.Context, _ int) (int64, error) {
+	s.calls++
+	return s.count, ctx.Err()
+}
+
+func TestIdentityMaintenanceHasBoundedMultiBatchRounds(t *testing.T) {
+	config := DefaultIdentityMaintenanceConfig()
+	config.BatchSize = 10
+	config.MaxBatches = 4
+	store := &pruneStub{count: 10}
+	removed, err := cleanIdentityRound(context.Background(), store, config)
+	if err != nil || removed != 40 || store.calls != 4 {
+		t.Fatalf("removed=%d calls=%d err=%v", removed, store.calls, err)
+	}
+	store = &pruneStub{count: 3}
+	removed, err = cleanIdentityRound(context.Background(), store, config)
+	if err != nil || removed != 3 || store.calls != 1 {
+		t.Fatalf("partial batch: %d %d %v", removed, store.calls, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	store = &pruneStub{count: 10}
+	if _, err = cleanIdentityRound(ctx, store, config); err == nil || store.calls != 0 {
+		t.Fatal("canceled round performed more work")
+	}
+	config.StatsInterval = time.Second
+	if config.Validate() == nil {
+		t.Fatal("high-frequency inventory scan allowed")
 	}
 }
 

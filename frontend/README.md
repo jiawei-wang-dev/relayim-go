@@ -28,3 +28,11 @@ RELAYIM_PLAYWRIGHT_MODULE=/tmp/relayim-browser/node_modules/playwright/index.mjs
 ```
 
 该检查使用实际 Chromium 和 IndexedDB，覆盖刷新恢复、账号隔离及事务失败。页面交互使用固定 API 与 WebSocket 帧，真实后端链路由 Compose E2E 验证。
+
+## 待发送消息、回执与长会话
+
+真实发送先在 IndexedDB 保存消息意图与原 `clientMessageId`，事务完成后才发 WebSocket。SendAck 到达后，在同一事务内保存正式消息并删除待发送项。刷新后重新登录原账号，待发送项按原身份逐条重发；每个账号最多保留 500 个待发送项，存储失败时不发送。登录令牌不写入 IndexedDB。
+
+DeliverAck 与 ReadAck 使用独立持久化队列，不能与 Offline ACK 混用。`*_ack` 只确认回执已 Publish，`*_result` 才确认业务处理完成。队列处理发布失败、限流及确认超时，以 2～30 秒退避重试；ReadAck 按会话合并到最大合法阅读位置，永久业务拒绝终止重试。刷新后同账号恢复待确认回执。结果通知丢失时允许重复请求，依靠服务端幂等收敛。
+
+IndexedDB 升级到 v3 时保留旧消息，并补建 `(账号, 会话, 毫秒时间, 精确 ID)` 排序索引。每次本地读取最多 200 条，页面最多渲染 200 条消息；「加载更早消息」依次浏览已加载窗口、本地旧页和服务端 History，「返回最新消息」回到当前最新窗口。该方案不是无限列表虚拟化，也不自动删除本地历史。清除浏览器站点数据会丢失尚未发送到服务端的本地工作。

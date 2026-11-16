@@ -26,6 +26,7 @@ type Config struct {
 	JWT                                                               auth.TokenConfig
 	Snowflake                                                         idgen.Config
 	SendQueueSize                                                     int
+	MessageRate, ReceiptRate                                          int
 	WriteWait, PongWait, PingPeriod, LeaseTTL, LeaseRenew, RPCTimeout time.Duration
 	PublishTimeout, MessageDedupeTTL, PublishLockTTL                  time.Duration
 	DeliveryReadBlock, DeliveryClaimIdle                              time.Duration
@@ -59,6 +60,8 @@ func LoadConfig() (Config, error) {
 		UserRPCAddr:          os.Getenv("RELAYIM_USER_RPC_ADDR"),
 		KafkaBrokers:         splitValues(os.Getenv("RELAYIM_KAFKA_BROKERS")),
 		SendQueueSize:        optionalIntValue("RELAYIM_REALTIME_SEND_QUEUE_SIZE", 64),
+		MessageRate:          optionalIntValue("RELAYIM_REALTIME_MESSAGE_RATE", 20),
+		ReceiptRate:          optionalIntValue("RELAYIM_REALTIME_RECEIPT_RATE", 60),
 		WriteWait:            optionalDurationValue("RELAYIM_REALTIME_WRITE_WAIT", 10*time.Second),
 		PongWait:             optionalDurationValue("RELAYIM_REALTIME_PONG_WAIT", 60*time.Second),
 		PingPeriod:           optionalDurationValue("RELAYIM_REALTIME_PING_PERIOD", 45*time.Second),

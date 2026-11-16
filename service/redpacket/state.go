@@ -59,17 +59,25 @@ func NewRedisState(client redis.UniversalClient, keys KeyBuilder, ttl, claimRete
 
 var initializeScript = redis.NewScript(`
 if redis.call('HGET',KEYS[3],'initialized') == '1' then return 0 end
-if #ARGV < 4 then return redis.error_reply('amounts required') end
-for i=4,#ARGV do redis.call('RPUSH',KEYS[1],ARGV[i]) end
+if #ARGV < 5 then return redis.error_reply('amounts required') end
+if tonumber(ARGV[2])<=tonumber(ARGV[4]) then
+  redis.call('HSET',KEYS[3],'initialized','1','status','expired','expiresAt',ARGV[2])
+  redis.call('EXPIRE',KEYS[3],ARGV[3])
+  redis.call('ZADD',KEYS[4],ARGV[2],ARGV[1])
+  return 1
+end
+for i=5,#ARGV do redis.call('RPUSH',KEYS[1],ARGV[i]) end
 redis.call('HSET',KEYS[3],'initialized','1','status','active','expiresAt',ARGV[2])
 redis.call('EXPIRE',KEYS[1],ARGV[3]);redis.call('EXPIRE',KEYS[2],ARGV[3]);redis.call('EXPIRE',KEYS[3],ARGV[3])
 redis.call('ZADD',KEYS[4],ARGV[2],ARGV[1]);return 1`)
 
 func (s *RedisState) Initialize(ctx context.Context, id int64, expires time.Time, amounts []int64) error {
-	if id <= 0 || len(amounts) == 0 || !expires.After(s.now().UTC()) {
+	if id <= 0 || len(amounts) == 0 || expires.IsZero() {
 		return ErrInvalidRequest
 	}
-	args := []any{strconv.FormatInt(id, 10), expires.UTC().UnixMilli(), int64(s.ttl / time.Second)}
+	// Late Outbox replay must still publish the accepted historical message
+	// and schedule durable refund processing, but never resurrect claimable money.
+	args := []any{strconv.FormatInt(id, 10), expires.UTC().UnixMilli(), int64(s.ttl / time.Second), s.now().UTC().UnixMilli()}
 	for _, amount := range amounts {
 		if amount <= 0 {
 			return ErrInvalidAmount

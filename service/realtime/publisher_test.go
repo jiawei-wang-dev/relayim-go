@@ -67,3 +67,23 @@ func TestPublisherKeepsIdentityAfterRedisLossBeforeAndAfterStore(t *testing.T) {
 		t.Fatalf("reservation got=%+v err=%v", canonical, err)
 	}
 }
+
+func TestPublisherDoesNotTrustLegacyUnconfirmedAcceptanceCache(t *testing.T) {
+	ctx := context.Background()
+	cache := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: cache.Addr()})
+	defer client.Close()
+	message := CanonicalMessage{MessageID: 11, ClientMessageID: "legacy-cache", SenderID: 1, ReceiverID: 2, SessionID: 3, MessageType: 1, Content: "hello", CreatedTime: time.Now().UTC()}
+	payload, err := event.EncodeMessage(event.NewMessage("legacy-event", "", "", time.Now().UTC(), message))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pusher := &publishCapture{err: errors.New("broker unavailable")}
+	publisher, _ := NewKafkaMessagePublisher(client, pusher, &sequenceIDs{}, "test", "n", time.Second, time.Hour, 2*time.Second, &identityStub{payload: payload})
+	if err = client.Set(ctx, publisher.baseKey(1, message.ClientMessageID)+":accepted", payload, time.Hour).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = publisher.Publish(ctx, message); err == nil || len(pusher.payloads) != 1 {
+		t.Fatal("legacy acks=0 cache bypassed broker confirmation")
+	}
+}

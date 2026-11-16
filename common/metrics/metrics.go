@@ -458,7 +458,7 @@ func redpacketClaimResult(v string) string {
 }
 func disconnectReason(v string) string {
 	switch v {
-	case "client_close", "heartbeat_timeout", "write_timeout", "slow_client", "replaced", "route_lost", "server_shutdown", "internal":
+	case "client_close", "heartbeat_timeout", "write_timeout", "slow_client", "replaced", "route_lost", "auth_revoked", "server_shutdown", "internal":
 		return v
 	}
 	return "internal"

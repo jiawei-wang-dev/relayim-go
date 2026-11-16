@@ -63,6 +63,8 @@ type Connection struct {
 	disconnectReason                                      atomic.Value
 	metrics                                               *relaymetrics.Metrics
 	stringIDs                                             bool
+	validateSession                                       func(context.Context) error
+	authTimeout                                           time.Duration
 }
 
 func NewConnection(parent context.Context, options ConnectionOptions) (*Connection, error) {
@@ -144,6 +146,9 @@ func (c *Connection) readPump() {
 		if messageType != websocket.TextMessage && messageType != websocket.BinaryMessage {
 			continue
 		}
+		if !c.sessionValid() {
+			return
+		}
 		owned, ownershipErr := c.routes.Owned(c.ctx, c.userID, c.connectionID)
 		if ownershipErr != nil || !owned {
 			c.disconnectReason.Store("route_lost")
@@ -160,7 +165,7 @@ func (c *Connection) readPump() {
 
 func (c *Connection) writePump() {
 	defer c.wg.Done()
-	defer c.socket.Close()
+	defer c.closeSocket()
 	pingTicker := time.NewTicker(c.pingPeriod)
 	renewTicker := time.NewTicker(c.leaseRenew)
 	defer pingTicker.Stop()
@@ -168,8 +173,6 @@ func (c *Connection) writePump() {
 	for {
 		select {
 		case <-c.ctx.Done():
-			_ = c.socket.SetWriteDeadline(time.Now().Add(c.writeWait))
-			_ = c.socket.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "connection closed"))
 			return
 		case payload := <-c.send:
 			if err := c.socket.SetWriteDeadline(time.Now().Add(c.writeWait)); err != nil {
@@ -190,6 +193,9 @@ func (c *Connection) writePump() {
 				return
 			}
 		case <-renewTicker.C:
+			if !c.sessionValid() {
+				return
+			}
 			expires := time.Now().Add(c.leaseTTL).UTC().UnixMilli()
 			if err := c.routes.Renew(c.ctx, c.userID, c.connectionID, expires, c.leaseTTL); err != nil {
 				c.CloseWithReason("route_lost")
@@ -197,6 +203,30 @@ func (c *Connection) writePump() {
 			}
 		}
 	}
+}
+
+// Only writePump writes control frames, including early exits on auth failure.
+func (c *Connection) closeSocket() {
+	code := websocket.CloseNormalClosure
+	if c.DisconnectReason() == "auth_revoked" {
+		code = websocket.ClosePolicyViolation
+	}
+	_ = c.socket.SetWriteDeadline(time.Now().Add(c.writeWait))
+	_ = c.socket.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(code, "connection closed"))
+	_ = c.socket.Close()
+}
+
+func (c *Connection) sessionValid() bool {
+	if c.validateSession == nil {
+		return true
+	} // Test/non-server connections.
+	ctx, cancel := context.WithTimeout(c.ctx, c.authTimeout)
+	defer cancel()
+	if err := c.validateSession(ctx); err != nil {
+		c.CloseWithReason("auth_revoked")
+		return false
+	}
+	return true
 }
 
 type ChannelManager struct {
