@@ -31,6 +31,14 @@
 
 第三轮真实头像上传、刷新后私有预览和验证码登录均已执行成功，改密时暴露生成层与业务层合同冲突：生成层仍必填 `account/code/password/confirmPassword`，runtime 只接受新旧两种密码字段对。移除 runtime 不接受的 account/code，将两种密码对交由原业务校验，保留旧密码对兼容，不改变身份/密码强度/撤销会话规则。新增 `TestAccountAndManagementBodiesReachGeneratedRuntimeUnchanged`，在 Gateway/User 两种 Scope 验证新旧改密、头像、踢人请求经过真实生成解析器后原字节到达 runtime；非 JSON 拒绝响应也不再显示解析器异常或原始响应正文。
 
+### 四项闭环验收结论（2026-11-17）
+
+功能候选 `c2bc8ecfb33075c1676303ee329bf9125d52b54a` 的 [GitHub CI](https://github.com/jiawei-wang-dev/relayim-go/actions/runs/43920404273) 四项全部通过：Go（全量/vet/race、22 项 Node）、Chromium、真实 MySQL、完整 Compose 集成。
+
+集成日志包含 12 组真实浏览器 PASS：好友申请和跨节点回执、通知导航/已读与会话偏好刷新恢复、资料卡/拉黑/解封、阅读锚点、延迟 SendAck、草稿/已读恢复、Offline 持久同步、群本人 Read Cursor 的边界、建群/邀请/退出、群主移出及普通成员权限、永久拒绝不重放/取消、实际验证码注册/登录及私有 MinIO 头像预览/改密重登录。之后原有协议、冻结模块兼容、Kafka/Redis/MySQL 故障恢复、Canal 追赶和服务重启回归均完成，最终输出 `full-system e2e passed`。
+
+本轮没有 MySQL migration，IndexedDB v5 无损增加 preferences store；没有修改红包业务或混入其他会话的未提交路由改动。以上为已验证候选 SHA 的证据，包含此记录的最终 main 提交仍单独检查其 CI，不把候选绿色冒充为最终版本绿色。
+
 
 ## 五项正确性修复与浏览器使用闭环
 
