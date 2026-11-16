@@ -96,3 +96,27 @@ func TestBusinessMetricWrappers(t *testing.T) {
 		}
 	}
 }
+
+func TestIdentityMetricsReportReservationAndCleanup(t *testing.T) {
+	registry := prometheus.NewRegistry()
+	metrics, err := New("user-rpc", registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metrics.ObserveIdentityReservation(true, time.Millisecond)
+	metrics.ObserveIdentityReservation(false, 2*time.Millisecond)
+	metrics.ObserveIdentityInventory(2, 1024, 60)
+	metrics.IdentityCleanup(3, true)
+	if got := testutil.ToFloat64(metrics.identityInventory.WithLabelValues("rows")); got != 2 {
+		t.Fatalf("rows=%v", got)
+	}
+	if got := testutil.ToFloat64(metrics.identityInventory.WithLabelValues("payload_bytes")); got != 1024 {
+		t.Fatalf("bytes=%v", got)
+	}
+	if got := testutil.ToFloat64(metrics.identityCleanup.WithLabelValues("removed")); got != 3 {
+		t.Fatalf("removed=%v", got)
+	}
+	if got := testutil.ToFloat64(metrics.identityCleanup.WithLabelValues("failed")); got != 1 {
+		t.Fatalf("failures=%v", got)
+	}
+}

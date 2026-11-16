@@ -367,7 +367,8 @@ make observability-smoke
 | [Authentication](docs/AUTHENTICATION.md) | Token、Session、可信身份与登录限制 |
 | [API compatibility](docs/API_COMPATIBILITY.md) | HTTP 路由与 RPC 契约 |
 | [Event contracts](docs/EVENT_CONTRACTS.md) | Kafka Event、版本与 Consumer Group |
-| [Offline](docs/OFFLINE.md) | Pull/ACK、游标、冷热归并和通知 |
+| [Offline](docs/OFFLINE.md) | Pull/ACK、落库顺序、History 分页和通知 |
+| [面试改进笔记](docs/INTERVIEW_IMPROVEMENTS.md) | 故障场景、设计取舍、迁移和验证记录 |
 | [RedPacket](docs/REDPACKET.md) | Outbox、领取、结算、重放与退款 |
 | [Observability](docs/OBSERVABILITY.md) | 指标、Target、Dashboard 和 PromQL |
 | [Operations](docs/OPERATIONS.md) | 启停、健康检查与恢复流程 |
@@ -377,4 +378,4 @@ make observability-smoke
 
 ## 设计边界
 
-RelayIM-Go 当前定位为本地可复现、学习和面试演示系统；基础设施采用单实例，Realtime 使用双节点。项目不声称生产级高可用、Exactly Once 或容量性能结果，也不包含前端、音视频、Agent 和完整多设备语义。具体技术边界见 [Limitations](docs/LIMITATIONS.md) 与 [Known issues](docs/KNOWN_ISSUES.md)。
+RelayIM-Go 当前定位为本地可复现、学习和面试演示系统，基础设施采用单实例，Realtime 使用双节点。仓库附带轻量网页客户端，运行方式见 [Frontend](frontend/README.md)。当前边界及验证范围见 [Limitations](docs/LIMITATIONS.md) 与 [Known issues](docs/KNOWN_ISSUES.md)。

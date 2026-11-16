@@ -7,13 +7,14 @@ the server-owned message and publishes exactly one canonical event to
 `message-topic`, keyed by `sessionId`. A synchronous publish deadline is
 mandatory; Kafka failure returns a failed ACK.
 
-For `(senderId,clientMessageId)`, Redis stores a long-lived canonical proposal,
-a short publish-owner lease, and the accepted canonical event. Concurrent
-retries receive `DUPLICATE_IN_PROGRESS`; accepted retries receive the original
-message ID/time and `DUPLICATE`. Reusing the client ID for different intent is
-rejected. A crash after Kafka accepts but before the accepted marker can cause
-the same canonical event to be published again after lease expiry; database
-keys make this safe. Legacy clients get
+For `(senderId,clientMessageId)`, MySQL reserves the canonical event via an
+authenticated User RPC call before the first publish. Redis holds a short
+publish-owner lease and caches accepted events. A retry after cache loss can
+recover the original ID from either the stored message or the reservation.
+A reservation still requires a successful Kafka publish. The stored message
+already proves the earlier acceptance. Reusing the client ID for different
+intent is rejected. An ambiguous publish can replay the same canonical event
+and ID. Legacy clients get
 `legacy:<connectionId>:<sequence>`, which cannot deduplicate reconnect retries.
 
 MySQL independently enforces primary `message_id` and unique
@@ -27,9 +28,9 @@ business effects; it does not claim Kafka Exactly Once.
 | `relayim-message-store-v1` | Offline owns this group: validate and idempotently insert MySQL `message`; persist delivery receipts/read cursors after validation; record permanent poison/conflict metadata in `dead_letter_event` |
 | `relayim-message-route-v1` | Resolve online chat-message targets and append per-node Redis Stream entries; ACK request events are deliberately not fanned out |
 
-The groups each receive the same event. A transient MySQL, RPC, Redis, or Kafka
-error is returned and retried before offset commit. Permanent malformed events
-are committed only after their redacted dead-letter record succeeds.
+The groups each receive the same event. Required persistence and routing
+operations retry before offset commit. Permanent malformed events are
+committed only after their redacted dead-letter record succeeds.
 
 `sessionId` preserves partition order only within the current partition set.
 There is no global ordering between sessions or target users. Do not change the
@@ -98,8 +99,10 @@ to the existing `message-topic` with the same decimal `sessionId` key. This
 keeps the accepted message ahead of its later receipt event in that Kafka
 partition. The Store Group validates the stored message and membership before
 changing MySQL. Permanent invalid/nonexistent/mismatched/forbidden ACKs are
-recorded in the existing safe DLQ; transient storage/routing failures remain
-uncommitted and retry.
+recorded in the existing safe DLQ. Transient persistence failures retry.
+The subsequent online notifications and result frames are best-effort, with a
+bounded attempt per target. A Redis error logs a warning and lets the Store
+Consumer continue.
 
 DeliverAck is single-chat only. `message_delivery_receipt` has primary key
 `(message_id,receiver_user_id)`, preserves the first `delivered_at`, and makes
@@ -116,9 +119,12 @@ notifies the other member with the persisted current cursor. Group ReadAck only
 updates the reader's cursor: it does not fan out, count readers, or cache member
 lists.
 
-`last_ack_message_id` remains the Offline synchronization cursor and is not
-read or written by ReadAck. Therefore `offlineAck=M120` and `readCursor=M100`
-is valid and means M101–M120 are synchronized but unread.
+Read notifications include `messageCreatedTime` with the cursor's message ID.
+The client can apply the composite cursor even when the exact target row is
+outside the currently loaded page.
+
+Offline synchronization stores a separate durable sequence and its associated
+`last_ack_message_id`. ReadAck advances the existing History position.
 
 Current scope is one user/one current connection, single-chat DeliverAck, and
 single/group ReadAck with per-user cursors. It excludes multi-device ACK merge,
@@ -133,12 +139,17 @@ notifications while the other party is online. If the sender is offline or
 misses that transient notification, reopening single-chat History reconstructs
 the final state from MySQL: one batched `message_delivery_receipt` query for the
 page and one peer `user_session` read-cursor query. Enrichment happens after
-Redis hot rows and MySQL rows are merged, so Redis never becomes ACK truth.
+MySQL has selected the page and the cache/database have supplied its bodies.
 
 This recovery is limited to the sender's own single-chat messages and exposes
 `delivered`, optional receipt-backed `deliveredAt`, and `read`. It is not a
 sync-key, Inbox, login-wide ACK replay, multi-device protocol, or group read
 aggregation mechanism.
+
+Browser clients can negotiate `relayim.string-ids.v1` on the WebSocket to
+receive decimal string IDs. This applies to chat deliveries, SendAck and
+receipt frames. Send, DeliverAck and ReadAck inputs accept decimal strings or
+exact JSON integers. Kafka and Redis Stream event schemas retain integer IDs.
 
 ## Lifecycle and observability
 

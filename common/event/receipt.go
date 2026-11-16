@@ -156,11 +156,12 @@ type DeliveryAckNotification struct {
 }
 
 type ReadAckNotification struct {
-	Type         string    `json:"type"`
-	SessionID    int64     `json:"sessionId"`
-	MessageID    int64     `json:"messageId"`
-	ReaderUserID int64     `json:"readerUserId"`
-	ReadAt       time.Time `json:"readAt"`
+	Type               string     `json:"type"`
+	SessionID          int64      `json:"sessionId"`
+	MessageID          int64      `json:"messageId"`
+	ReaderUserID       int64      `json:"readerUserId"`
+	ReadAt             time.Time  `json:"readAt"`
+	MessageCreatedTime *time.Time `json:"messageCreatedTime,omitempty"`
 }
 
 type AckResultNotification struct {
@@ -178,11 +179,19 @@ func EncodeDeliveryAckNotification(messageID, sessionID int64, deliveredAt time.
 	return json.Marshal(DeliveryAckNotification{Type: "delivery_ack", MessageID: messageID, SessionID: sessionID, DeliveredAt: deliveredAt.UTC()})
 }
 
-func EncodeReadAckNotification(sessionID, messageID, readerUserID int64, readAt time.Time) ([]byte, error) {
+func EncodeReadAckNotification(sessionID, messageID, readerUserID int64, readAt time.Time, position ...time.Time) ([]byte, error) {
 	if sessionID <= 0 || messageID <= 0 || readerUserID <= 0 || readAt.IsZero() {
 		return nil, errors.New("invalid read ACK notification")
 	}
-	return json.Marshal(ReadAckNotification{Type: "read_ack", SessionID: sessionID, MessageID: messageID, ReaderUserID: readerUserID, ReadAt: readAt.UTC()})
+	value := ReadAckNotification{Type: "read_ack", SessionID: sessionID, MessageID: messageID, ReaderUserID: readerUserID, ReadAt: readAt.UTC()}
+	if len(position) > 0 {
+		if position[0].IsZero() {
+			return nil, errors.New("invalid read ACK position")
+		}
+		created := position[0].UTC().Truncate(time.Millisecond)
+		value.MessageCreatedTime = &created
+	}
+	return json.Marshal(value)
 }
 
 func EncodeAckResultNotification(ackType string, success bool, code string, sessionID, messageID int64) ([]byte, error) {

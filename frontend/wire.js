@@ -1,0 +1,9 @@
+// Read integer IDs losslessly, including servers that still emit JSON numbers.
+export function parseWire(json) {
+  return JSON.parse(json.replace(/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g, (token) =>
+    /^-?\d{16,}$/.test(token) ? '"' + token + '"' : token));
+}
+
+export function wireBody(data) {
+  return JSON.stringify(data).replace(/("(?:sessionId|receiverId|messageId|beforeMessageId|lastAckMessageId|userId)"\s*:\s*)"(\d+)"/g, '$1$2');
+}

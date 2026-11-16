@@ -1,0 +1,30 @@
+# RelayIM Web
+
+在仓库根目录运行 `node frontend/server.mjs`，打开 http://localhost:3000。使用 Node.js 22 或更新版本，无需安装依赖。默认是演示模式，可直接搜索、切换会话并发送演示消息。页面刷新会清空本次演示中的修改。
+
+本地后端启动后，点击「连接账号」，使用已有 RelayIM 账号登录。界面从网关加载好友、群聊及离线摘要，经 WebSocket 收发文本和回执。历史消息通过复合游标分页。消息及本地同步位置先提交 IndexedDB 事务，再发送 Offline ACK。刷新后重新登录同一账号，打开会话会先恢复本地消息。浏览器清除站点数据会清除本地记录，可以通过 History 重新获取。
+
+| 环境变量 | 默认值 |
+| --- | --- |
+| `RELAYIM_FRONTEND_PORT` | `3000` |
+| `RELAYIM_FRONTEND_GATEWAY` | `http://127.0.0.1:8080` |
+| `RELAYIM_FRONTEND_REALTIME` | `ws://127.0.0.1:8083/ws/chat` |
+| `RELAYIM_FRONTEND_WS_ORIGIN` | `http://localhost:<前端端口>` |
+
+开发代理只监听本机。WebSocket 上游固定由环境变量指定，浏览器的握手凭据会转成上游的 Authorization Bearer 请求头。Realtime 的 Origin 白名单需要包含上表中的 Origin。登录态保存在页面内存中，刷新后需要重新登录。
+
+演示消息流程：进入任意会话，展开「消息流程演示」。先发一条文字或表情，消息显示「已送达」，再点「模拟对方已读」触发阅读回执。要演示离线拉补，请留在产品协作组，依次点「模拟离线」「模拟对方发消息」「恢复连接并拉补」，然后打开陈知夏的会话。未读数会在打开时清零，补回的消息带有「离线补回」标记。
+
+真实接口中，离线拉补确认推进同步游标。页面有焦点时，根据可见消息提交阅读位置，对端 ReadAck 累计更新该位置之前自己发送的消息。群聊维护本人的阅读位置。演示使用页面内数据。表情包使用 Unicode 表情作为文本发送，由前端渲染成大图标。
+
+在仓库根目录运行 `node --test frontend/*.test.js`，验证复合排序、累计已读、可见消息选择、持久化失败以及 ACK 响应丢失后的幂等恢复。
+
+浏览器检查使用 Playwright 1.56.1。安装到临时目录后运行
+
+```sh
+npm install --prefix /tmp/relayim-browser playwright@1.56.1 --no-audit --no-fund
+/tmp/relayim-browser/node_modules/.bin/playwright install chromium
+RELAYIM_PLAYWRIGHT_MODULE=/tmp/relayim-browser/node_modules/playwright/index.mjs node scripts/browser-smoke.mjs
+```
+
+该检查使用实际 Chromium 和 IndexedDB，覆盖刷新恢复、账号隔离及事务失败。页面交互使用固定 API 与 WebSocket 帧，真实后端链路由 Compose E2E 验证。

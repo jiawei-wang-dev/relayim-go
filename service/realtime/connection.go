@@ -10,6 +10,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
+	"github.com/jiawei-wang-dev/relayim-go/common/wireid"
 )
 
 var (
@@ -41,6 +42,7 @@ type ConnectionOptions struct {
 	WriteWait, PongWait, PingPeriod, LeaseTTL, LeaseRenew time.Duration
 	MaxMessageBytes                                       int64
 	Metrics                                               *relaymetrics.Metrics
+	StringIDs                                             bool
 }
 
 type Connection struct {
@@ -60,6 +62,7 @@ type Connection struct {
 	lastActivity                                          atomic.Int64
 	disconnectReason                                      atomic.Value
 	metrics                                               *relaymetrics.Metrics
+	stringIDs                                             bool
 }
 
 func NewConnection(parent context.Context, options ConnectionOptions) (*Connection, error) {
@@ -70,6 +73,7 @@ func NewConnection(parent context.Context, options ConnectionOptions) (*Connecti
 	now := time.Now().UTC()
 	connection := &Connection{userID: options.UserID, sessionID: options.SessionID, connectionID: options.ConnectionID, nodeID: options.NodeID, socket: options.Socket, routes: options.Routes, handler: options.Handler, send: make(chan []byte, options.SendQueueSize), ctx: ctx, cancel: cancel, writeWait: options.WriteWait, pongWait: options.PongWait, pingPeriod: options.PingPeriod, leaseTTL: options.LeaseTTL, leaseRenew: options.LeaseRenew, maxMessageBytes: options.MaxMessageBytes, createdAt: now, metrics: options.Metrics}
 	connection.lastActivity.Store(now.UnixMilli())
+	connection.stringIDs = options.StringIDs
 	connection.disconnectReason.Store("client_close")
 	return connection, nil
 }
@@ -83,7 +87,16 @@ func (c *Connection) Enqueue(payload []byte) error {
 	if len(payload) == 0 {
 		return errors.New("realtime payload is empty")
 	}
-	copyPayload := append([]byte(nil), payload...)
+	var copyPayload []byte
+	if c.stringIDs {
+		var err error
+		copyPayload, err = wireid.StringIDs(payload)
+		if err != nil {
+			return err
+		}
+	} else {
+		copyPayload = append([]byte(nil), payload...)
+	}
 	select {
 	case <-c.ctx.Done():
 		return ErrConnectionClosed

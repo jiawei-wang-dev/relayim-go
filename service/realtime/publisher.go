@@ -9,8 +9,12 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/jiawei-wang-dev/relayim-go/common/auth"
 	"github.com/jiawei-wang-dev/relayim-go/common/event"
+	"github.com/jiawei-wang-dev/relayim-go/service/user/rpc/pb"
 	redis "github.com/redis/go-redis/v9"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 var (
@@ -20,6 +24,34 @@ var (
 
 type CanonicalPusher interface {
 	KPushBytes(context.Context, string, string, []byte) error
+}
+
+type MessageIdentityStore interface {
+	Reserve(context.Context, []byte) ([]byte, bool, error)
+}
+
+type RPCMessageIdentityStore struct {
+	Client pb.UserRpcClient
+	Signer *auth.IdentitySigner
+}
+
+func (s RPCMessageIdentityStore) Reserve(ctx context.Context, proposal []byte) ([]byte, bool, error) {
+	identity, err := auth.GetIdentity(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	ctx, err = s.Signer.SignRPC(ctx, pb.UserRpc_ReserveMessageIdentity_FullMethodName, proposal, identity)
+	if err != nil {
+		return nil, false, err
+	}
+	result, err := s.Client.ReserveMessageIdentity(ctx, &pb.ReserveMessageIdentityReq{ProposedEvent: proposal})
+	if status.Code(err) == codes.AlreadyExists {
+		return nil, false, ErrClientIDConflict
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return result.CanonicalEvent, result.Stored, nil
 }
 
 type KafkaMessagePublisher struct {
@@ -32,22 +64,23 @@ type KafkaMessagePublisher struct {
 	lockTTL     time.Duration
 	now         func() time.Time
 	ownerPrefix string
+	identities  MessageIdentityStore
 }
 
 var unlockPublishScript = redis.NewScript(`
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
 return redis.call('DEL', KEYS[1])`)
 
-func NewKafkaMessagePublisher(client redis.UniversalClient, pusher CanonicalPusher, ids MessageIDGenerator, namespace, ownerPrefix string, timeout, dedupeTTL, lockTTL time.Duration) (*KafkaMessagePublisher, error) {
-	if client == nil || pusher == nil || ids == nil || namespace == "" || ownerPrefix == "" || timeout <= 0 || dedupeTTL <= lockTTL || lockTTL <= timeout {
+func NewKafkaMessagePublisher(client redis.UniversalClient, pusher CanonicalPusher, ids MessageIDGenerator, namespace, ownerPrefix string, timeout, dedupeTTL, lockTTL time.Duration, identities MessageIdentityStore) (*KafkaMessagePublisher, error) {
+	if client == nil || pusher == nil || ids == nil || identities == nil || namespace == "" || ownerPrefix == "" || timeout <= 0 || dedupeTTL <= lockTTL || lockTTL <= timeout {
 		return nil, errors.New("invalid canonical message publisher dependencies")
 	}
-	return &KafkaMessagePublisher{redis: client, pusher: pusher, ids: ids, namespace: namespace, timeout: timeout, dedupeTTL: dedupeTTL, lockTTL: lockTTL, now: time.Now, ownerPrefix: ownerPrefix}, nil
+	return &KafkaMessagePublisher{redis: client, pusher: pusher, ids: ids, namespace: namespace, timeout: timeout, dedupeTTL: dedupeTTL, lockTTL: lockTTL, now: time.Now, ownerPrefix: ownerPrefix, identities: identities}, nil
 }
 
 func (p *KafkaMessagePublisher) Publish(ctx context.Context, proposed CanonicalMessage) (CanonicalMessage, bool, error) {
 	base := p.baseKey(proposed.SenderID, proposed.ClientMessageID)
-	proposalKey, acceptedKey, lockKey := base+":proposal", base+":accepted", base+":lock"
+	acceptedKey, lockKey := base+":accepted", base+":lock"
 	if accepted, found, err := p.loadAccepted(ctx, acceptedKey, proposed); err != nil {
 		return CanonicalMessage{}, false, err
 	} else if found {
@@ -59,35 +92,38 @@ func (p *KafkaMessagePublisher) Publish(ctx context.Context, proposed CanonicalM
 	if err != nil {
 		return CanonicalMessage{}, false, err
 	}
-	if _, err = p.redis.SetNX(ctx, proposalKey, candidateBytes, p.dedupeTTL).Result(); err != nil {
-		return CanonicalMessage{}, false, fmt.Errorf("reserve canonical message proposal: %w", err)
-	}
-	proposalBytes, err := p.redis.Get(ctx, proposalKey).Bytes()
-	if err != nil {
-		return CanonicalMessage{}, false, fmt.Errorf("load canonical message proposal: %w", err)
-	}
-	canonicalEvent, err := event.DecodeMessage(proposalBytes)
-	if err != nil {
-		return CanonicalMessage{}, false, fmt.Errorf("load canonical message proposal: %w", err)
-	}
-	if !sameMessageIntent(canonicalEvent.Payload, proposed) {
-		return CanonicalMessage{}, false, ErrClientIDConflict
-	}
 	owner := p.ownerPrefix + "-" + strconv.FormatInt(p.ids.NextID(), 10)
 	locked, err := p.redis.SetNX(ctx, lockKey, owner, p.lockTTL).Result()
 	if err != nil {
 		return CanonicalMessage{}, false, fmt.Errorf("acquire canonical publish lease: %w", err)
 	}
 	if !locked {
-		return canonicalEvent.Payload, true, ErrPublishInProgress
+		return CanonicalMessage{}, true, ErrPublishInProgress
 	}
 	defer func() {
-		_ = unlockPublishScript.Run(context.WithoutCancel(ctx), p.redis, []string{lockKey}, owner).Err()
+		unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), p.timeout)
+		defer cancel()
+		_ = unlockPublishScript.Run(unlockCtx, p.redis, []string{lockKey}, owner).Err()
 	}()
 	if accepted, found, checkErr := p.loadAccepted(ctx, acceptedKey, proposed); checkErr != nil {
 		return CanonicalMessage{}, false, checkErr
 	} else if found {
 		return accepted, true, nil
+	}
+	proposalBytes, stored, err := p.identities.Reserve(ctx, candidateBytes)
+	if err != nil {
+		return CanonicalMessage{}, false, fmt.Errorf("reserve durable message identity: %w", err)
+	}
+	canonicalEvent, err := event.DecodeMessage(proposalBytes)
+	if err != nil {
+		return CanonicalMessage{}, false, fmt.Errorf("decode durable message identity: %w", err)
+	}
+	if !sameMessageIntent(canonicalEvent.Payload, proposed) {
+		return CanonicalMessage{}, false, ErrClientIDConflict
+	}
+	if stored {
+		_ = p.redis.Set(ctx, acceptedKey, proposalBytes, p.dedupeTTL).Err()
+		return canonicalEvent.Payload, true, nil
 	}
 	publishCtx, cancel := context.WithTimeout(ctx, p.timeout)
 	err = p.pusher.KPushBytes(publishCtx, event.MessageTopic, canonicalEvent.KafkaKey(), proposalBytes)
@@ -95,9 +131,7 @@ func (p *KafkaMessagePublisher) Publish(ctx context.Context, proposed CanonicalM
 	if err != nil {
 		return CanonicalMessage{}, false, fmt.Errorf("%w: publish canonical message: %w", ErrPublisherUnavailable, err)
 	}
-	if err = p.redis.Set(ctx, acceptedKey, proposalBytes, p.dedupeTTL).Err(); err != nil {
-		return CanonicalMessage{}, false, fmt.Errorf("record canonical message acceptance: %w", err)
-	}
+	_ = p.redis.Set(ctx, acceptedKey, proposalBytes, p.dedupeTTL).Err()
 	return canonicalEvent.Payload, false, nil
 }
 

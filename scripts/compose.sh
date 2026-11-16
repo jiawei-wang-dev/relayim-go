@@ -27,7 +27,7 @@ case "$action" in
     ;;
   up)
     "$0" bootstrap "$env_file" "$project"
-    for service in migration relayim-user-rpc relayim-user-api relayim-offline relayim-redpacket relayim-message-worker relayim-realtime-a relayim-gateway; do
+    for service in minio minio-init migration relayim-user-rpc relayim-user-api relayim-offline relayim-redpacket relayim-message-worker relayim-realtime-a relayim-gateway; do
       "${compose[@]}" build "$service"
     done
     "${compose[@]}" up -d --no-build --wait

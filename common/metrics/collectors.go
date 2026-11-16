@@ -29,7 +29,9 @@ func RunSQLStateCollector(ctx context.Context, metric *Metrics, db SQLQueryer, i
 			Status    string `db:"status"`
 			Count     int64  `db:"count"`
 		}
-		query := `SELECT event_type,CASE WHEN status=2 THEN 'terminal_failed' WHEN status=0 AND locked_by IS NOT NULL AND locked_until>UTC_TIMESTAMP(3) THEN 'processing' ELSE 'pending' END status,COUNT(*) count FROM outbox_event WHERE status IN (0,2) GROUP BY event_type,status,locked_by IS NOT NULL AND locked_until>UTC_TIMESTAMP(3)`
+		// Group the derived label, not the raw status column: the latter is
+		// ambiguous and fails MySQL ONLY_FULL_GROUP_BY when leases are present.
+		query := `SELECT event_type,state_label AS status,COUNT(*) count FROM (SELECT event_type,CASE WHEN status=2 THEN 'terminal_failed' WHEN status=0 AND locked_by IS NOT NULL AND locked_until>UTC_TIMESTAMP(3) THEN 'processing' ELSE 'pending' END AS state_label FROM outbox_event WHERE status IN (0,2)) AS states GROUP BY event_type,state_label`
 		if err := db.QueryRowsCtx(poll, &outbox, query); err != nil {
 			return fmt.Errorf("collect outbox state: %w", err)
 		}

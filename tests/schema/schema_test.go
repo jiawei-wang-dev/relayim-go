@@ -18,8 +18,13 @@ func TestDomainMigrationDefinesRequiredTablesAndIndexes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(migrations) != 7 || migrations[0].Version != 1 || migrations[1].Version != 2 || migrations[2].Version != 3 || migrations[3].Version != 4 || migrations[4].Version != 5 || migrations[5].Version != 6 || migrations[6].Version != 7 {
+	if len(migrations) != 9 {
 		t.Fatalf("migration order mismatch: %#v", migrations)
+	}
+	for i, migration := range migrations {
+		if migration.Version != int64(i+1) {
+			t.Fatalf("unexpected migration version %d at index %d", migration.Version, i)
+		}
 	}
 	schema := migrations[1].SQL
 	expectedTables := []string{
@@ -72,6 +77,9 @@ func TestDomainMigrationDefinesRequiredTablesAndIndexes(t *testing.T) {
 	receiptSchema := migrations[6].SQL
 	for _, required := range []string{"receiver_id BIGINT", "last_read_message_id BIGINT", "last_read_message_created_time DATETIME(3)", "last_read_time DATETIME(3)", "CREATE TABLE IF NOT EXISTS message_delivery_receipt", "PRIMARY KEY (message_id, receiver_user_id)", "idx_user_session_read"} {
 		assertContains(t, receiptSchema, required)
+	}
+	for _, required := range []string{"offline_sequence BIGINT NOT NULL AUTO_INCREMENT", "idx_message_session_offline", "message_session_write_lock", "last_ack_offline_sequence", "message_publish_identity"} {
+		assertContains(t, migrations[7].SQL, required)
 	}
 }
 

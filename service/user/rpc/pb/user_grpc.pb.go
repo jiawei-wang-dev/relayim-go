@@ -19,12 +19,13 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	UserRpc_GetGroupMemberIds_FullMethodName     = "/user.UserRpc/GetGroupMemberIds"
-	UserRpc_GetUserInfo_FullMethodName           = "/user.UserRpc/GetUserInfo"
-	UserRpc_BatchGetUserInfos_FullMethodName     = "/user.UserRpc/BatchGetUserInfos"
-	UserRpc_GetUserSessionRole_FullMethodName    = "/user.UserRpc/GetUserSessionRole"
-	UserRpc_ValidateSingleMessage_FullMethodName = "/user.UserRpc/ValidateSingleMessage"
-	UserRpc_ValidateGroupMessage_FullMethodName  = "/user.UserRpc/ValidateGroupMessage"
+	UserRpc_GetGroupMemberIds_FullMethodName      = "/user.UserRpc/GetGroupMemberIds"
+	UserRpc_GetUserInfo_FullMethodName            = "/user.UserRpc/GetUserInfo"
+	UserRpc_BatchGetUserInfos_FullMethodName      = "/user.UserRpc/BatchGetUserInfos"
+	UserRpc_GetUserSessionRole_FullMethodName     = "/user.UserRpc/GetUserSessionRole"
+	UserRpc_ValidateSingleMessage_FullMethodName  = "/user.UserRpc/ValidateSingleMessage"
+	UserRpc_ValidateGroupMessage_FullMethodName   = "/user.UserRpc/ValidateGroupMessage"
+	UserRpc_ReserveMessageIdentity_FullMethodName = "/user.UserRpc/ReserveMessageIdentity"
 )
 
 // UserRpcClient is the client API for UserRpc service.
@@ -37,6 +38,7 @@ type UserRpcClient interface {
 	GetUserSessionRole(ctx context.Context, in *UserSessionRoleReq, opts ...grpc.CallOption) (*UserSessionRoleResp, error)
 	ValidateSingleMessage(ctx context.Context, in *ValidateSingleMessageReq, opts ...grpc.CallOption) (*MessageValidateResp, error)
 	ValidateGroupMessage(ctx context.Context, in *ValidateGroupMessageReq, opts ...grpc.CallOption) (*MessageValidateResp, error)
+	ReserveMessageIdentity(ctx context.Context, in *ReserveMessageIdentityReq, opts ...grpc.CallOption) (*ReserveMessageIdentityResp, error)
 }
 
 type userRpcClient struct {
@@ -107,6 +109,16 @@ func (c *userRpcClient) ValidateGroupMessage(ctx context.Context, in *ValidateGr
 	return out, nil
 }
 
+func (c *userRpcClient) ReserveMessageIdentity(ctx context.Context, in *ReserveMessageIdentityReq, opts ...grpc.CallOption) (*ReserveMessageIdentityResp, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReserveMessageIdentityResp)
+	err := c.cc.Invoke(ctx, UserRpc_ReserveMessageIdentity_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // UserRpcServer is the server API for UserRpc service.
 // All implementations must embed UnimplementedUserRpcServer
 // for forward compatibility.
@@ -117,6 +129,7 @@ type UserRpcServer interface {
 	GetUserSessionRole(context.Context, *UserSessionRoleReq) (*UserSessionRoleResp, error)
 	ValidateSingleMessage(context.Context, *ValidateSingleMessageReq) (*MessageValidateResp, error)
 	ValidateGroupMessage(context.Context, *ValidateGroupMessageReq) (*MessageValidateResp, error)
+	ReserveMessageIdentity(context.Context, *ReserveMessageIdentityReq) (*ReserveMessageIdentityResp, error)
 	mustEmbedUnimplementedUserRpcServer()
 }
 
@@ -144,6 +157,9 @@ func (UnimplementedUserRpcServer) ValidateSingleMessage(context.Context, *Valida
 }
 func (UnimplementedUserRpcServer) ValidateGroupMessage(context.Context, *ValidateGroupMessageReq) (*MessageValidateResp, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ValidateGroupMessage not implemented")
+}
+func (UnimplementedUserRpcServer) ReserveMessageIdentity(context.Context, *ReserveMessageIdentityReq) (*ReserveMessageIdentityResp, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ReserveMessageIdentity not implemented")
 }
 func (UnimplementedUserRpcServer) mustEmbedUnimplementedUserRpcServer() {}
 func (UnimplementedUserRpcServer) testEmbeddedByValue()                 {}
@@ -274,6 +290,24 @@ func _UserRpc_ValidateGroupMessage_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _UserRpc_ReserveMessageIdentity_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReserveMessageIdentityReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(UserRpcServer).ReserveMessageIdentity(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: UserRpc_ReserveMessageIdentity_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(UserRpcServer).ReserveMessageIdentity(ctx, req.(*ReserveMessageIdentityReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // UserRpc_ServiceDesc is the grpc.ServiceDesc for UserRpc service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -304,6 +338,10 @@ var UserRpc_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ValidateGroupMessage",
 			Handler:    _UserRpc_ValidateGroupMessage_Handler,
+		},
+		{
+			MethodName: "ReserveMessageIdentity",
+			Handler:    _UserRpc_ReserveMessageIdentity_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

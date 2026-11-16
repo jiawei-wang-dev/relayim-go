@@ -28,12 +28,16 @@ func TestSQLMessageStoreInsertsAndTreatsSameIdentityAsIdempotent(t *testing.T) {
 	defer db.Close()
 	store, _ := NewSQLMessageStore(sqlx.NewSqlConnFromDB(db))
 	payload := testPayload()
+	expectSessionWriteLock(mock, payload.SessionID)
 	mock.ExpectExec("INSERT INTO message").WithArgs(payload.MessageID, payload.SenderID, sql.NullInt64{Int64: payload.ReceiverID, Valid: true}, payload.SessionID, sql.NullString{String: payload.ClientMessageID, Valid: true}, payload.MessageType, payload.Content, sql.NullInt64{}, payload.SessionType, payload.CreatedTime).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
 	inserted, err := store.InsertIdempotent(context.Background(), payload)
 	if err != nil || !inserted {
 		t.Fatalf("inserted=%v err=%v", inserted, err)
 	}
+	expectSessionWriteLock(mock, payload.SessionID)
 	mock.ExpectExec("INSERT INTO message").WillReturnError(&mysql.MySQLError{Number: 1062, Message: "duplicate"})
+	mock.ExpectRollback()
 	mock.ExpectQuery("SELECT message_id").WithArgs(payload.MessageID, payload.SenderID, payload.ClientMessageID, payload.MessageID).WillReturnRows(sqlmock.NewRows([]string{"message_id", "sender_id", "receiver_id", "session_id", "client_message_id", "type", "content", "reply_id", "session_type", "created_time"}).AddRow(payload.MessageID, payload.SenderID, payload.ReceiverID, payload.SessionID, payload.ClientMessageID, payload.MessageType, payload.Content, nil, payload.SessionType, payload.CreatedTime))
 	inserted, err = store.InsertIdempotent(context.Background(), payload)
 	if err != nil || inserted {
@@ -50,15 +54,24 @@ func TestSQLMessageStoreRetriesTransientErrorAndRejectsClientIdentityConflict(t 
 	store, _ := NewSQLMessageStore(sqlx.NewSqlConnFromDB(db))
 	payload := testPayload()
 	temporary := &mysql.MySQLError{Number: 1213, Message: "deadlock"}
+	expectSessionWriteLock(mock, payload.SessionID)
 	mock.ExpectExec("INSERT INTO message").WillReturnError(temporary)
+	mock.ExpectRollback()
 	if _, err := store.InsertIdempotent(context.Background(), payload); !errors.Is(err, temporary) {
 		t.Fatalf("temporary error was not returned: %v", err)
 	}
+	expectSessionWriteLock(mock, payload.SessionID)
 	mock.ExpectExec("INSERT INTO message").WillReturnError(&mysql.MySQLError{Number: 1062, Message: "duplicate client"})
+	mock.ExpectRollback()
 	mock.ExpectQuery("SELECT message_id").WillReturnRows(sqlmock.NewRows([]string{"message_id", "sender_id", "receiver_id", "session_id", "client_message_id", "type", "content", "reply_id", "session_type", "created_time"}).AddRow(int64(999), payload.SenderID, payload.ReceiverID, payload.SessionID, payload.ClientMessageID, payload.MessageType, payload.Content, nil, payload.SessionType, payload.CreatedTime))
 	if _, err := store.InsertIdempotent(context.Background(), payload); !errors.Is(err, ErrMessageIdentityConflict) {
 		t.Fatalf("identity conflict error: %v", err)
 	}
+}
+
+func expectSessionWriteLock(mock sqlmock.Sqlmock, sessionID int64) {
+	mock.ExpectBegin()
+	mock.ExpectExec("INSERT INTO message_session_write_lock").WithArgs(sessionID).WillReturnResult(sqlmock.NewResult(0, 1))
 }
 
 type fakeMessageStore struct {

@@ -1,0 +1,106 @@
+import http from 'node:http';
+import https from 'node:https';
+import { readFile } from 'node:fs/promises';
+
+const gateway = new URL(process.env.RELAYIM_FRONTEND_GATEWAY || 'http://127.0.0.1:8080');
+const realtime = new URL(process.env.RELAYIM_FRONTEND_REALTIME || 'ws://127.0.0.1:8083/ws/chat');
+const port = Number(process.env.RELAYIM_FRONTEND_PORT || 3000);
+const origin = `http://localhost:${port}`;
+const upstreamOrigin = process.env.RELAYIM_FRONTEND_WS_ORIGIN || origin;
+
+function request(target, options, onResponse) {
+  const secure = ['https:', 'wss:'].includes(target.protocol);
+  return (secure ? https : http).request({
+    hostname: target.hostname, port: target.port, path: target.pathname + target.search,
+    ...options,
+  }, onResponse);
+}
+
+const assets = {
+  '/': ['index.html', 'text/html'],
+  '/style.css': ['style.css', 'text/css'],
+  '/app.js': ['app.js', 'text/javascript'],
+  '/wire.js': ['wire.js', 'text/javascript'],
+  '/message-state.js': ['message-state.js', 'text/javascript'],
+  '/storage.js': ['storage.js', 'text/javascript'],
+};
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, origin);
+  if (url.pathname.startsWith('/api/')) {
+    const target = new URL(url.pathname + url.search, gateway);
+    const headers = { accept: 'application/json' };
+    for (const name of ['authorization', 'content-type', 'content-length']) {
+      if (req.headers[name]) headers[name] = req.headers[name];
+    }
+    const upstream = request(target, { method: req.method, headers, timeout: 15000 }, (reply) => {
+      res.writeHead(reply.statusCode, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      reply.pipe(res);
+    });
+    upstream.on('timeout', () => upstream.destroy());
+    upstream.on('error', () => {
+      if (res.headersSent) return res.destroy();
+      res.writeHead(502, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ message: '无法连接 RelayIM 网关' }));
+    });
+    res.on('close', () => upstream.destroy());
+    req.pipe(upstream);
+    return;
+  }
+
+  const asset = assets[url.pathname];
+  if (!asset || !['GET', 'HEAD'].includes(req.method)) {
+    res.writeHead(404).end();
+    return;
+  }
+  try {
+    const body = await readFile(new URL(asset[0], import.meta.url));
+    res.writeHead(200, { 'Content-Type': asset[1] + '; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(req.method === 'HEAD' ? undefined : body);
+  } catch {
+    res.writeHead(500).end();
+  }
+});
+
+server.on('upgrade', (req, socket, head) => {
+  const allowedOrigins = [origin, `http://127.0.0.1:${port}`];
+  const protocols = (req.headers['sec-websocket-protocol'] || '').split(',').map((value) => value.trim());
+  const token = protocols.find((value) => /^bearer\.[\w.-]+$/.test(value))?.slice(7);
+  const key = req.headers['sec-websocket-key'];
+  if (!key || req.headers['sec-websocket-version'] !== '13' || req.url !== '/live' || !allowedOrigins.includes(req.headers.origin) || !protocols.includes('relayim') || !token) {
+    socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+    return;
+  }
+
+  const fail = () => socket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
+  const upstream = request(realtime, {
+    method: 'GET', timeout: 10000,
+    headers: {
+      connection: 'Upgrade', upgrade: 'websocket', origin: upstreamOrigin,
+      'sec-websocket-key': key, 'sec-websocket-protocol': 'relayim.string-ids.v1',
+      'sec-websocket-version': '13', authorization: `Bearer ${token}`,
+    },
+  });
+  socket.on('error', () => upstream.destroy());
+  socket.on('close', () => upstream.destroy());
+  upstream.on('error', fail);
+  upstream.on('timeout', () => upstream.destroy());
+  upstream.on('response', (reply) => {
+    reply.resume();
+    fail();
+  });
+  upstream.on('upgrade', (reply, remote, remoteHead) => {
+    remote.setTimeout(0);
+    remote.on('error', () => socket.destroy());
+    socket.on('close', () => remote.destroy());
+    remote.on('close', () => socket.destroy());
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
+      + `Sec-WebSocket-Accept: ${reply.headers['sec-websocket-accept']}\r\nSec-WebSocket-Protocol: relayim\r\n\r\n`);
+    if (head.length) remote.write(head);
+    if (remoteHead.length) socket.write(remoteHead);
+    socket.pipe(remote).pipe(socket);
+  });
+  upstream.end();
+});
+
+server.listen(port, '127.0.0.1', () => console.log(`RelayIM frontend at ${origin}`));

@@ -28,3 +28,20 @@ restore service compatibility first, then introduce a new versioned migration.
 The runner splits ordinary DDL statements and executes them one at a time, so
 the DSN does not require `multiStatements=true`. Stored programs and custom SQL
 delimiter directives are outside this migration format.
+
+## Offline sequence and identity migrations
+
+Migrations 000008 and 000009 keep per-statement recovery records in
+`relayim_schema_migration_steps`. On restart, the runner verifies completed
+DDL through information_schema before recording a missing checkpoint. The
+Offline cursor reset and its checkpoint commit atomically.
+
+Stop old message writers and Offline API instances for migration 000008.
+Discard queued pre-upgrade Offline ACKs, deploy the updated services, and let
+clients deduplicate the one-time replay by message ID. Back up before applying
+the migration. The down scripts remove schema additions and cannot recover
+the old cursor values that were reset.
+
+The identity maintenance runner removes reservations backed by stored messages.
+Pending reservations preserve retry identity and are measured through the
+identity inventory metrics.

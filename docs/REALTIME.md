@@ -51,10 +51,16 @@ which lets User API return a usable endpoint without exposing credentials.
 ## Message publish and delivery
 
 The server assigns message ID/time and derives a missing `clientMessageId` as
-`legacy:<connectionId>:<sequence>`. New client IDs use the Redis proposal,
-publish-lease, and accepted-event state documented in `MESSAGING.md`; Kafka
-failure never produces success. The event is keyed by session and published
-once to `message-topic` for independent Store and Route groups.
+`legacy:<connectionId>:<sequence>`. Realtime reserves message identity via
+User RPC before publish, with a Redis lease and accepted-event cache. Kafka
+publish success or a previously stored message establishes acceptance. The
+canonical event is keyed by session on `message-topic` for independent Store
+and Route groups. Retries can replay the same event identity.
+
+Realtime and User RPC share `RELAYIM_INTERNAL_IDENTITY_SECRET` for message
+identity reservations. Browser connections can request the
+`relayim.string-ids.v1` subprotocol. With the existing opt-in query token
+mode, a native browser WebSocket can authenticate using `access_token`.
 
 Each node consumes `<namespace>:realtime:deliver:<nodeId>` with a unique
 consumer name. A Stream entry is delivered only when user and connection ID

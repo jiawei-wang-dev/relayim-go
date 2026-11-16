@@ -349,4 +349,4 @@ See [Dependency Decisions](docs/DEPENDENCY_DECISIONS.md) for version selection a
 
 ## Design boundaries
 
-RelayIM-Go targets local reproducibility, learning, and interview demonstration. Infrastructure dependencies are single instances, while Realtime runs as dual nodes. The project does not claim production high availability, Exactly Once delivery, or measured capacity, and it does not include a frontend, audio/video, Agent features, or complete multi-device semantics. See [Limitations](docs/LIMITATIONS.md) and [Known issues](docs/KNOWN_ISSUES.md) for the detailed technical boundaries.
+RelayIM-Go targets local reproducibility, learning, and interview demonstration. Infrastructure dependencies are single instances, while Realtime runs as dual nodes. A lightweight web client is included, with startup instructions in [Frontend](frontend/README.md). See [Limitations](docs/LIMITATIONS.md) and [Known issues](docs/KNOWN_ISSUES.md) for supported scope and validation boundaries.

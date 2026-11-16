@@ -142,9 +142,15 @@ CREATE TABLE IF NOT EXISTS relayim_schema_migrations (
 		if err != nil {
 			return fmt.Errorf("parse migration %06d_%s: %w", migration.Version, migration.Name, err)
 		}
-		for index, statement := range statements {
-			if _, err := conn.ExecContext(ctx, statement); err != nil {
-				return fmt.Errorf("apply migration %06d_%s statement %d: %w", migration.Version, migration.Name, index+1, err)
+		if (migration.Version == 8 && migration.Name == "offline_sequence") || (migration.Version == 9 && migration.Name == "identity_retention") {
+			if err := applyOfflineSequence(ctx, conn, migration, statements); err != nil {
+				return err
+			}
+		} else {
+			for index, statement := range statements {
+				if _, err := conn.ExecContext(ctx, statement); err != nil {
+					return fmt.Errorf("apply migration %06d_%s statement %d: %w", migration.Version, migration.Name, index+1, err)
+				}
 			}
 		}
 		if _, err := conn.ExecContext(ctx,

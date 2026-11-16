@@ -43,7 +43,7 @@ func (s *Service) Pull(ctx context.Context, userID, sessionID int64, limit int) 
 		}
 		return nil, 0, err
 	}
-	rows, err := s.repository.MessagesAfter(ctx, sessionID, ack, limit)
+	rows, err := s.repository.MessagesAfter(ctx, sessionID, ack.Sequence, limit)
 	if s.metrics != nil {
 		result := "success"
 		if err != nil {
@@ -51,7 +51,7 @@ func (s *Service) Pull(ctx context.Context, userID, sessionID int64, limit int) 
 		}
 		s.metrics.ObserveOfflinePull(result, len(rows), time.Since(started))
 	}
-	return rows, ack, err
+	return rows, ack.MessageID, err
 }
 
 func (s *Service) ACK(ctx context.Context, userID, sessionID, messageID int64) (int64, error) {
@@ -82,31 +82,41 @@ func (s *Service) History(ctx context.Context, userID, sessionID int64, before t
 }
 
 func (s *Service) historyRows(ctx context.Context, sessionID int64, before time.Time, beforeID int64, limit int) ([]generated.Message, error) {
-	hot, cacheErr := s.cache.Before(ctx, sessionID, before, beforeID, limit)
-	if cacheErr == nil && len(hot) >= limit {
-		sortMessages(hot)
-		return trim(hot, limit), nil
-	}
-	cold, err := s.repository.MessagesBefore(ctx, sessionID, before, beforeID, limit)
+	ids, err := s.repository.HistoryIDs(ctx, sessionID, before, beforeID, limit)
 	if err != nil {
 		return nil, err
 	}
-	if cacheErr != nil {
-		return trim(cold, limit), nil
+	if len(ids) == 0 {
+		return nil, nil
 	}
-	byID := make(map[int64]generated.Message, len(hot)+len(cold))
-	for _, row := range cold {
-		byID[row.MessageId] = row
+	byID, err := s.cache.ByID(ctx, sessionID, ids)
+	if err != nil || byID == nil {
+		byID = make(map[int64]generated.Message, len(ids))
 	}
-	for _, row := range hot {
-		byID[row.MessageId] = row
+	var missing []int64
+	for _, id := range ids {
+		if _, found := byID[id]; !found {
+			missing = append(missing, id)
+		}
 	}
-	rows := make([]generated.Message, 0, len(byID))
-	for _, row := range byID {
+	if len(missing) > 0 {
+		cold, err := s.repository.MessagesByID(ctx, sessionID, missing)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range cold {
+			byID[row.MessageId] = row
+		}
+	}
+	rows := make([]generated.Message, 0, len(ids))
+	for _, id := range ids {
+		row, found := byID[id]
+		if !found {
+			return nil, errors.New("history page changed during retrieval")
+		}
 		rows = append(rows, row)
 	}
-	sortMessages(rows)
-	return trim(rows, limit), nil
+	return rows, nil
 }
 
 func (s *Service) enrichHistory(ctx context.Context, userID, sessionID int64, session HistorySession, rows []generated.Message) ([]HistoryMessage, error) {
@@ -153,12 +163,6 @@ func (s *Service) enrichHistory(ctx context.Context, userID, sessionID int64, se
 }
 
 func boolPointer(value bool) *bool { return &value }
-func trim(rows []generated.Message, limit int) []generated.Message {
-	if len(rows) > limit {
-		return rows[:limit]
-	}
-	return rows
-}
 func (s *Service) Summaries(ctx context.Context, userID int64) ([]Summary, error) {
 	return s.repository.Summaries(ctx, userID, 100)
 }

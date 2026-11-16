@@ -42,24 +42,27 @@ type Metrics struct {
 	messageDelivery         *prometheus.CounterVec
 	messageDeliveryDuration *prometheus.HistogramVec
 
-	kafkaConsumer    *prometheus.CounterVec
-	streamPending    *prometheus.GaugeVec
-	streamClaim      *prometheus.CounterVec
-	offlinePull      *prometheus.CounterVec
-	offlinePullCount *prometheus.HistogramVec
-	offlineACK       *prometheus.CounterVec
-	offlineDuration  *prometheus.HistogramVec
-	outboxEvents     *prometheus.GaugeVec
-	outboxPublish    *prometheus.CounterVec
-	deadLetters      *prometheus.GaugeVec
-	deadLetterTotal  *prometheus.CounterVec
-	redpacketCreate  *prometheus.CounterVec
-	redpacketClaim   *prometheus.CounterVec
-	redpacketSettle  *prometheus.CounterVec
-	redpacketRefund  *prometheus.CounterVec
-	redpacketReplay  *prometheus.CounterVec
-	canalEvents      *prometheus.CounterVec
-	canalLastEvent   *prometheus.GaugeVec
+	kafkaConsumer     *prometheus.CounterVec
+	streamPending     *prometheus.GaugeVec
+	streamClaim       *prometheus.CounterVec
+	offlinePull       *prometheus.CounterVec
+	offlinePullCount  *prometheus.HistogramVec
+	offlineACK        *prometheus.CounterVec
+	offlineDuration   *prometheus.HistogramVec
+	outboxEvents      *prometheus.GaugeVec
+	outboxPublish     *prometheus.CounterVec
+	deadLetters       *prometheus.GaugeVec
+	deadLetterTotal   *prometheus.CounterVec
+	redpacketCreate   *prometheus.CounterVec
+	redpacketClaim    *prometheus.CounterVec
+	redpacketSettle   *prometheus.CounterVec
+	redpacketRefund   *prometheus.CounterVec
+	redpacketReplay   *prometheus.CounterVec
+	canalEvents       *prometheus.CounterVec
+	canalLastEvent    *prometheus.GaugeVec
+	identityDuration  *prometheus.HistogramVec
+	identityInventory *prometheus.GaugeVec
+	identityCleanup   *prometheus.CounterVec
 }
 
 func New(service string, registry *prometheus.Registry) (*Metrics, error) {
@@ -69,6 +72,15 @@ func New(service string, registry *prometheus.Registry) (*Metrics, error) {
 	m := &Metrics{service: service, gather: registry}
 	var err error
 	if err = registerRuntime(registry); err != nil {
+		return nil, err
+	}
+	if m.identityDuration, err = histogram(registry, "relayim_message_identity_duration_seconds", "Durable message identity reservation duration.", []string{"result"}); err != nil {
+		return nil, err
+	}
+	if m.identityInventory, err = gauge(registry, "relayim_message_identity_inventory", "Reservation rows, payload bytes and oldest age.", []string{"measure"}); err != nil {
+		return nil, err
+	}
+	if m.identityCleanup, err = counter(registry, "relayim_message_identity_cleanup_total", "Reservation cleanup rows and failures.", []string{"result"}); err != nil {
 		return nil, err
 	}
 	if m.httpRequests, err = counter(registry, "relayim_http_requests_total", "HTTP requests by bounded operation and result.", []string{"service", "operation", "result"}); err != nil {
@@ -171,6 +183,27 @@ func New(service string, registry *prometheus.Registry) (*Metrics, error) {
 		return nil, err
 	}
 	return m, nil
+}
+
+func (m *Metrics) ObserveIdentityReservation(success bool, elapsed time.Duration) {
+	result := "failed"
+	if success {
+		result = "success"
+	}
+	m.identityDuration.WithLabelValues(result).Observe(elapsed.Seconds())
+}
+
+func (m *Metrics) ObserveIdentityInventory(rows, bytes int64, oldestSeconds float64) {
+	m.identityInventory.WithLabelValues("rows").Set(float64(rows))
+	m.identityInventory.WithLabelValues("payload_bytes").Set(float64(bytes))
+	m.identityInventory.WithLabelValues("oldest_seconds").Set(oldestSeconds)
+}
+
+func (m *Metrics) IdentityCleanup(rows int64, failed bool) {
+	m.identityCleanup.WithLabelValues("removed").Add(float64(rows))
+	if failed {
+		m.identityCleanup.WithLabelValues("failed").Inc()
+	}
 }
 
 func NewRegistry(service string) (*Metrics, error) { return New(service, prometheus.NewRegistry()) }

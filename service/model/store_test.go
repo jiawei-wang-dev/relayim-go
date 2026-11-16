@@ -25,10 +25,10 @@ func TestAdvanceSessionACKUsesTransactionAndCannotReportRegression(t *testing.T)
 
 	mock.ExpectBegin()
 	mock.ExpectExec("UPDATE user_session").
-		WithArgs(int64(200), sqlmock.AnyArg(), int64(10), int64(20), int64(200)).
+		WithArgs(int64(200), sqlmock.AnyArg(), int64(10), int64(20)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("UPDATE user_session").
-		WithArgs(int64(100), sqlmock.AnyArg(), int64(10), int64(20), int64(100)).
+		WithArgs(int64(100), sqlmock.AnyArg(), int64(10), int64(20)).
 		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectCommit()
 

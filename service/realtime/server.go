@@ -10,6 +10,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
+	"github.com/jiawei-wang-dev/relayim-go/common/wireid"
 )
 
 type Server struct {
@@ -39,7 +40,7 @@ func NewServer(config Config, authenticator *Authenticator, manager *ChannelMana
 	if len(metric) > 0 {
 		server.metrics = metric[0]
 	}
-	server.upgrader = websocket.Upgrader{HandshakeTimeout: config.WriteWait, ReadBufferSize: 4096, WriteBufferSize: 4096, CheckOrigin: func(request *http.Request) bool { _, ok := origins[request.Header.Get("Origin")]; return ok }}
+	server.upgrader = websocket.Upgrader{HandshakeTimeout: config.WriteWait, ReadBufferSize: 4096, WriteBufferSize: 4096, Subprotocols: []string{wireid.WebSocketProtocol}, CheckOrigin: func(request *http.Request) bool { _, ok := origins[request.Header.Get("Origin")]; return ok }}
 	server.ready.Store(true)
 	return server, nil
 }
@@ -91,7 +92,7 @@ func (s *Server) serveWS(writer http.ResponseWriter, request *http.Request) {
 		}
 		return
 	}
-	connection, err := NewConnection(request.Context(), ConnectionOptions{UserID: identity.UserID, SessionID: identity.SessionID, ConnectionID: connectionID, NodeID: s.config.NodeID, Socket: socket, Routes: s.routes, Handler: s.handler, SendQueueSize: s.config.SendQueueSize, WriteWait: s.config.WriteWait, PongWait: s.config.PongWait, PingPeriod: s.config.PingPeriod, LeaseTTL: s.config.LeaseTTL, LeaseRenew: s.config.LeaseRenew, MaxMessageBytes: s.config.MaxMessageBytes, Metrics: s.metrics})
+	connection, err := NewConnection(request.Context(), ConnectionOptions{UserID: identity.UserID, SessionID: identity.SessionID, ConnectionID: connectionID, NodeID: s.config.NodeID, Socket: socket, Routes: s.routes, Handler: s.handler, SendQueueSize: s.config.SendQueueSize, WriteWait: s.config.WriteWait, PongWait: s.config.PongWait, PingPeriod: s.config.PingPeriod, LeaseTTL: s.config.LeaseTTL, LeaseRenew: s.config.LeaseRenew, MaxMessageBytes: s.config.MaxMessageBytes, Metrics: s.metrics, StringIDs: socket.Subprotocol() == wireid.WebSocketProtocol})
 	if err != nil {
 		if s.metrics != nil {
 			s.metrics.WebSocketConnect(s.config.NodeID, "failed")

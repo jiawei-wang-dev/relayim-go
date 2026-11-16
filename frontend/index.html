@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<title>RelayIM · 消息</title><link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="workspace">
+  <nav class="rail" aria-label="工作区">
+    <div class="mark" aria-label="RelayIM">R<span>.</span></div>
+    <button id="home" class="rail-button current" title="消息" aria-label="消息">▤</button>
+    <button id="reload" class="rail-button" title="刷新会话" aria-label="刷新会话">↻</button>
+    <button id="account" class="self" title="连接账号" aria-label="连接账号">林</button>
+  </nav>
+  <aside class="inbox" id="inbox">
+    <div class="inbox-head"><div class="wordmark">RelayIM</div><h1>消息</h1>
+      <label class="search"><span aria-hidden="true">⌕</span><input id="filter" type="search" placeholder="搜索会话" aria-label="搜索会话"></label>
+      <div class="tabs" aria-label="会话筛选"><button data-tab="all" aria-pressed="true">全部</button><button data-tab="unread" aria-pressed="false">未读</button><button data-tab="group" aria-pressed="false">群聊</button></div>
+    </div>
+    <div id="threads"></div>
+    <footer><span class="dot"></span><span id="connection">演示模式</span><button id="connect">连接账号 ↗</button></footer>
+  </aside>
+  <main class="chat">
+    <header class="chat-head">
+      <button id="back" aria-label="返回会话">‹</button>
+      <div id="chat-avatar" class="avatar"></div><div><h2 id="chat-title"></h2><p id="chat-subtitle"></p></div>
+    </header>
+    <details id="demo-tools">
+      <summary>消息流程演示</summary>
+      <div class="demo-actions">
+        <button id="demo-offline" type="button">模拟离线</button>
+        <button id="demo-incoming" type="button">模拟对方发消息</button>
+        <button id="demo-read" type="button">模拟对方已读</button>
+      </div>
+      <p id="demo-state" role="status"></p>
+    </details>
+    <section class="transcript" aria-label="聊天记录">
+      <button id="older" hidden>加载更早消息</button>
+      <div id="messages" role="log" aria-label="消息"></div>
+    </section>
+    <form class="composer" id="composer">
+      <div id="stickers" class="stickers" aria-label="表情包" hidden></div>
+      <div class="compose-box"><button id="sticker-toggle" type="button" aria-label="表情包" aria-controls="stickers" aria-expanded="false">☺</button><textarea id="draft" rows="1" maxlength="2000" aria-label="消息内容" placeholder="输入消息…" title="Enter 发送，Shift + Enter 换行"></textarea>
+      <button id="send" type="submit">发送</button></div>
+      <p id="notice" role="status"></p>
+    </form>
+  </main>
+</div>
+<dialog id="login">
+  <form id="credentials">
+    <div class="dialog-head"><h2>连接 RelayIM</h2><button id="close" type="button" aria-label="关闭">×</button></div>
+    <label>账号<input name="account" autocomplete="username" required></label>
+    <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
+    <p id="login-error" role="status"></p>
+    <button id="sign-in" type="submit">登录</button>
+    <button id="sign-out" type="button" hidden>退出账号并返回演示</button>
+  </form>
+</dialog>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

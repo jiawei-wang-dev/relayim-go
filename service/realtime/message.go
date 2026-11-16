@@ -12,8 +12,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jiawei-wang-dev/relayim-go/common/auth"
 	"github.com/jiawei-wang-dev/relayim-go/common/event"
 	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
+	"github.com/jiawei-wang-dev/relayim-go/common/wireid"
 	"github.com/jiawei-wang-dev/relayim-go/service/user/rpc/pb"
 )
 
@@ -42,13 +44,13 @@ func (UnavailablePublisher) Publish(context.Context, CanonicalMessage) (Canonica
 type CanonicalMessage = event.MessagePayload
 
 type inboundMessage struct {
-	ClientMessageID string `json:"clientMessageId"`
-	SenderID        int64  `json:"senderId"`
-	ReceiverID      int64  `json:"receiverId"`
-	SessionID       int64  `json:"sessionId"`
-	SessionType     int32  `json:"sessionType"`
-	Type            int32  `json:"type"`
-	Content         string `json:"content"`
+	ClientMessageID string    `json:"clientMessageId"`
+	SenderID        wireid.ID `json:"senderId"`
+	ReceiverID      wireid.ID `json:"receiverId"`
+	SessionID       wireid.ID `json:"sessionId"`
+	SessionType     int32     `json:"sessionType"`
+	Type            int32     `json:"type"`
+	Content         string    `json:"content"`
 }
 
 type MessageHandler struct {
@@ -113,17 +115,19 @@ func (h *MessageHandler) Handle(ctx context.Context, connection *Connection, pay
 	}
 	validationCtx, cancel := context.WithTimeout(ctx, h.rpcTimeout)
 	allowed, reason, err := false, "", error(nil)
+	receiverID, sessionID := int64(inbound.ReceiverID), int64(inbound.SessionID)
 	if inbound.SessionType == SessionSingle {
-		if inbound.ReceiverID <= 0 || inbound.ReceiverID == connection.userID {
+		if receiverID <= 0 || receiverID == connection.userID {
 			cancel()
 			if h.metrics != nil {
 				h.metrics.MessageReceived(kind, "failed")
 			}
 			return marshalOutbound(Outbound{Type: "error", Success: false, Code: "INVALID_RECEIVER"})
 		}
-		allowed, reason, err = h.validator.ValidateSingle(validationCtx, connection.userID, inbound.ReceiverID, inbound.SessionID)
+		allowed, reason, err = h.validator.ValidateSingle(validationCtx, connection.userID, receiverID, sessionID)
 	} else {
-		allowed, reason, err = h.validator.ValidateGroup(validationCtx, connection.userID, inbound.SessionID)
+		receiverID = 0
+		allowed, reason, err = h.validator.ValidateGroup(validationCtx, connection.userID, sessionID)
 	}
 	cancel()
 	if err != nil {
@@ -139,7 +143,8 @@ func (h *MessageHandler) Handle(ctx context.Context, connection *Connection, pay
 		return marshalOutbound(Outbound{Type: "ack", Success: false, Code: reason, ClientMessageID: clientID})
 	}
 	created := h.now().UTC()
-	message := CanonicalMessage{MessageID: h.ids.NextID(), ClientMessageID: clientID, SenderID: connection.userID, ReceiverID: inbound.ReceiverID, SessionID: inbound.SessionID, SessionType: inbound.SessionType, MessageType: inbound.Type, Content: inbound.Content, CreatedTime: created}
+	message := CanonicalMessage{MessageID: h.ids.NextID(), ClientMessageID: clientID, SenderID: connection.userID, ReceiverID: receiverID, SessionID: sessionID, SessionType: inbound.SessionType, MessageType: inbound.Type, Content: inbound.Content, CreatedTime: created}
+	ctx = auth.WithIdentity(ctx, auth.Identity{UserID: connection.userID, SessionID: connection.sessionID})
 	publishCtx, publishCancel := context.WithTimeout(ctx, h.rpcTimeout)
 	publishStart := time.Now()
 	accepted, duplicate, err := h.publisher.Publish(publishCtx, message)

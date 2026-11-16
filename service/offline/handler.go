@@ -11,6 +11,7 @@ import (
 
 	"github.com/jiawei-wang-dev/relayim-go/common/auth"
 	appcommon "github.com/jiawei-wang-dev/relayim-go/common/common"
+	"github.com/jiawei-wang-dev/relayim-go/common/wireid"
 	"github.com/jiawei-wang-dev/relayim-go/service/model/generated"
 )
 
@@ -84,15 +85,15 @@ func (h *Handler) readiness(w http.ResponseWriter, _ *http.Request) {
 func (h *Handler) summaries(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.GetIdentity(r.Context())
 	value, err := h.service.Summaries(r.Context(), id.UserID)
-	respond(w, value, err)
+	respondMessages(w, r, value, err)
 }
 func (h *Handler) pull(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.GetIdentity(r.Context())
 	var body struct {
-		SessionID          int64 `json:"sessionId"`
-		UnreadOfflineCount int32 `json:"unreadOfflineCount"`
-		LastAckMessageID   int64 `json:"lastAckMessageId"`
-		Limit              int   `json:"limit"`
+		SessionID          wireid.ID `json:"sessionId"`
+		UnreadOfflineCount int32     `json:"unreadOfflineCount"`
+		LastAckMessageID   wireid.ID `json:"lastAckMessageId"`
+		Limit              int       `json:"limit"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -100,35 +101,35 @@ func (h *Handler) pull(w http.ResponseWriter, r *http.Request) {
 	if body.Limit == 0 {
 		body.Limit = 100
 	}
-	rows, ack, err := h.service.Pull(r.Context(), id.UserID, body.SessionID, body.Limit)
-	respond(w, map[string]any{"messages": messageViews(rows), "lastAckMessageId": ack, "unreadOfflineCount": len(rows)}, err)
+	rows, ack, err := h.service.Pull(r.Context(), id.UserID, int64(body.SessionID), body.Limit)
+	respondMessages(w, r, map[string]any{"messages": messageViews(rows), "lastAckMessageId": ack, "unreadOfflineCount": len(rows)}, err)
 }
 func (h *Handler) ack(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.GetIdentity(r.Context())
 	var body struct {
-		SessionID        int64 `json:"sessionId"`
-		LastAckMessageID int64 `json:"lastAckMessageId"`
+		SessionID        wireid.ID `json:"sessionId"`
+		LastAckMessageID wireid.ID `json:"lastAckMessageId"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
-	current, err := h.service.ACK(r.Context(), id.UserID, body.SessionID, body.LastAckMessageID)
-	respond(w, map[string]int64{"lastAckMessageId": current}, err)
+	current, err := h.service.ACK(r.Context(), id.UserID, int64(body.SessionID), int64(body.LastAckMessageID))
+	respondMessages(w, r, map[string]int64{"lastAckMessageId": current}, err)
 }
 func (h *Handler) history(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.GetIdentity(r.Context())
 	var body struct {
-		SessionID         int64  `json:"sessionId"`
-		BeforeCreatedTime string `json:"beforeCreatedTime"`
-		BeforeMessageID   int64  `json:"beforeMessageId"`
-		Limit             int    `json:"limit"`
-		Time              string `json:"time"`
+		SessionID         wireid.ID `json:"sessionId"`
+		BeforeCreatedTime string    `json:"beforeCreatedTime"`
+		BeforeMessageID   wireid.ID `json:"beforeMessageId"`
+		Limit             int       `json:"limit"`
+		Time              string    `json:"time"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
 	raw := body.BeforeCreatedTime
-	beforeMessageID := body.BeforeMessageID
+	beforeMessageID := int64(body.BeforeMessageID)
 	if raw == "" {
 		raw = body.Time
 		if raw != "" && beforeMessageID == 0 {
@@ -143,8 +144,8 @@ func (h *Handler) history(w http.ResponseWriter, r *http.Request) {
 	if body.Limit == 0 {
 		body.Limit = 50
 	}
-	rows, err := h.service.History(r.Context(), id.UserID, body.SessionID, before, beforeMessageID, body.Limit)
-	respond(w, historyMessageViews(rows), err)
+	rows, err := h.service.History(r.Context(), id.UserID, int64(body.SessionID), before, beforeMessageID, body.Limit)
+	respondMessages(w, r, historyMessageViews(rows), err)
 }
 func (h *Handler) pathOwner(r *http.Request) (auth.Identity, bool) {
 	id, _ := auth.GetIdentity(r.Context())
@@ -236,6 +237,17 @@ func respond(w http.ResponseWriter, value any, err error) {
 		return
 	}
 	write(w, http.StatusOK, appcommon.Success(value))
+}
+func respondMessages(w http.ResponseWriter, r *http.Request, value any, err error) {
+	if err != nil || !wireid.HTTPStringIDs(r) {
+		respond(w, value, err)
+		return
+	}
+	payload, err := json.Marshal(value)
+	if err == nil {
+		payload, err = wireid.StringIDs(payload)
+	}
+	respond(w, json.RawMessage(payload), err)
 }
 func fail(w http.ResponseWriter, err error) {
 	code := appcommon.SystemError

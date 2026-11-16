@@ -54,6 +54,21 @@ func TestPullResponseLossAndACKThroughHTTP(t *testing.T) {
 	}
 }
 
+func TestOfflineACKAcceptsAndReturnsExactStringID(t *testing.T) {
+	const messageID = int64(726913028331520001)
+	repository := &fakeRepository{messages: []generated.Message{{MessageId: messageID, SessionId: 9}}}
+	service, _ := NewService(repository, &fakeCache{})
+	signer, _ := auth.NewIdentitySigner(strings.Repeat("s", 32), time.Minute)
+	handler, _ := NewHandler(service, signer, func() bool { return true })
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, signedRequest(t, signer, http.MethodPost, "/api/offline/messages/ack?idFormat=string",
+		`{"sessionId":"9","lastAckMessageId":"726913028331520001"}`, 7))
+	if response.Code != http.StatusOK || repository.ack != messageID ||
+		!strings.Contains(response.Body.String(), `"lastAckMessageId":"726913028331520001"`) {
+		t.Fatalf("status=%d ack=%d body=%s", response.Code, repository.ack, response.Body.String())
+	}
+}
+
 func TestPullAndNotificationMarkJSONShapes(t *testing.T) {
 	now := time.Now().UTC()
 	repository := &fakeRepository{

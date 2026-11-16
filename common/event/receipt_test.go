@@ -1,11 +1,27 @@
 package event_test
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/jiawei-wang-dev/relayim-go/common/event"
 )
+
+func TestReadNotificationCarriesCompositePosition(t *testing.T) {
+	now := time.Date(2026, 11, 16, 1, 2, 3, 123000000, time.UTC)
+	payload, err := event.EncodeReadAckNotification(1, 726913028331520001, 2, now.Add(time.Second), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := event.ValidateRealtimeDelivery(payload, 726913028331520001); err != nil {
+		t.Fatal(err)
+	}
+	var value event.ReadAckNotification
+	if err := json.Unmarshal(payload, &value); err != nil || value.MessageCreatedTime == nil || !value.MessageCreatedTime.Equal(now) {
+		t.Fatalf("notification=%+v err=%v", value, err)
+	}
+}
 
 func TestReceiptEventsRoundTripAndRejectClientIdentityOmission(t *testing.T) {
 	now := time.Now().UTC()

@@ -9,6 +9,7 @@ import (
 
 	mysql "github.com/go-sql-driver/mysql"
 	"github.com/jiawei-wang-dev/relayim-go/common/event"
+	"github.com/jiawei-wang-dev/relayim-go/common/txctx"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 )
 
@@ -49,12 +50,21 @@ func (s *SQLMessageStore) InsertIdempotent(ctx context.Context, message event.Me
 	clientID := sql.NullString{String: message.ClientMessageID, Valid: message.ClientMessageID != ""}
 	replyID := sql.NullInt64{Int64: message.ReplyMessageID, Valid: message.ReplyMessageID > 0}
 	receiverID := sql.NullInt64{Int64: message.ReceiverID, Valid: message.SessionType == 0 && message.ReceiverID > 0}
-	_, err := s.conn.ExecCtx(ctx, `
+	err := txctx.WithTransaction(ctx, s.conn, func(ctx context.Context) error {
+		tx := txctx.GetSession(ctx)
+		// Hold a per-session lock until commit so a later sequence cannot
+		// become visible while an earlier insert in this session is pending.
+		if err := lockSessionWrites(ctx, tx, message.SessionID); err != nil {
+			return err
+		}
+		_, err := tx.ExecCtx(ctx, `
 INSERT INTO message
     (message_id, sender_id, receiver_id, session_id, client_message_id, type, content, reply_id, session_type, created_time, updated_time)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))`,
-		message.MessageID, message.SenderID, receiverID, message.SessionID, clientID, message.MessageType,
-		message.Content, replyID, message.SessionType, message.CreatedTime.UTC())
+			message.MessageID, message.SenderID, receiverID, message.SessionID, clientID, message.MessageType,
+			message.Content, replyID, message.SessionType, message.CreatedTime.UTC())
+		return err
+	})
 	if err == nil {
 		return true, nil
 	}
@@ -70,6 +80,11 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))`,
 		return false, ErrMessageIdentityConflict
 	}
 	return false, nil
+}
+
+func lockSessionWrites(ctx context.Context, tx sqlx.Session, sessionID int64) error {
+	_, err := tx.ExecCtx(ctx, `INSERT INTO message_session_write_lock (session_id) VALUES (?) ON DUPLICATE KEY UPDATE session_id=session_id`, sessionID)
+	return err
 }
 
 func (s *SQLMessageStore) findIdentity(ctx context.Context, messageID, senderID int64, clientID string) (StoredMessage, error) {

@@ -52,3 +52,8 @@ func (s *UserRpcServer) ValidateGroupMessage(ctx context.Context, in *pb.Validat
 	l := logic.NewValidateGroupMessageLogic(ctx, s.svcCtx)
 	return l.ValidateGroupMessage(in)
 }
+
+func (s *UserRpcServer) ReserveMessageIdentity(ctx context.Context, in *pb.ReserveMessageIdentityReq) (*pb.ReserveMessageIdentityResp, error) {
+	l := logic.NewReserveMessageIdentityLogic(ctx, s.svcCtx)
+	return l.ReserveMessageIdentity(in)
+}

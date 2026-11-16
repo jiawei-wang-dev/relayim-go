@@ -96,11 +96,16 @@ func run(ctx context.Context) (runErr error) {
 		return err
 	}
 	defer func() { runErr = errors.Join(runErr, pushers.Close()) }()
-	validator, err := realtime.NewGRPCValidator(pb.NewUserRpcClient(rpcConn))
+	userClient := pb.NewUserRpcClient(rpcConn)
+	validator, err := realtime.NewGRPCValidator(userClient)
 	if err != nil {
 		return err
 	}
-	publisher, err := realtime.NewKafkaMessagePublisher(redisClient, pushers, generator, config.RedisNamespace, config.NodeID, config.PublishTimeout, config.MessageDedupeTTL, config.PublishLockTTL)
+	signer, err := auth.NewIdentitySigner(os.Getenv("RELAYIM_INTERNAL_IDENTITY_SECRET"), time.Minute)
+	if err != nil {
+		return err
+	}
+	publisher, err := realtime.NewKafkaMessagePublisher(redisClient, pushers, generator, config.RedisNamespace, config.NodeID, config.PublishTimeout, config.MessageDedupeTTL, config.PublishLockTTL, realtime.RPCMessageIdentityStore{Client: userClient, Signer: signer})
 	if err != nil {
 		return err
 	}

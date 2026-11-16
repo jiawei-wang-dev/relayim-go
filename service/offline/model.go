@@ -36,13 +36,13 @@ type ReadPosition struct {
 }
 
 type Repository interface {
-	Membership(context.Context, int64, int64) (int64, error)
+	Membership(context.Context, int64, int64) (OfflinePosition, error)
 	HistorySession(context.Context, int64, int64) (HistorySession, error)
 	MessagesAfter(context.Context, int64, int64, int) ([]generated.Message, error)
-	MessagesBefore(context.Context, int64, time.Time, int64, int) ([]generated.Message, error)
+	HistoryIDs(context.Context, int64, time.Time, int64, int) ([]int64, error)
+	MessagesByID(context.Context, int64, []int64) ([]generated.Message, error)
 	DeliveryReceipts(context.Context, int64, []int64) (map[int64]DeliveryReceipt, error)
 	ReadCursor(context.Context, int64, int64) (ReadPosition, bool, error)
-	MessageExists(context.Context, int64, int64) (bool, error)
 	AdvanceACK(context.Context, int64, int64, int64) (int64, error)
 	Summaries(context.Context, int64, int) ([]Summary, error)
 	InsertNotification(context.Context, event.NotificationPayload) (bool, error)
@@ -50,6 +50,11 @@ type Repository interface {
 	UnreadNotificationCount(context.Context, int64) (int64, error)
 	MarkNotification(context.Context, int64, []int64) (int64, error)
 	MarkAllNotifications(context.Context, int64) (int64, error)
+}
+
+type OfflinePosition struct {
+	MessageID int64 `db:"last_ack_message_id"`
+	Sequence  int64 `db:"last_ack_offline_sequence"`
 }
 
 type SQLRepository struct{ conn sqlx.SqlConn }
@@ -66,11 +71,11 @@ func (r *SQLRepository) Ping(ctx context.Context) error {
 	return r.conn.QueryRowCtx(ctx, &one, "SELECT 1")
 }
 
-func (r *SQLRepository) Membership(ctx context.Context, userID, sessionID int64) (int64, error) {
-	var ack int64
-	err := r.conn.QueryRowCtx(ctx, &ack, `SELECT last_ack_message_id FROM user_session WHERE user_id=? AND session_id=? AND status=0 LIMIT 1`, userID, sessionID)
+func (r *SQLRepository) Membership(ctx context.Context, userID, sessionID int64) (OfflinePosition, error) {
+	var ack OfflinePosition
+	err := r.conn.QueryRowCtx(ctx, &ack, `SELECT last_ack_message_id,last_ack_offline_sequence FROM user_session WHERE user_id=? AND session_id=? AND status=0 LIMIT 1`, userID, sessionID)
 	if errors.Is(err, sqlx.ErrNotFound) {
-		return 0, ErrForbidden
+		return OfflinePosition{}, ErrForbidden
 	}
 	return ack, err
 }
@@ -84,7 +89,7 @@ func (r *SQLRepository) HistorySession(ctx context.Context, userID, sessionID in
 SELECT s.type AS session_type,peer.user_id AS peer_user_id
 FROM session s
 JOIN user_session member ON member.session_id=s.session_id AND member.user_id=? AND member.status=0
-LEFT JOIN user_session peer ON peer.session_id=s.session_id AND peer.user_id<>? AND peer.status=0
+LEFT JOIN user_session peer ON s.type=0 AND peer.session_id=s.session_id AND peer.user_id<>? AND peer.status=0
 WHERE s.session_id=? AND s.status=0
 ORDER BY peer.user_id
 LIMIT 2`, userID, userID, sessionID)
@@ -105,21 +110,42 @@ LIMIT 2`, userID, userID, sessionID)
 	return result, nil
 }
 
-func (r *SQLRepository) MessagesAfter(ctx context.Context, sessionID, messageID int64, limit int) ([]generated.Message, error) {
+func (r *SQLRepository) MessagesAfter(ctx context.Context, sessionID, sequence int64, limit int) ([]generated.Message, error) {
 	if limit < 1 || limit > 200 {
 		return nil, ErrInvalidCursor
 	}
 	var rows []generated.Message
-	err := r.conn.QueryRowsCtx(ctx, &rows, `SELECT message_id,sender_id,session_id,client_message_id,type,content,reply_id,session_type,created_time,updated_time FROM message WHERE session_id=? AND message_id>? ORDER BY message_id LIMIT ?`, sessionID, messageID, limit)
+	err := r.conn.QueryRowsCtx(ctx, &rows, `SELECT message_id,sender_id,session_id,client_message_id,type,content,reply_id,session_type,created_time,updated_time FROM message WHERE session_id=? AND offline_sequence>? ORDER BY offline_sequence LIMIT ?`, sessionID, sequence, limit)
 	return rows, err
 }
 
-func (r *SQLRepository) MessagesBefore(ctx context.Context, sessionID int64, before time.Time, messageID int64, limit int) ([]generated.Message, error) {
+func (r *SQLRepository) HistoryIDs(ctx context.Context, sessionID int64, before time.Time, messageID int64, limit int) ([]int64, error) {
 	if limit < 1 || limit > 200 || before.IsZero() || messageID < 1 {
 		return nil, ErrInvalidCursor
 	}
+	var rows []struct {
+		ID int64 `db:"message_id"`
+	}
+	if err := r.conn.QueryRowsCtx(ctx, &rows, `SELECT message_id FROM message WHERE session_id=? AND (created_time<? OR (created_time=? AND message_id<?)) ORDER BY created_time DESC,message_id DESC LIMIT ?`, sessionID, before.UTC(), before.UTC(), messageID, limit); err != nil {
+		return nil, err
+	}
+	ids := make([]int64, len(rows))
+	for i, row := range rows {
+		ids[i] = row.ID
+	}
+	return ids, nil
+}
+
+func (r *SQLRepository) MessagesByID(ctx context.Context, sessionID int64, ids []int64) ([]generated.Message, error) {
+	if len(ids) == 0 || len(ids) > 100 {
+		return nil, ErrInvalidCursor
+	}
+	args := []any{sessionID}
+	for _, id := range ids {
+		args = append(args, id)
+	}
 	var rows []generated.Message
-	err := r.conn.QueryRowsCtx(ctx, &rows, `SELECT message_id,sender_id,session_id,client_message_id,type,content,reply_id,session_type,created_time,updated_time FROM message WHERE session_id=? AND (created_time<? OR (created_time=? AND message_id<?)) ORDER BY created_time DESC,message_id DESC LIMIT ?`, sessionID, before.UTC(), before.UTC(), messageID, limit)
+	err := r.conn.QueryRowsCtx(ctx, &rows, `SELECT message_id,sender_id,session_id,client_message_id,type,content,reply_id,session_type,created_time,updated_time FROM message WHERE session_id=? AND message_id IN (`+strings.Repeat("?,", len(ids)-1)+`?)`, args...)
 	return rows, err
 }
 
@@ -173,35 +199,34 @@ func (r *SQLRepository) ReadCursor(ctx context.Context, userID, sessionID int64)
 	return ReadPosition{MessageID: row.MessageID, CreatedTime: row.CreatedTime.Time.UTC()}, true, nil
 }
 
-func (r *SQLRepository) MessageExists(ctx context.Context, sessionID, messageID int64) (bool, error) {
-	var one int
-	err := r.conn.QueryRowCtx(ctx, &one, `SELECT 1 FROM message WHERE session_id=? AND message_id=? LIMIT 1`, sessionID, messageID)
-	if errors.Is(err, sqlx.ErrNotFound) {
-		return false, nil
-	}
-	return err == nil, err
-}
-
 func (r *SQLRepository) AdvanceACK(ctx context.Context, userID, sessionID, messageID int64) (int64, error) {
+	if messageID <= 0 {
+		return 0, ErrInvalidCursor
+	}
 	current, err := r.Membership(ctx, userID, sessionID)
 	if err != nil {
 		return 0, err
 	}
-	if messageID <= current {
-		return current, nil
+	if messageID == current.MessageID {
+		return current.MessageID, nil
 	}
-	exists, err := r.MessageExists(ctx, sessionID, messageID)
+	var sequence int64
+	err = r.conn.QueryRowCtx(ctx, &sequence, `SELECT offline_sequence FROM message WHERE session_id=? AND message_id=?`, sessionID, messageID)
+	if errors.Is(err, sqlx.ErrNotFound) {
+		return current.MessageID, ErrACKBeyondKnownMessage
+	}
 	if err != nil {
 		return 0, err
 	}
-	if !exists {
-		return current, ErrACKBeyondKnownMessage
+	if sequence <= current.Sequence {
+		return current.MessageID, nil
 	}
-	_, err = r.conn.ExecCtx(ctx, `UPDATE user_session SET last_ack_message_id=GREATEST(last_ack_message_id,?),last_ack_time=UTC_TIMESTAMP(3),updated_time=UTC_TIMESTAMP(3) WHERE user_id=? AND session_id=? AND status=0`, messageID, userID, sessionID)
+	_, err = r.conn.ExecCtx(ctx, `UPDATE user_session SET last_ack_message_id=?,last_ack_offline_sequence=?,last_ack_time=UTC_TIMESTAMP(3),updated_time=UTC_TIMESTAMP(3) WHERE user_id=? AND session_id=? AND status=0 AND last_ack_offline_sequence<?`, messageID, sequence, userID, sessionID, sequence)
 	if err != nil {
 		return 0, err
 	}
-	return r.Membership(ctx, userID, sessionID)
+	current, err = r.Membership(ctx, userID, sessionID)
+	return current.MessageID, err
 }
 
 type Summary struct {
@@ -221,7 +246,7 @@ func (r *SQLRepository) Summaries(ctx context.Context, userID int64, limit int) 
 		CreatedTime              time.Time
 		Unread                   int64
 	}
-	err := r.conn.QueryRowsCtx(ctx, &rows, `SELECT us.session_id,m.message_id AS last_message_id,m.content,m.created_time,(SELECT COUNT(*) FROM message u WHERE u.session_id=us.session_id AND u.message_id>us.last_ack_message_id) AS unread FROM user_session us JOIN message m ON m.message_id=(SELECT x.message_id FROM message x WHERE x.session_id=us.session_id ORDER BY x.created_time DESC,x.message_id DESC LIMIT 1) WHERE us.user_id=? AND us.status=0 ORDER BY m.created_time DESC,m.message_id DESC LIMIT ?`, userID, limit)
+	err := r.conn.QueryRowsCtx(ctx, &rows, `SELECT us.session_id,m.message_id AS last_message_id,m.content,m.created_time,(SELECT COUNT(*) FROM message u WHERE u.session_id=us.session_id AND u.offline_sequence>us.last_ack_offline_sequence) AS unread FROM user_session us JOIN message m ON m.message_id=(SELECT x.message_id FROM message x WHERE x.session_id=us.session_id ORDER BY x.created_time DESC,x.message_id DESC LIMIT 1) WHERE us.user_id=? AND us.status=0 ORDER BY m.created_time DESC,m.message_id DESC LIMIT ?`, userID, limit)
 	result := make([]Summary, len(rows))
 	for i, row := range rows {
 		result[i] = Summary(row)

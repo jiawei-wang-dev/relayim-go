@@ -62,6 +62,15 @@ message BatchGetUserInfosResp {
   repeated BatchUserInfoItem users = 1;
 }
 
+message ReserveMessageIdentityReq {
+  bytes proposed_event = 1;
+}
+
+message ReserveMessageIdentityResp {
+  bytes canonical_event = 1;
+  bool stored = 2;
+}
+
 service UserRpc {
   rpc GetGroupMemberIds(SessionIdReq) returns (GroupMemberIdsResp);
   rpc GetUserInfo(UserIdReq) returns (UserInfoResp);
@@ -69,4 +78,5 @@ service UserRpc {
   rpc GetUserSessionRole(UserSessionRoleReq) returns (UserSessionRoleResp);
   rpc ValidateSingleMessage(ValidateSingleMessageReq) returns (MessageValidateResp);
   rpc ValidateGroupMessage(ValidateGroupMessageReq) returns (MessageValidateResp);
+  rpc ReserveMessageIdentity(ReserveMessageIdentityReq) returns (ReserveMessageIdentityResp);
 }

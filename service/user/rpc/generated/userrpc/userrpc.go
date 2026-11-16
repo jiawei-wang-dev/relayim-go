@@ -14,18 +14,20 @@ import (
 )
 
 type (
-	BatchGetUserInfosReq     = pb.BatchGetUserInfosReq
-	BatchGetUserInfosResp    = pb.BatchGetUserInfosResp
-	BatchUserInfoItem        = pb.BatchUserInfoItem
-	GroupMemberIdsResp       = pb.GroupMemberIdsResp
-	MessageValidateResp      = pb.MessageValidateResp
-	SessionIdReq             = pb.SessionIdReq
-	UserIdReq                = pb.UserIdReq
-	UserInfoResp             = pb.UserInfoResp
-	UserSessionRoleReq       = pb.UserSessionRoleReq
-	UserSessionRoleResp      = pb.UserSessionRoleResp
-	ValidateGroupMessageReq  = pb.ValidateGroupMessageReq
-	ValidateSingleMessageReq = pb.ValidateSingleMessageReq
+	BatchGetUserInfosReq       = pb.BatchGetUserInfosReq
+	BatchGetUserInfosResp      = pb.BatchGetUserInfosResp
+	BatchUserInfoItem          = pb.BatchUserInfoItem
+	GroupMemberIdsResp         = pb.GroupMemberIdsResp
+	MessageValidateResp        = pb.MessageValidateResp
+	ReserveMessageIdentityReq  = pb.ReserveMessageIdentityReq
+	ReserveMessageIdentityResp = pb.ReserveMessageIdentityResp
+	SessionIdReq               = pb.SessionIdReq
+	UserIdReq                  = pb.UserIdReq
+	UserInfoResp               = pb.UserInfoResp
+	UserSessionRoleReq         = pb.UserSessionRoleReq
+	UserSessionRoleResp        = pb.UserSessionRoleResp
+	ValidateGroupMessageReq    = pb.ValidateGroupMessageReq
+	ValidateSingleMessageReq   = pb.ValidateSingleMessageReq
 
 	UserRpc interface {
 		GetGroupMemberIds(ctx context.Context, in *SessionIdReq, opts ...grpc.CallOption) (*GroupMemberIdsResp, error)
@@ -34,6 +36,7 @@ type (
 		GetUserSessionRole(ctx context.Context, in *UserSessionRoleReq, opts ...grpc.CallOption) (*UserSessionRoleResp, error)
 		ValidateSingleMessage(ctx context.Context, in *ValidateSingleMessageReq, opts ...grpc.CallOption) (*MessageValidateResp, error)
 		ValidateGroupMessage(ctx context.Context, in *ValidateGroupMessageReq, opts ...grpc.CallOption) (*MessageValidateResp, error)
+		ReserveMessageIdentity(ctx context.Context, in *ReserveMessageIdentityReq, opts ...grpc.CallOption) (*ReserveMessageIdentityResp, error)
 	}
 
 	defaultUserRpc struct {
@@ -75,4 +78,9 @@ func (m *defaultUserRpc) ValidateSingleMessage(ctx context.Context, in *Validate
 func (m *defaultUserRpc) ValidateGroupMessage(ctx context.Context, in *ValidateGroupMessageReq, opts ...grpc.CallOption) (*MessageValidateResp, error) {
 	client := pb.NewUserRpcClient(m.cli.Conn())
 	return client.ValidateGroupMessage(ctx, in, opts...)
+}
+
+func (m *defaultUserRpc) ReserveMessageIdentity(ctx context.Context, in *ReserveMessageIdentityReq, opts ...grpc.CallOption) (*ReserveMessageIdentityResp, error) {
+	client := pb.NewUserRpcClient(m.cli.Conn())
+	return client.ReserveMessageIdentity(ctx, in, opts...)
 }

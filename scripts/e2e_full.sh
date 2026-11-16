@@ -47,7 +47,7 @@ chmod 600 "$env_file"
 compose=(docker compose --project-name "$project" --env-file "$env_file" -f "$repo_dir/deploy/compose/docker-compose.yml")
 export COMPOSE_PARALLEL_LIMIT="${COMPOSE_PARALLEL_LIMIT:-1}"
 
-for build_service in migration relayim-user-rpc relayim-user-api relayim-offline relayim-redpacket relayim-message-worker relayim-realtime-a relayim-gateway; do
+for build_service in minio minio-init migration relayim-user-rpc relayim-user-api relayim-offline relayim-redpacket relayim-message-worker relayim-realtime-a relayim-gateway; do
   "${compose[@]}" build "$build_service"
 done
 "${compose[@]}" up -d --no-build --wait
@@ -112,6 +112,7 @@ echo 'e2e: social flows verified'
 
 export GOTOOLCHAIN=local RELAYIM_TEST_PHASE6=1 RELAYIM_TEST_WS_ORIGIN=http://localhost:3000 RELAYIM_TEST_WS_A="ws://127.0.0.1:$realtime_a_port/ws/chat" RELAYIM_TEST_WS_B="ws://127.0.0.1:$realtime_b_port/ws/chat"
 export RELAYIM_TEST_TOKEN_A="$token_a" RELAYIM_TEST_TOKEN_B="$token_b" RELAYIM_TEST_TOKEN_C="$token_c" RELAYIM_TEST_USER_A="$user_a" RELAYIM_TEST_USER_B="$user_b" RELAYIM_TEST_SINGLE_SESSION="$single_session" RELAYIM_TEST_GROUP_SESSION="$group_session" RELAYIM_TEST_KAFKA_BROKER="127.0.0.1:$kafka_port"
+export RELAYIM_TEST_GATEWAY_URL="$gateway_url"
 export RELAYIM_REDIS_ADDR="127.0.0.1:$redis_port" RELAYIM_REDIS_PASSWORD="$redis_password" RELAYIM_REDIS_NAMESPACE=relayim-full-e2e RELAYIM_MYSQL_DSN="relayim:${mysql_password}@tcp(127.0.0.1:$mysql_port)/relayim?parseTime=true&loc=UTC"
 (cd "$repo_dir" && go test ./tests/messaging -run Phase6 -count=1 -timeout=90s)
 

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -18,7 +17,7 @@ const HotRetention = 7 * 24 * time.Hour
 
 type HotCache interface {
 	Put(context.Context, generated.Message) error
-	Before(context.Context, int64, time.Time, int64, int) ([]generated.Message, error)
+	ByID(context.Context, int64, []int64) (map[int64]generated.Message, error)
 }
 
 type RedisHotCache struct {
@@ -63,63 +62,36 @@ func (c *RedisHotCache) Put(ctx context.Context, message generated.Message) erro
 	return nil
 }
 
-func (c *RedisHotCache) Before(ctx context.Context, sessionID int64, before time.Time, beforeID int64, limit int) ([]generated.Message, error) {
-	if sessionID <= 0 || before.IsZero() || beforeID <= 0 || limit < 1 || limit > 200 {
-		return nil, ErrInvalidCursor
-	}
-	idsKey, payloadKey := c.keys(sessionID)
-	members, err := c.client.ZRevRangeByScoreWithScores(ctx, idsKey, &redis.ZRangeBy{Max: strconv.FormatInt(before.UTC().UnixMilli(), 10), Min: strconv.FormatInt(c.now().UTC().Add(-HotRetention).UnixMilli(), 10), Offset: 0, Count: int64(limit * 2)}).Result()
-	if err != nil {
-		return nil, fmt.Errorf("read offline hot index: %w", err)
-	}
-	ids := make([]string, 0, len(members))
-	for _, member := range members {
-		id := fmt.Sprint(member.Member)
-		if member.Score == float64(before.UTC().UnixMilli()) {
-			parsed, _ := strconv.ParseInt(id, 10, 64)
-			if parsed >= beforeID {
-				continue
-			}
-		}
-		ids = append(ids, id)
-		if len(ids) == limit {
-			break
-		}
-	}
+func (c *RedisHotCache) ByID(ctx context.Context, sessionID int64, ids []int64) (map[int64]generated.Message, error) {
 	if len(ids) == 0 {
-		return []generated.Message{}, nil
+		return nil, nil
 	}
-	values, err := c.client.HMGet(ctx, payloadKey, ids...).Result()
+	keys := make([]string, len(ids))
+	for i, id := range ids {
+		keys[i] = strconv.FormatInt(id, 10)
+	}
+	_, payloadKey := c.keys(sessionID)
+	values, err := c.client.HMGet(ctx, payloadKey, keys...).Result()
 	if err != nil {
-		return nil, fmt.Errorf("read offline hot payload: %w", err)
+		return nil, err
 	}
-	rows := make([]generated.Message, 0, len(values))
-	for _, raw := range values {
-		if raw == nil {
+	rows := make(map[int64]generated.Message, len(ids))
+	for i, value := range values {
+		raw, ok := value.(string)
+		if !ok {
 			continue
 		}
 		var row generated.Message
-		if err = json.Unmarshal([]byte(fmt.Sprint(raw)), &row); err != nil {
-			return nil, fmt.Errorf("decode offline hot payload: %w", err)
+		if json.Unmarshal([]byte(raw), &row) == nil && row.MessageId == ids[i] && row.SessionId == sessionID {
+			rows[row.MessageId] = row
 		}
-		rows = append(rows, row)
 	}
-	sortMessages(rows)
 	return rows, nil
-}
-
-func sortMessages(rows []generated.Message) {
-	sort.Slice(rows, func(i, j int) bool {
-		if rows[i].CreatedTime.Equal(rows[j].CreatedTime) {
-			return rows[i].MessageId > rows[j].MessageId
-		}
-		return rows[i].CreatedTime.After(rows[j].CreatedTime)
-	})
 }
 
 type CacheFallback struct{}
 
 func (CacheFallback) Put(context.Context, generated.Message) error { return nil }
-func (CacheFallback) Before(context.Context, int64, time.Time, int64, int) ([]generated.Message, error) {
+func (CacheFallback) ByID(context.Context, int64, []int64) (map[int64]generated.Message, error) {
 	return nil, errors.New("hot cache unavailable")
 }

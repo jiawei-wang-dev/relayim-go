@@ -43,14 +43,19 @@ func TestPhase6MultiNodeDelivery(t *testing.T) {
 	if !retryACK.Success || retryACK.MessageID != firstACK.MessageID || retryACK.Code != "DUPLICATE" {
 		t.Fatalf("retry was not idempotent: first=%#v retry=%#v", firstACK, retryACK)
 	}
-	deleteProposal(t, requiredInt64(t, "RELAYIM_TEST_USER_A"), "single-once")
-	lateRetryACK := send(t, a, map[string]any{"clientMessageId": "single-once", "receiverId": userB, "sessionId": singleID, "sessionType": 0, "type": 1, "content": "phase6-once"})
-	if lateRetryACK.MessageID != firstACK.MessageID || lateRetryACK.Code != "DUPLICATE" {
-		t.Fatalf("accepted event did not survive proposal expiry simulation: %#v", lateRetryACK)
-	}
 	conflict := sendRaw(t, a, map[string]any{"clientMessageId": "single-once", "receiverId": userB, "sessionId": singleID, "sessionType": 0, "type": 1, "content": "different-content"})
 	if conflict.Success || conflict.Code != "CLIENT_MESSAGE_ID_CONFLICT" {
 		t.Fatalf("clientMessageId conflict was accepted: %#v", conflict)
+	}
+	waitStored(t, []int64{firstACK.MessageID})
+	deleteAcceptedCache(t, requiredInt64(t, "RELAYIM_TEST_USER_A"), "single-once")
+	conflict = sendRaw(t, a, map[string]any{"clientMessageId": "single-once", "receiverId": userB, "sessionId": singleID, "sessionType": 0, "type": 1, "content": "different-content"})
+	if conflict.Success || conflict.Code != "CLIENT_MESSAGE_ID_CONFLICT" {
+		t.Fatalf("clientMessageId conflict after cache loss was accepted: %#v", conflict)
+	}
+	durableRetry := send(t, a, map[string]any{"clientMessageId": "single-once", "receiverId": userB, "sessionId": singleID, "sessionType": 0, "type": 1, "content": "phase6-once"})
+	if durableRetry.MessageID != firstACK.MessageID || durableRetry.Code != "DUPLICATE" {
+		t.Fatalf("durable retry changed the canonical identity: %#v", durableRetry)
 	}
 
 	ordered := []int64{}
@@ -126,12 +131,12 @@ func sendRaw(t *testing.T, connection *websocket.Conn, message map[string]any) a
 	return response
 }
 
-func deleteProposal(t *testing.T, senderID int64, clientID string) {
+func deleteAcceptedCache(t *testing.T, senderID int64, clientID string) {
 	t.Helper()
 	client := redis.NewClient(&redis.Options{Addr: os.Getenv("RELAYIM_REDIS_ADDR"), Password: os.Getenv("RELAYIM_REDIS_PASSWORD")})
 	defer client.Close()
 	digest := sha256.Sum256([]byte(clientID))
-	key := os.Getenv("RELAYIM_REDIS_NAMESPACE") + ":message:dedupe:" + strconv.FormatInt(senderID, 10) + ":" + hex.EncodeToString(digest[:16]) + ":proposal"
+	key := os.Getenv("RELAYIM_REDIS_NAMESPACE") + ":message:dedupe:" + strconv.FormatInt(senderID, 10) + ":" + hex.EncodeToString(digest[:16]) + ":accepted"
 	if err := client.Del(context.Background(), key).Err(); err != nil {
 		t.Fatal(err)
 	}

@@ -29,8 +29,8 @@ two reliability tables counted in the phase-2 contract.
 
 ## State and cursor rules
 
-- `user_session.last_ack_message_id` only advances and does not follow a client
-  unread count.
+- `user_session.last_ack_offline_sequence` advances monotonically.
+  `last_ack_message_id` identifies the message at that sequence.
 - `user_session.last_read_message_id` is independent from Offline ACK and is
   ordered by `(last_read_message_created_time,last_read_message_id)` under a
   locked membership row.
@@ -55,7 +55,7 @@ constructed by centralized builders.
 | `relayim:user:access:<id>`, `user:refresh:<id>` | Set | auth revocation indexes |
 | `relayim:ws:user:<id>` | Hash | Realtime leased route; compare renew/delete by connection ID |
 | `relayim:realtime:deliver:<node>` and `:dlq` | Stream | Message Route / owning Realtime node; Pending recovery |
-| `relayim:message:dedupe:<sender>:<digest>:proposal|accepted|lock` | String | Realtime bounded publish idempotency |
+| `relayim:message:dedupe:<sender>:<digest>:accepted` / `:lock` | String | Realtime accepted-event cache and publish lease |
 | `relayim:offline:session:<id>:ids|payload` | ZSet/Hash | Offline seven-day hot projection |
 | `relayim:redpacket:<id>:pool|records|meta` | List/Hash/Hash | RedPacket claim state with bounded retention |
 | `relayim:redpacket:expire`, `:expire:processing` | ZSet | expiration scheduler/reaper |

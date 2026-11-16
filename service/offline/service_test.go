@@ -3,10 +3,12 @@ package offline
 import (
 	"context"
 	"errors"
+	"sort"
 	"testing"
 	"time"
 
 	"github.com/jiawei-wang-dev/relayim-go/common/event"
+	"github.com/jiawei-wang-dev/relayim-go/common/messagecursor"
 	"github.com/jiawei-wang-dev/relayim-go/service/model/generated"
 )
 
@@ -16,7 +18,7 @@ type fakeRepository struct {
 	notifications     []generated.SystemNotification
 	memberErr         error
 	advances          []int64
-	beforeCalls       int
+	bodyCalls         int
 	beforeID          int64
 	historySession    HistorySession
 	historyConfigured bool
@@ -33,8 +35,8 @@ type fakeRepository struct {
 	readUserID        int64
 }
 
-func (f *fakeRepository) Membership(context.Context, int64, int64) (int64, error) {
-	return f.ack, f.memberErr
+func (f *fakeRepository) Membership(context.Context, int64, int64) (OfflinePosition, error) {
+	return OfflinePosition{MessageID: f.ack, Sequence: f.ack}, f.memberErr
 }
 func (f *fakeRepository) HistorySession(context.Context, int64, int64) (HistorySession, error) {
 	if f.historySessionErr != nil {
@@ -60,10 +62,35 @@ func (f *fakeRepository) MessagesAfter(_ context.Context, _ int64, after int64, 
 	}
 	return rows, nil
 }
-func (f *fakeRepository) MessagesBefore(_ context.Context, _ int64, _ time.Time, beforeID int64, _ int) ([]generated.Message, error) {
-	f.beforeCalls++
+func (f *fakeRepository) HistoryIDs(_ context.Context, _ int64, before time.Time, beforeID int64, limit int) ([]int64, error) {
 	f.beforeID = beforeID
-	return append([]generated.Message(nil), f.messages...), nil
+	rows := append([]generated.Message(nil), f.messages...)
+	sort.Slice(rows, func(i, j int) bool {
+		return messagecursor.After(rows[i].CreatedTime, rows[i].MessageId, rows[j].CreatedTime, rows[j].MessageId)
+	})
+	var result []int64
+	for _, row := range rows {
+		if row.CreatedTime.Before(before) || (row.CreatedTime.Equal(before) && row.MessageId < beforeID) {
+			result = append(result, row.MessageId)
+			if len(result) == limit {
+				break
+			}
+		}
+	}
+	return result, nil
+}
+func (f *fakeRepository) MessagesByID(_ context.Context, _ int64, ids []int64) ([]generated.Message, error) {
+	f.bodyCalls++
+	var result []generated.Message
+	for _, row := range f.messages {
+		for _, id := range ids {
+			if id == row.MessageId {
+				result = append(result, row)
+				break
+			}
+		}
+	}
+	return result, nil
 }
 func (f *fakeRepository) DeliveryReceipts(_ context.Context, receiverUserID int64, messageIDs []int64) (map[int64]DeliveryReceipt, error) {
 	f.receiptCalls++
@@ -135,8 +162,16 @@ func (f *fakeCache) Put(_ context.Context, row generated.Message) error {
 	f.rows = append(f.rows, row)
 	return f.err
 }
-func (f *fakeCache) Before(context.Context, int64, time.Time, int64, int) ([]generated.Message, error) {
-	return append([]generated.Message(nil), f.rows...), f.err
+func (f *fakeCache) ByID(_ context.Context, _ int64, ids []int64) (map[int64]generated.Message, error) {
+	result := make(map[int64]generated.Message)
+	for _, id := range ids {
+		for _, row := range f.rows {
+			if row.MessageId == id {
+				result[id] = row
+			}
+		}
+	}
+	return result, f.err
 }
 func (f *fakeCache) RemoveThrough(_ context.Context, _ int64, id int64) error {
 	f.removed = id
@@ -179,21 +214,21 @@ func TestACKDoesNotDependOnSharedCacheAvailability(t *testing.T) {
 		t.Fatalf("current=%d durable=%d err=%v", current, repository.ack, err)
 	}
 }
-func TestHistoryMergesDeduplicatesAndFallsBack(t *testing.T) {
+func TestHistoryCacheGapCannotSkipSameMillisecondMessage(t *testing.T) {
 	now := time.Now().UTC()
 	cold := generated.Message{MessageId: 1, SessionId: 9, CreatedTime: now.Add(-8 * 24 * time.Hour)}
-	dupe := generated.Message{MessageId: 2, SessionId: 9, CreatedTime: now.Add(-time.Hour)}
-	hot := generated.Message{MessageId: 3, SessionId: 9, CreatedTime: now.Add(-time.Minute)}
-	repository := &fakeRepository{messages: []generated.Message{cold, dupe}}
-	cache := &fakeCache{rows: []generated.Message{hot, dupe}}
+	missing := generated.Message{MessageId: 2, SessionId: 9, CreatedTime: now}
+	hot := generated.Message{MessageId: 3, SessionId: 9, CreatedTime: now}
+	repository := &fakeRepository{messages: []generated.Message{cold, missing, hot}}
+	cache := &fakeCache{rows: []generated.Message{hot, cold}}
 	service, _ := NewService(repository, cache)
-	rows, err := service.History(context.Background(), 3, 9, now.Add(time.Hour), 99, 10)
-	if err != nil || len(rows) != 3 || rows[0].Message.MessageId != 3 || rows[2].Message.MessageId != 1 {
+	rows, err := service.History(context.Background(), 3, 9, now.Add(time.Hour), 99, 2)
+	if err != nil || len(rows) != 2 || rows[0].Message.MessageId != 3 || rows[1].Message.MessageId != 2 {
 		t.Fatalf("merged history=%v err=%v", historyIDs(rows), err)
 	}
 	cache.err = errors.New("redis down")
-	rows, err = service.History(context.Background(), 3, 9, now.Add(time.Hour), 99, 10)
-	if err != nil || len(rows) != 2 {
+	rows, err = service.History(context.Background(), 3, 9, now, 2, 2)
+	if err != nil || len(rows) != 1 || rows[0].Message.MessageId != 1 {
 		t.Fatalf("fallback rows=%d err=%v", len(rows), err)
 	}
 }
@@ -207,12 +242,12 @@ func TestHistoryRejectsNonMember(t *testing.T) {
 
 func TestHistoryHotPageAvoidsColdQuery(t *testing.T) {
 	now := time.Now().UTC()
-	repository := &fakeRepository{}
 	cache := &fakeCache{rows: []generated.Message{{MessageId: 2, CreatedTime: now}, {MessageId: 1, CreatedTime: now}}}
+	repository := &fakeRepository{messages: cache.rows}
 	service, _ := NewService(repository, cache)
 	rows, err := service.History(context.Background(), 3, 9, now.Add(time.Second), 99, 2)
-	if err != nil || len(rows) != 2 || repository.beforeCalls != 0 {
-		t.Fatalf("rows=%d cold_queries=%d err=%v", len(rows), repository.beforeCalls, err)
+	if err != nil || len(rows) != 2 || repository.bodyCalls != 0 {
+		t.Fatalf("rows=%d cold_queries=%d err=%v", len(rows), repository.bodyCalls, err)
 	}
 }
 
@@ -293,14 +328,14 @@ func TestSingleHistoryHotHitAndHotColdMergeUseMySQLAckTruth(t *testing.T) {
 	hot := generated.Message{MessageId: 102, SenderId: 1, SessionId: 9, SessionType: 0, CreatedTime: now}
 	cold := generated.Message{MessageId: 101, SenderId: 1, SessionId: 9, SessionType: 0, CreatedTime: now.Add(-time.Millisecond)}
 	newRepository := func() *fakeRepository {
-		return &fakeRepository{historyConfigured: true, historySession: HistorySession{SessionType: 0, PeerUserID: 2}, messages: []generated.Message{cold}, readPosition: ReadPosition{MessageID: 102, CreatedTime: now}, hasReadPosition: true}
+		return &fakeRepository{historyConfigured: true, historySession: HistorySession{SessionType: 0, PeerUserID: 2}, messages: []generated.Message{cold, hot}, readPosition: ReadPosition{MessageID: 102, CreatedTime: now}, hasReadPosition: true}
 	}
 
 	repository := newRepository()
 	service, _ := NewService(repository, &fakeCache{rows: []generated.Message{hot}})
 	rows, err := service.History(context.Background(), 1, 9, now.Add(time.Second), 999, 1)
-	if err != nil || len(rows) != 1 || !boolValue(rows[0].Read) || repository.beforeCalls != 0 || repository.receiptCalls != 1 || repository.readCalls != 1 {
-		t.Fatalf("hot rows=%#v cold=%d receipt=%d read=%d err=%v", rows, repository.beforeCalls, repository.receiptCalls, repository.readCalls, err)
+	if err != nil || len(rows) != 1 || !boolValue(rows[0].Read) || repository.bodyCalls != 0 || repository.receiptCalls != 1 || repository.readCalls != 1 {
+		t.Fatalf("hot rows=%#v cold=%d receipt=%d read=%d err=%v", rows, repository.bodyCalls, repository.receiptCalls, repository.readCalls, err)
 	}
 
 	repository = newRepository()
@@ -340,14 +375,6 @@ func TestGroupHistoryDoesNotQueryReceiptOrReadCursor(t *testing.T) {
 }
 
 func boolValue(value *bool) bool { return value != nil && *value }
-func ids(rows []generated.Message) []int64 {
-	result := make([]int64, len(rows))
-	for i, row := range rows {
-		result[i] = row.MessageId
-	}
-	return result
-}
-
 func historyIDs(rows []HistoryMessage) []int64 {
 	result := make([]int64, len(rows))
 	for i, row := range rows {

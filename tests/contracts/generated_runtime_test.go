@@ -97,15 +97,15 @@ func TestGeneratedHistoryAcceptsMaxInt64BoundaryCursor(t *testing.T) {
 	if target == nil {
 		t.Fatal("generated offline history route is missing")
 	}
-	request := httptest.NewRequest(http.MethodPost, "/api/offline/historical/messages", strings.NewReader(`{"sessionId":726913028331520000,"beforeCreatedTime":"2099-01-01T00:00:00Z","beforeMessageId":9223372036854775807,"limit":100}`))
-	request.Header.Set("Content-Type", "application/json")
-	response := httptest.NewRecorder()
-	target.ServeHTTP(response, request)
-	if !called {
-		t.Fatalf("boundary history request did not reach runtime adapter: status=%d body=%s", response.Code, response.Body.String())
-	}
-	if response.Code != http.StatusNoContent {
-		t.Fatalf("status = %d, want %d", response.Code, http.StatusNoContent)
+	for _, cursor := range []string{`9223372036854775807`, `"9223372036854775807"`} {
+		called = false
+		request := httptest.NewRequest(http.MethodPost, "/api/offline/historical/messages?idFormat=string", strings.NewReader(`{"sessionId":"726913028331520001","beforeCreatedTime":"2099-01-01T00:00:00Z","beforeMessageId":`+cursor+`,"limit":100}`))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		target.ServeHTTP(response, request)
+		if !called || response.Code != http.StatusNoContent {
+			t.Fatalf("boundary history request did not reach runtime adapter: status=%d body=%s", response.Code, response.Body.String())
+		}
 	}
 }
 

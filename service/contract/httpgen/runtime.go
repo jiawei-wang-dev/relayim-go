@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/jiawei-wang-dev/relayim-go/common/wireid"
 	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/config"
 	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/handler"
 	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/svc"
@@ -46,6 +47,10 @@ func Routes(scope Scope, runtime http.Handler) []rest.Route {
 	routes := make([]rest.Route, 0, len(all))
 	for _, route := range all {
 		if owns(scope, route.Path) {
+			switch route.Path {
+			case "/api/offline/messages", "/api/offline/messages/ack", "/api/offline/historical/messages":
+				route.Handler = wireid.NormalizeOfflineRequest(route.Handler)
+			}
 			routes = append(routes, route)
 		}
 	}

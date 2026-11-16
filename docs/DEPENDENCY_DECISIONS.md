@@ -111,8 +111,8 @@ Phase 9 validates the complete local runtime with these fixed tags:
 | Canal | `canal/canal-server:v1.1.8` | Least-privilege replication user and restart/catch-up E2E |
 | etcd | `gcr.io/etcd-development/etcd:v3.5.30` | Lease-backed discovery and health checks |
 | Redis | `redis:7.4.2-alpine` | Authenticated single-primary topology and outage/recovery E2E |
-| MinIO | `minio/minio:RELEASE.2025-04-22T22-12-26Z` | Private bucket, presign/upload E2E |
-| MinIO client | `minio/mc:RELEASE.2025-04-16T18-13-26Z` | Idempotent private-bucket initialization |
+| MinIO | `relayim/minio:RELEASE.2025-04-22T22-12-26Z` | Built from upstream commit `f19c534b9f457773dcd043d977433e1a71525c3b`; private bucket, presign/upload E2E |
+| MinIO client | `relayim/mc:RELEASE.2025-04-16T18-13-26Z` | Built from upstream commit `1e78af443bf0443eb177f26421fe081f08d83dc5`; idempotent private-bucket initialization |
 
 The RelayIM service images use the local fixed `phase9` tag because Compose
 builds them from the checked-out commit; they are not pulled mutable artifacts.
@@ -126,6 +126,16 @@ The deployment records:
 
 No performance or security claim follows merely from pinning a tag. Phase 9
 adds no Go module; `go.mod` remains the Go-1.24-compatible phase-8 graph.
+
+Canal v1.1.8's embedded TSDB schema serializer fails on this schema's MySQL
+CHECK constraints. The local Compose stack explicitly disables TSDB and reads
+current table metadata instead; database CHECK constraints remain enabled.
+Schema changes require stopping writers and Canal and draining old-schema
+events before migration. Online DDL replay across schema versions is not
+supported by this local configuration. MySQL remains the authoritative History
+source, so cache catch-up is not a correctness prerequisite. See upstream
+[TSDB semantics](https://github.com/alibaba/canal/wiki/tablemetatsdb) and the
+[CHECK snapshot failure report](https://github.com/alibaba/canal/issues/4675).
 
 ## Observability dependencies
 

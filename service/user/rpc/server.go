@@ -3,7 +3,12 @@ package rpc
 import (
 	"context"
 	"errors"
+	"time"
 
+	"github.com/jiawei-wang-dev/relayim-go/common/auth"
+	"github.com/jiawei-wang-dev/relayim-go/common/event"
+	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
+	"github.com/jiawei-wang-dev/relayim-go/service/message"
 	"github.com/jiawei-wang-dev/relayim-go/service/user/rpc/pb"
 	"github.com/jiawei-wang-dev/relayim-go/service/user/social"
 	"google.golang.org/grpc/codes"
@@ -12,14 +17,61 @@ import (
 
 type Server struct {
 	pb.UnimplementedUserRpcServer
-	social *social.Service
+	social     *social.Service
+	identities MessageIdentityReservation
 }
 
-func NewServer(socialService *social.Service) (*Server, error) {
+type MessageIdentityReservation struct {
+	Store   *message.SQLMessageStore
+	Signer  *auth.IdentitySigner
+	Metrics *relaymetrics.Metrics
+}
+
+func NewServer(socialService *social.Service, identities ...MessageIdentityReservation) (*Server, error) {
 	if socialService == nil {
 		return nil, errors.New("user RPC social service is required")
 	}
-	return &Server{social: socialService}, nil
+	s := &Server{social: socialService}
+	if len(identities) > 0 {
+		s.identities = identities[0]
+	}
+	return s, nil
+}
+
+func (s *Server) ReserveMessageIdentity(ctx context.Context, request *pb.ReserveMessageIdentityReq) (*pb.ReserveMessageIdentityResp, error) {
+	started := time.Now()
+	success := false
+	defer func() {
+		if s.identities.Metrics != nil {
+			s.identities.Metrics.ObserveIdentityReservation(success, time.Since(started))
+		}
+	}()
+	if request == nil || len(request.ProposedEvent) > 512<<10 {
+		return nil, status.Error(codes.InvalidArgument, "invalid canonical proposal")
+	}
+	if s.identities.Store == nil || s.identities.Signer == nil {
+		return nil, status.Error(codes.Unavailable, "message identity store unavailable")
+	}
+	identity, err := s.identities.Signer.VerifyRPC(ctx, pb.UserRpc_ReserveMessageIdentity_FullMethodName, request.ProposedEvent)
+	if err != nil {
+		return nil, status.Error(codes.Unauthenticated, "invalid service identity")
+	}
+	proposed, err := event.DecodeMessage(request.ProposedEvent)
+	if err != nil || proposed.Payload.ClientMessageID == "" {
+		return nil, status.Error(codes.InvalidArgument, "invalid canonical proposal")
+	}
+	if proposed.Payload.SenderID != identity.UserID {
+		return nil, status.Error(codes.PermissionDenied, "sender identity mismatch")
+	}
+	canonical, stored, err := s.identities.Store.ReserveIdentity(ctx, proposed, request.ProposedEvent)
+	if errors.Is(err, message.ErrMessageIdentityConflict) {
+		return nil, status.Error(codes.AlreadyExists, "message identity conflicts")
+	}
+	if err != nil {
+		return nil, status.Error(codes.Unavailable, "message identity store unavailable")
+	}
+	success = true
+	return &pb.ReserveMessageIdentityResp{CanonicalEvent: canonical, Stored: stored}, nil
 }
 
 func (s *Server) GetGroupMemberIds(ctx context.Context, request *pb.SessionIdReq) (*pb.GroupMemberIdsResp, error) {

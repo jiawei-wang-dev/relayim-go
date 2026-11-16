@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jiawei-wang-dev/relayim-go/common/event"
+	"github.com/jiawei-wang-dev/relayim-go/common/wireid"
 )
 
 type ReceiptPublisher interface {
@@ -70,9 +71,9 @@ func NewReceiptHandler(publisher ReceiptPublisher) (*ReceiptHandler, error) {
 }
 
 type inboundReceipt struct {
-	Type      string `json:"type"`
-	MessageID int64  `json:"messageId"`
-	SessionID int64  `json:"sessionId"`
+	Type      string    `json:"type"`
+	MessageID wireid.ID `json:"messageId"`
+	SessionID wireid.ID `json:"sessionId"`
 }
 
 func (h *ReceiptHandler) Handle(ctx context.Context, connection *Connection, payload []byte) []byte {
@@ -92,18 +93,19 @@ func (h *ReceiptHandler) Handle(ctx context.Context, connection *Connection, pay
 	now := h.now().UTC()
 	var err error
 	responseType := inbound.Type + "_ack"
+	messageID, sessionID := int64(inbound.MessageID), int64(inbound.SessionID)
 	switch inbound.Type {
 	case "deliver_ack":
-		err = h.publisher.PublishDelivery(ctx, event.DeliveryAckPayload{MessageID: inbound.MessageID, SessionID: inbound.SessionID, ReceiverUserID: connection.userID, AcknowledgedAt: now})
+		err = h.publisher.PublishDelivery(ctx, event.DeliveryAckPayload{MessageID: messageID, SessionID: sessionID, ReceiverUserID: connection.userID, AcknowledgedAt: now})
 	case "read_ack":
-		err = h.publisher.PublishRead(ctx, event.ReadAckPayload{MessageID: inbound.MessageID, SessionID: inbound.SessionID, ReaderUserID: connection.userID, AcknowledgedAt: now})
+		err = h.publisher.PublishRead(ctx, event.ReadAckPayload{MessageID: messageID, SessionID: sessionID, ReaderUserID: connection.userID, AcknowledgedAt: now})
 	default:
 		return marshalOutbound(Outbound{Type: "error", Success: false, Code: "UNSUPPORTED_FRAME"})
 	}
 	if err != nil {
-		return marshalOutbound(Outbound{Type: responseType, Success: false, Code: "PUBLISH_FAILED", MessageID: inbound.MessageID, SessionID: inbound.SessionID})
+		return marshalOutbound(Outbound{Type: responseType, Success: false, Code: "PUBLISH_FAILED", MessageID: messageID, SessionID: sessionID})
 	}
-	return marshalOutbound(Outbound{Type: responseType, Success: true, MessageID: inbound.MessageID, SessionID: inbound.SessionID})
+	return marshalOutbound(Outbound{Type: responseType, Success: true, MessageID: messageID, SessionID: sessionID})
 }
 
 type FrameDispatcher struct {

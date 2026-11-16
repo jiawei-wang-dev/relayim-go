@@ -95,9 +95,11 @@ func (s *Store) AdvanceSessionACK(ctx context.Context, userID, sessionID, messag
 		return false, errors.New("ACK message id must be positive")
 	}
 	result, err := s.executor(ctx).ExecCtx(ctx, `
-UPDATE user_session
-SET last_ack_message_id = ?, last_ack_time = ?, updated_time = UTC_TIMESTAMP(3)
-WHERE user_id = ? AND session_id = ? AND last_ack_message_id < ?`, messageID, ackTime.UTC(), userID, sessionID, messageID)
+UPDATE user_session AS us
+JOIN message AS m ON m.session_id=us.session_id AND m.message_id=?
+SET us.last_ack_message_id=m.message_id, us.last_ack_offline_sequence=m.offline_sequence,
+    us.last_ack_time=?, us.updated_time=UTC_TIMESTAMP(3)
+WHERE us.user_id=? AND us.session_id=? AND us.status=0 AND us.last_ack_offline_sequence<m.offline_sequence`, messageID, ackTime.UTC(), userID, sessionID)
 	if err != nil {
 		return false, err
 	}

@@ -95,6 +95,27 @@ func TestDeliveryAckPersistsIdempotentlyAndRoutesOnlineSender(t *testing.T) {
 	}
 }
 
+func TestReceiptNotificationFailureDoesNotBlockFollowingStoreEvent(t *testing.T) {
+	ctx := context.Background()
+	receipts := &memoryReceiptStore{deliveries: map[[2]int64]DeliveryReceipt{}}
+	routes := &fakeRoutes{routes: map[int64]OnlineRoute{1: {UserID: 1, NodeID: "node-a", ConnectionID: "a-1"}}}
+	dlq := &fakeDLQ{}
+	handler, _ := NewReceiptHandler(receipts, routes, &fakeStream{errAt: 1}, dlq)
+	store := &fakeMessageStore{}
+	consumer, _ := NewStoreHandlerWithReceipts(store, handler, dlq)
+	if err := consumer.Handle(ctx, deliveryEventBytes(t, 100, 200, 2)); err != nil {
+		t.Fatalf("persisted receipt must allow the consumer to advance: %v", err)
+	}
+	message := testPayload()
+	payload, err := event.EncodeMessage(event.NewMessage("after-receipt", "", "", message.CreatedTime, message))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := consumer.Handle(ctx, payload); err != nil || store.inserted != 1 || len(receipts.deliveries) != 1 {
+		t.Fatalf("insertions=%d receipts=%d err=%v", store.inserted, len(receipts.deliveries), err)
+	}
+}
+
 func TestConcurrentDeliveryAckCreatesOneReceiptAndOfflineStillSucceeds(t *testing.T) {
 	store := &memoryReceiptStore{deliveries: map[[2]int64]DeliveryReceipt{}}
 	handler, _ := NewReceiptHandler(store, &fakeRoutes{routes: map[int64]OnlineRoute{}}, &fakeStream{}, &fakeDLQ{})

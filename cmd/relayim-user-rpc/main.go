@@ -11,10 +11,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jiawei-wang-dev/relayim-go/common/auth"
 	register "github.com/jiawei-wang-dev/relayim-go/common/etcd"
 	"github.com/jiawei-wang-dev/relayim-go/common/idgen"
 	"github.com/jiawei-wang-dev/relayim-go/common/logsafe"
 	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
+	"github.com/jiawei-wang-dev/relayim-go/service/message"
 	userrpc "github.com/jiawei-wang-dev/relayim-go/service/user/rpc"
 	rpcconfig "github.com/jiawei-wang-dev/relayim-go/service/user/rpc/config"
 	"github.com/jiawei-wang-dev/relayim-go/service/user/rpc/pb"
@@ -77,10 +79,22 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	server, err := userrpc.NewServer(socialService)
+	identities, err := message.NewSQLMessageStore(conn)
 	if err != nil {
 		return err
 	}
+	signer, err := auth.NewIdentitySigner(os.Getenv("RELAYIM_INTERNAL_IDENTITY_SECRET"), time.Minute)
+	if err != nil {
+		return err
+	}
+	server, err := userrpc.NewServer(socialService, userrpc.MessageIdentityReservation{Store: identities, Signer: signer, Metrics: metric})
+	if err != nil {
+		return err
+	}
+	maintenanceCtx, cancelMaintenance := context.WithCancel(ctx)
+	maintenanceDone := make(chan struct{})
+	go func() { defer close(maintenanceDone); identities.MaintainIdentities(maintenanceCtx, metric) }()
+	defer func() { cancelMaintenance(); <-maintenanceDone }()
 	registrar, err := register.RegisterService(ctx, register.RegisterOptions{Endpoints: config.EtcdEndpoints, ServiceKey: "/relayim/rpc/user", AdvertiseAddr: config.AdvertiseAddr, LeaseTTL: 10 * time.Second, DialTimeout: 5 * time.Second, ShutdownTimeout: config.ShutdownTimeout})
 	if err != nil {
 		return err

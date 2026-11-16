@@ -1,7 +1,7 @@
 # Offline synchronization and history
 
 MySQL is the complete source of truth for messages, notifications, membership,
-and `last_ack_message_id`. Redis is a rebuildable seven-day acceleration layer.
+and the Offline cursor. Redis is a rebuildable seven-day acceleration layer.
 The Offline process owns the message Store consumer, notification Store
 consumer, notification Outbox publisher, Canal projection, and authenticated
 HTTP API; all are supervised by the same cancellation tree and readiness
@@ -9,16 +9,22 @@ requires every runner.
 
 ## Pull and ACK
 
-The authoritative pull condition is `message_id > last_ack_message_id` for the
-authenticated user/session membership. Pull never changes the cursor. After a
-client durably saves the response it calls `POST /api/offline/messages/ack`.
-ACK verifies that the target message exists in that session, uses
-`GREATEST(last_ack_message_id, ?)` under a membership predicate, and returns the
-stored value. A smaller/repeated ACK is successful, concurrent ACKs converge on
-the maximum, and an unknown forward boundary is rejected. ACK updates only the
-authenticated member's `user_session` row. It never deletes the session-wide
-Redis history used by other members; the shared ZSet/Hash is pruned solely by
-the seven-day retention boundary during projection writes.
+Pull reads `offline_sequence > last_ack_offline_sequence` in ascending sequence
+order for the authenticated membership. The Store Consumer allocates the
+MySQL auto-increment sequence under a per-session transaction lock, so a
+second writer for that session cannot commit a later position first. Gaps
+between sequence values are valid. A client durably saves a pulled page, then
+submits the last item’s `messageId` to `POST /api/offline/messages/ack`.
+The server resolves that ID to its session sequence and conditionally advances
+the two stored fields together. Older or repeated positions are idempotent.
+The returned `lastAckMessageId` is opaque and can decrease numerically when
+a smaller Snowflake ID was persisted later. Offline ACK affects one member.
+The shared ZSet/Hash is pruned by retention during projection writes.
+
+Migration 000008 resets old Offline ACKs once to replay existing history.
+Clients should discard queued pre-upgrade ACKs, deduplicate this replay by
+`messageId` and ACK the final item of each durably saved page. Stop existing message writers and Offline API
+instances before migrating, then deploy the updated services together.
 
 Because summaries and unread counts are recomputed from MySQL and reads do not
 delete state, a process/client failure after reading but before returning or
@@ -37,9 +43,10 @@ WHERE session_id = ?
 ORDER BY created_time DESC, message_id DESC
 ```
 
-The limit is at most 100. Membership is checked before either cache or database
-access. Hot Redis rows and MySQL rows are merged by `messageId`, sorted by the
-same tuple, and trimmed; a Redis error falls back to MySQL. Phase-7 E2E records
+The limit is at most 100. After membership validation, an indexed MySQL query
+selects the ordered page of message IDs. Redis supplies exact-ID bodies with
+one HMGET. A single MySQL batch query fills any misses and the response follows
+the original SQL order. Phase-7 E2E records
 an `EXPLAIN` using `idx_message_session_cursor` and covers same-millisecond and
 seven-day-boundary rows.
 
@@ -47,8 +54,7 @@ seven-day-boundary rows.
 
 History enriches only single-chat messages sent by the authenticated requester.
 The server derives the unique peer from the active `session`/`user_session`
-membership; no client-provided peer identity is accepted. After the Redis/MySQL
-message page is merged and trimmed, History performs at most one receipt query
+membership. Once all page bodies are assembled, History performs at most one receipt query
 for all applicable message IDs and one query for that peer's read cursor:
 
 ```sql
@@ -69,8 +75,11 @@ advance rather than the read time of every preceding message.
 Inbound messages and group History omit these status fields. A receipt/read
 database failure fails History instead of being misreported as `false`. Redis
 continues to cache message bodies only; MySQL receipts and read cursors remain
-the ACK source of truth. Offline Pull and `last_ack_message_id` do not use this
-enrichment and are unchanged.
+the ACK source of truth. Offline Pull uses its own synchronization position.
+
+For browser message APIs, append `?idFormat=string` to History, Offline Data,
+Pull or ACK. The response emits message and session identifiers as decimal
+strings. The request bodies accept both decimal strings and exact JSON integers.
 
 ## Notifications
 

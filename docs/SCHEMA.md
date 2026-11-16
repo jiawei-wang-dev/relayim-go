@@ -57,10 +57,11 @@ The unique directed friend-application pair is the concurrency barrier. A
 repeat updates or conditionally transitions the existing row rather than
 creating a second effective request.
 
-`last_ack_message_id` starts at zero. Offline verifies the message boundary in
-the same session and updates with `GREATEST`, so stale ACKs cannot move the
-cursor backward and concurrent ACKs converge on the maximum. Pull uses exact
-`message_id > last_ack_message_id`; history uses the indexed composite
+`last_ack_offline_sequence` starts at zero. Offline resolves the ACK's
+message ID to its sequence in the same session, then updates both fields only
+when the sequence advances. Pull uses `offline_sequence > last_ack_offline_sequence`
+with `idx_message_session_offline`. Store acquires a per-session lock before
+the insert to keep the sequence aligned with commit visibility. History uses the indexed composite
 `(session_id,created_time,message_id)` predicate and order. Phase-7 MySQL E2E
 confirms `idx_message_session_cursor` in `EXPLAIN`.
 

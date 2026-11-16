@@ -63,14 +63,14 @@ func TestUserRPCWireContract(t *testing.T) {
 	if service.FullName() != protoreflect.FullName("user.UserRpc") {
 		t.Fatalf("wire service name changed: %s", service.FullName())
 	}
-	if service.Methods().Len() != 6 {
-		t.Fatalf("RPC method count changed: got %d want 6", service.Methods().Len())
+	if service.Methods().Len() != 7 {
+		t.Fatalf("RPC method count changed: got %d want 7", service.Methods().Len())
 	}
 	got := make([]string, 0, service.Methods().Len())
 	for index := 0; index < service.Methods().Len(); index++ {
 		got = append(got, string(service.Methods().Get(index).Name()))
 	}
-	want := []string{"GetGroupMemberIds", "GetUserInfo", "BatchGetUserInfos", "GetUserSessionRole", "ValidateSingleMessage", "ValidateGroupMessage"}
+	want := []string{"GetGroupMemberIds", "GetUserInfo", "BatchGetUserInfos", "GetUserSessionRole", "ValidateSingleMessage", "ValidateGroupMessage", "ReserveMessageIdentity"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("RPC methods changed: got %v want %v", got, want)
 	}
@@ -101,6 +101,9 @@ func TestUserRPCWireContract(t *testing.T) {
 		{(&pb.BatchUserInfoItem{}).ProtoReflect().Descriptor(), "nickname", 2},
 		{(&pb.BatchUserInfoItem{}).ProtoReflect().Descriptor(), "avatar", 3},
 		{(&pb.BatchGetUserInfosResp{}).ProtoReflect().Descriptor(), "users", 1},
+		{(&pb.ReserveMessageIdentityReq{}).ProtoReflect().Descriptor(), "proposed_event", 1},
+		{(&pb.ReserveMessageIdentityResp{}).ProtoReflect().Descriptor(), "canonical_event", 1},
+		{(&pb.ReserveMessageIdentityResp{}).ProtoReflect().Descriptor(), "stored", 2},
 	} {
 		assertFieldNumber(t, field.message, field.name, field.number)
 	}

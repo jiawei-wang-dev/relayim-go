@@ -1,0 +1,70 @@
+name: RelayIM checks
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test ./...
+      - run: go vet ./...
+      - run: go test -race ./...
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test frontend/*.test.js
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make e2e
+
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --prefix "$RUNNER_TEMP/relayim-browser" playwright@1.56.1 --no-audit --no-fund
+      - run: "$RUNNER_TEMP/relayim-browser/node_modules/.bin/playwright install --with-deps chromium"
+      - run: node scripts/browser-smoke.mjs
+        env:
+          RELAYIM_PLAYWRIGHT_MODULE: ${{ runner.temp }}/relayim-browser/node_modules/playwright/index.mjs
+
+  mysql:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0.45
+        env:
+          MYSQL_ROOT_PASSWORD: relayim-ci-only
+          MYSQL_ROOT_HOST: "%"
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="mysqladmin ping --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test ./tests/schema -run TestMySQL -count=1 -timeout=5m
+        env:
+          RELAYIM_TEST_MYSQL_ADMIN_DSN: root:relayim-ci-only@tcp(127.0.0.1:${{ job.services.mysql.ports[3306] }})/

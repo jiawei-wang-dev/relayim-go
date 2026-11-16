@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jiawei-wang-dev/relayim-go/common/event"
@@ -190,9 +191,7 @@ func (h *ReceiptHandler) Handle(ctx context.Context, payload []byte) error {
 		if encodeErr != nil {
 			return encodeErr
 		}
-		if err = h.notify(ctx, receipt.SenderID, receipt.MessageID, notification); err != nil {
-			return err
-		}
+		h.notifyOnline(ctx, receipt.SenderID, receipt.MessageID, notification)
 		return h.notifyResult(ctx, "deliver_ack", true, "", receipt.ReceiverUserID, receipt.SessionID, receipt.MessageID)
 	case event.ReadAckEventType:
 		value, decodeErr := event.DecodeReadAck(payload)
@@ -207,13 +206,11 @@ func (h *ReceiptHandler) Handle(ctx context.Context, payload []byte) error {
 			return storeErr
 		}
 		if cursor.SessionType == 0 {
-			notification, encodeErr := event.EncodeReadAckNotification(cursor.SessionID, cursor.MessageID, cursor.ReaderUserID, cursor.ReadAt)
+			notification, encodeErr := event.EncodeReadAckNotification(cursor.SessionID, cursor.MessageID, cursor.ReaderUserID, cursor.ReadAt, cursor.MessageCreatedAt)
 			if encodeErr != nil {
 				return encodeErr
 			}
-			if err = h.notify(ctx, cursor.PeerUserID, cursor.MessageID, notification); err != nil {
-				return err
-			}
+			h.notifyOnline(ctx, cursor.PeerUserID, cursor.MessageID, notification)
 		}
 		return h.notifyResult(ctx, "read_ack", true, "", cursor.ReaderUserID, cursor.SessionID, cursor.MessageID)
 	default:
@@ -226,7 +223,8 @@ func (h *ReceiptHandler) notifyResult(ctx context.Context, ackType string, succe
 	if err != nil {
 		return err
 	}
-	return h.notify(ctx, userID, messageID, payload)
+	h.notifyOnline(ctx, userID, messageID, payload)
+	return nil
 }
 
 func (h *ReceiptHandler) rejectBusiness(ctx context.Context, payload []byte, eventType, ackType, code string, userID, sessionID, messageID int64) error {
@@ -264,6 +262,16 @@ func (h *ReceiptHandler) notify(ctx context.Context, userID, messageID int64, pa
 		return nil
 	}
 	return h.stream.Add(ctx, Delivery{MessageID: messageID, UserID: userID, NodeID: route.NodeID, ConnectionID: route.ConnectionID, EventJSON: string(payload)})
+}
+
+func (h *ReceiptHandler) notifyOnline(ctx context.Context, userID, messageID int64, payload []byte) {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if err := h.notify(ctx, userID, messageID, payload); err != nil {
+		// History recovers committed receipt state. A failed online push
+		// must not hold the shared Store Consumer on this Kafka offset.
+		slog.WarnContext(ctx, "receipt notification unavailable", "message_id", messageID)
+	}
 }
 
 func (h *ReceiptHandler) reject(ctx context.Context, payload []byte, eventType, code string) error {
