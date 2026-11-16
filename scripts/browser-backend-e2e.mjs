@@ -86,6 +86,19 @@ try{
   await b.page.locator('#new-messages').click();await anchorRow.locator('[aria-label="已读"]').waitFor();
   console.log('PASS real incoming message preserves historical reading position and requires navigation before ReadAck');
 
+  await b.page.evaluate(async()=>{
+    const el=document.querySelector('.transcript');window.__readingTrace=[];
+    const trace=(kind,messageID)=>{
+      const target=messageID && document.querySelector('[data-message-id="'+CSS.escape(String(messageID))+'"]');
+      window.__readingTrace.push({kind,messageID,top:el.scrollTop,height:el.clientHeight,total:el.scrollHeight,focus:document.activeElement.id,bounds:el.getBoundingClientRect().toJSON(),target:target?.getBoundingClientRect().toJSON(),stack:new Error().stack});
+      if(window.__readingTrace.length>40)window.__readingTrace.shift();
+    };
+    const descriptor=Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop');
+    if(descriptor?.set)Object.defineProperty(Element.prototype,'scrollTop',{...descriptor,set(value){descriptor.set.call(this,value);if(this===el)trace('scrollTop='+value);}});
+    el.addEventListener('scroll',()=>trace('scroll'),{passive:true});
+    const {ReceiptQueue}=await import('/receipt-queue.js'), enqueue=ReceiptQueue.prototype.enqueue;
+    ReceiptQueue.prototype.enqueue=function(...args){if(args[0]==='read_ack')trace('read_enqueue',args[2]);return enqueue.apply(this,args);};
+  });
   // Independent headless contexts may each report focus. Keep B away from the
   // new row explicitly so a legitimate ReadAck cannot supersede DeliverAck.
   await b.page.setViewportSize({width:1280,height:600});
@@ -185,6 +198,7 @@ try{
       notice:document.querySelector('#notice')?.textContent,
       loginError:document.querySelector('#login-error')?.textContent,
       messages:[...document.querySelectorAll('#messages article')].map(el=>el.textContent),
+      readingTrace:window.__readingTrace,connections:window.__connections,
       sent:window.__sent,received:window.__received,
     })).catch(()=>({closed:true})));
   }
