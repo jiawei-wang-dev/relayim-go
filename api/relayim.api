@@ -82,8 +82,7 @@ type UploadUrlResponse {
 
 type UpdateAvatarRequest {
 	Uri string `json:"uri"`
-	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
-	UserId int64 `json:"userId"`
+	// Identity comes exclusively from the authenticated context, not the body.
 }
 
 type GetBalanceDetailRequest {

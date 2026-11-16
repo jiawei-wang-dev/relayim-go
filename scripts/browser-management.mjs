@@ -13,8 +13,13 @@ try {
   const context=await browser.newContext({viewport:{width:1280,height:900}}),page=await context.newPage(),errors=[];
   page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(15000);
   await context.addInitScript(()=>{window.framesSent=[];window.WebSocket=class{static OPEN=1;constructor(){this.readyState=1;setTimeout(()=>this.onopen?.(),20);}send(body){window.framesSent.push(body);}close(){this.readyState=3;}};});
-  let owner='1001', blocked=false, role=0, delayedProfile, delayProfile=false, notifications=['726913028331520155','726913028331520156','726913028331520157'];
+  let owner='1001', blocked=false, role=0, avatarSaved=false, delayedProfile, delayProfile=false, notifications=['726913028331520155','726913028331520156','726913028331520157'];
+  const avatarBytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1cAAAAASUVORK5CYII=','base64');
   const calls=[];
+  await context.route('**/avatar-object',async route=>{
+    if(route.request().method()==='PUT'){assert.deepEqual(route.request().postDataBuffer(),avatarBytes);await route.fulfill({status:200,body:''});}
+    else await route.fulfill({status:200,contentType:'image/png',body:avatarBytes});
+  });
   await context.route('**/api/**',async route=>{
     const request=route.request(),url=new URL(request.url()),path=url.pathname,body=request.postData()?parseWire(request.postData()):undefined;calls.push({path,body,method:request.method()});
     if(path==='/api/user/getUserInfo' && delayProfile){delayProfile=false;await new Promise(resolve=>{delayedProfile=resolve;});await route.fulfill({status:401,json:{code:1,message:'expired previous login'}});return;}
@@ -22,7 +27,9 @@ try {
     if(['/api/user/loginPassword','/api/user/loginCode','/api/user/register'].includes(path)){owner=body.account.startsWith('other')?'1009':'1001';data={userId:owner,token:'fixture-'+owner,nickname:'Test'};}
     else if(path==='/api/user/sendCaptcha')data='event';
     else if(path==='/api/user/logout' || path==='/api/user/updatePassword')data=true;
-    else if(path==='/api/user/getUserInfo')data={userId:owner,nickname:'Test',account:'te***@example.com',description:'My profile'};
+    else if(path==='/api/user/getUserInfo')data={userId:owner,nickname:'Test',account:'te***@example.com',description:'My profile',...(avatarSaved?{avatarPreviewUrl:'http://minio:9000/private-preview'}:{})};
+    else if(path==='/api/user/uploadUrl')data={uploadUrl:'http://minio:9000/fixture-upload',downloadUrl:'http://localhost:19000/relayim/avatar/'+owner+'/owned.png'};
+    else if(path==='/api/user/update/avatar'){assert.deepEqual(Object.keys(body),['uri']);avatarSaved=true;data=true;}
     else if(path.endsWith('/applyCount'))data=2;
     else if(path.endsWith('/unread/count'))data=notifications.length;
     else if(path.endsWith('/unread'))data=notifications.map(notificationId=>({notificationId,type:1,createdTime:'2026-11-17',content:{sessionId:'2001'}}));
@@ -43,7 +50,11 @@ try {
     await route.fulfill({json:{code:0,message:'ok',data}});
   });
   async function login(email='test@example.com',mode='password'){
-    await page.locator('#connect').click();await page.locator('#auth-mode').selectOption(mode);await page.locator('#credentials [name=account]').fill(email);
+    await page.locator('#connect').click();
+    if(await page.locator('#auth-mode').inputValue()==='password'){
+      assert.equal(await page.locator('#auth-code').isVisible(),false);assert.equal(await page.locator('#auth-confirm').isVisible(),false);
+    }
+    await page.locator('#auth-mode').selectOption(mode);await page.locator('#credentials [name=account]').fill(email);
     if(mode!=='code')await page.locator('#credentials [name=password]').fill('Relay1234');
     if(mode==='register'){await page.locator('#credentials [name=confirmPassword]').fill('Relay1234');await page.locator('[name=nickname]').fill('Test');}
     if(mode!=='password')await page.locator('[name=code]').fill('123456');
@@ -96,6 +107,9 @@ try {
   await page.setViewportSize({width:390,height:844});
   const bounds=await page.locator('#account-center').evaluate(el=>({width:el.clientWidth,content:el.scrollWidth,right:el.getBoundingClientRect().right,viewport:innerWidth}));
   assert.ok(bounds.content<=bounds.width && bounds.right<=bounds.viewport,'mobile account fields overflow their dialog');
+  await page.locator('[name=avatar]').setInputFiles({name:'avatar.png',mimeType:'image/png',buffer:avatarBytes});await page.locator('#avatar-form button').click();await page.getByText('头像已更新',{exact:true}).waitFor();
+  await page.waitForFunction(()=>document.querySelector('.profile-avatar')?.naturalWidth>0);
+  assert.equal(avatarSaved,true);
   await page.locator('[name=oldPassword]').fill('Relay1234');await page.locator('[name=newPassword]').fill('Relay5678');await page.locator('#password-form [name=confirmPassword]').fill('Relay5678');await page.locator('#password-form button').click();
   await page.getByText('密码已修改，原登录已失效，请使用新密码登录',{exact:true}).waitFor();assert.equal(await page.locator('#login').evaluate(el=>el.open),true);
   assert.deepEqual(errors,[]);

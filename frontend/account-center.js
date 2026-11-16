@@ -54,7 +54,8 @@ export function accountCenter({ api, account, expired, changed }) {
       const response = await fetch('/avatar-object', { method: 'PUT', headers: { 'X-Avatar-URL': target.uploadUrl, 'Content-Type': file.type }, body: file });
       if (!response.ok) throw new Error('头像上传失败，请重试');
       if (!current()) return;
-      await api('/api/user/update/avatar', { uri: target.downloadUrl, userId: String(owner.userId) }, owner.token);
+      // Runtime handler accepts only URI; authenticated identity owns the object.
+      await api('/api/user/update/avatar', { uri: target.downloadUrl }, owner.token);
       if (!current()) return;
       owner.avatar = target.downloadUrl; form.reset(); changed(); await show();
       if (account() === owner && dialog.open) $('account-notice').textContent = '头像已更新';

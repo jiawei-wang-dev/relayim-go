@@ -388,8 +388,7 @@ type TokenResponse struct {
 }
 
 type UpdateAvatarRequest struct {
-	Uri    string `json:"uri"`
-	UserId int64  `json:"userId"`
+	Uri string `json:"uri"`
 }
 
 type UploadUrlResponse struct {

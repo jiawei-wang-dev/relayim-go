@@ -151,7 +151,7 @@ function render(bottom = false) {
   renderedThread=active;
   renderList();
   $('chat-title').textContent = active?.name || '选择会话';
-  $('chat-subtitle').textContent = active ? (active.kind ? (active.members ? `群聊 · ${active.members} 位成员` : '群聊') : active.blocked ? '私聊 · 已拉黑，请在通讯录解除拉黑后发送' : '私聊') : '';
+  $('chat-subtitle').textContent = active ? (active.kind ? (active.members ? `群聊 · ${active.members} 位成员` : '群聊') : active.blocked ? '私聊 · 已拉黑' : '私聊') : '';
   $('chat-avatar').hidden = !active;
   if (active) avatar($('chat-avatar'), active.name, active.color);
   $('demo-tools').hidden = Boolean(account);
@@ -884,7 +884,7 @@ $('connect').onclick = $('account').onclick = () => {
   $('login-error').textContent = '';
   $('sign-out').hidden = !account;
   $('sign-in').hidden = Boolean(account);
-  for (const label of $('credentials').querySelectorAll('label')) label.hidden = Boolean(account);
+  authMode();
   $('login').showModal();
 };
 $('close').onclick = () => $('login').close();
