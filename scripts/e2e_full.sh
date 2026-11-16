@@ -74,12 +74,25 @@ done
 echo 'e2e: initialization verified'
 
 register() {
-  label=$1 account="full-${label}-$(date +%s)-$RANDOM@example.com"
-  curl -fsS "$gateway_url/api/user/sendCaptcha?purpose=register&account=$account" >/dev/null
-  for _ in $(seq 1 40); do code="$(awk -F'|' -v account="$account" '$1==account&&$2=="register"{v=$3}END{print v}' "$runtime_dir/verification.delivery" 2>/dev/null || true)"; [[ ${#code} -eq 6 ]] && break; sleep .2; done
+  local label="$1" account code=""
+  account="full-${label}-$(date +%s)-$RANDOM@example.com"
+  curl -fsS "$gateway_url/api/user/sendCaptcha?purpose=register&account=$account" >/dev/null || return 1
+  # FileSender deliberately creates a 0600 file. Linux host/container UIDs
+  # differ; read as the app user inside the container, never weaken its mode.
+  for _ in $(seq 1 40); do
+    code="$("${compose[@]}" exec -T relayim-user-api awk -F'|' -v account="$account" '$1==account&&$2=="register"{v=$3}END{print v}' /runtime/verification.delivery 2>/dev/null || true)"
+    [[ "$code" =~ ^[0-9]{6}$ ]] && break
+    sleep .2
+  done
+  [[ "$code" =~ ^[0-9]{6}$ ]] || { echo 'e2e: test verification delivery unavailable' >&2; return 1; }
   curl -fsS "$gateway_url/api/user/register" -H 'Content-Type: application/json' -d "{\"account\":\"$account\",\"password\":\"Relay1234\",\"confirmPassword\":\"Relay1234\",\"code\":\"$code\",\"nickname\":\"Full $label\"}" | jq -er --arg account "$account" '[.data.userId,.data.token,.data.refreshToken,$account]|@tsv'
 }
-IFS=$'\t' read -r user_a token_a refresh_a account_a <<<"$(register a)"; IFS=$'\t' read -r user_b token_b refresh_b account_b <<<"$(register b)"; IFS=$'\t' read -r user_c token_c refresh_c account_c <<<"$(register c)"
+registered_a="$(register a)"
+registered_b="$(register b)"
+registered_c="$(register c)"
+IFS=$'\t' read -r user_a token_a refresh_a account_a <<<"$registered_a"
+IFS=$'\t' read -r user_b token_b refresh_b account_b <<<"$registered_b"
+IFS=$'\t' read -r user_c token_c refresh_c account_c <<<"$registered_c"
 echo 'e2e: users registered'
 login="$(curl -fsS "$gateway_url/api/user/loginPassword" -H 'Content-Type: application/json' -d "{\"account\":\"$account_a\",\"password\":\"Relay1234\"}")"
 [[ "$(jq -er '.data.userId' <<<"$login")" == "$user_a" ]]; token_a="$(jq -er '.data.token' <<<"$login")"; refresh_a="$(jq -er '.data.refreshToken' <<<"$login")"
