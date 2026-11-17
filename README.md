@@ -11,6 +11,7 @@
   <a href="./README_EN.md">English</a> ·
   <a href="./docs/ARCHITECTURE.md">Architecture</a> ·
   <a href="#快速启动">Quick Start</a> ·
+  <a href="#运行截图">运行截图</a> ·
   <a href="#可观测性">Observability</a>
 </p>
 
@@ -73,6 +74,26 @@ make e2e
 完整环境变量说明见 [Configuration](docs/CONFIGURATION.md)，运行与恢复流程见 [Operations](docs/OPERATIONS.md)。
 
 </details>
+
+## 运行截图
+
+以下截图来自本地运行的 RelayIM Web。登录后使用真实后端收发消息，截图中的联系人和聊天内容均为测试数据。启动网页客户端见 [前端使用说明](frontend/README.md)。
+
+### 登录
+
+<img src="./docs/assets/relayim-ui-login.png" width="900" alt="RelayIM 登录弹窗，展示登录方式、账号和密码输入框">
+
+### 联系人与群聊入口
+
+<img src="./docs/assets/relayim-ui-contacts.png" width="900" alt="RelayIM 通讯录，包含好友列表、好友申请和创建群聊入口">
+
+### 单聊
+
+<img src="./docs/assets/relayim-ui-direct.png" width="900" alt="RelayIM 单聊，展示双方消息、发送状态和会话管理入口">
+
+### 群聊
+
+<img src="./docs/assets/relayim-ui-group.png" width="900" alt="RelayIM 群聊，展示群消息、发言人、成员人数和群成员入口">
 
 ## 总体架构
 
