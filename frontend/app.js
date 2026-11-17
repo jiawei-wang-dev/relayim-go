@@ -877,13 +877,22 @@ $('back').onclick = $('home').onclick = () => {
 $('reload').onclick = () => { if (account) sync(); else renderList(); };
 $('connect').onclick = $('account').onclick = () => {
   if(account){accounts.show();return;}
-  $('login-error').textContent = '';
-  $('sign-out').hidden = !account;
-  $('sign-in').hidden = Boolean(account);
-  authMode();
-  $('login').showModal();
+  showLogin();
 };
-$('close').onclick = () => $('login').close();
+function showLogin(message=''){
+  workspace.hidden=true;
+  workspace.classList.remove('open');
+  $('login').hidden=false;
+  $('credentials').reset();
+  authMode();
+  $('login-error').textContent=message;
+}
+$('enter-demo').onclick=()=>{
+  if($('sign-in').disabled)return;
+  $('login').hidden=true;workspace.hidden=false;
+  $('connection').textContent='演示模式';$('account').textContent='林';
+  demo();
+};
 function authMode(){
   const mode=$('auth-mode').value;
   for(const [key,show] of [['password',mode!=='code'],['confirm',mode==='register'],['nickname',mode==='register'],['code',mode!=='password']]){
@@ -925,7 +934,7 @@ $('credentials').onsubmit = async (event) => {
     preferences=new Map((await messageStore.preferences(id(owner.userId))).map(row=>[row.sessionID,row]));
     $('credentials').reset();
     authMode();
-    $('login').close();
+    $('login').hidden=true;
     threads = new Map();
     resetFilters();
     active = undefined;
@@ -933,6 +942,7 @@ $('credentials').onsubmit = async (event) => {
     $('draft').value = '';
     $('account').textContent = Array.from(account.nickname || account.account || '我')[0];
     $('connect').textContent = '管理账号 ↗';
+    workspace.hidden=false;
     connect();
     render();
     sync();
@@ -954,13 +964,13 @@ $('sign-out').onclick = async () => {
     socket = undefined;
     oldSocket?.close();
     clearTimeout(reconnect);
-    $('connection').textContent = '演示模式';
+    $('connection').textContent = '未登录';
     $('connect').textContent = '连接账号 ↗';
     $('account').textContent = '林';
     $('draft').value = $('notice').textContent = '';
-    $('login').close();
     notifications.close();
-    demo();
+    threads.clear();active=undefined;
+    showLogin();render();
   } catch (error) {
     $('login-error').textContent = error.message;
     if($('account-center').open)$('account-notice').textContent=error.message;
@@ -981,7 +991,8 @@ function expireAccount() {
   $('connect').textContent = '连接账号 ↗';
   $('account').textContent = '我';
   $('draft').value='';
-  demo();
+  threads.clear();active=undefined;
+  showLogin('登录已失效，请重新登录');render();
 }
 function closePanels(){
   social.close();accounts.close();notifications.close();
@@ -991,4 +1002,4 @@ function resetFilters(){
   tab='all';$('filter').value='';
   for(const button of document.querySelectorAll('[data-tab]'))button.setAttribute('aria-pressed',String(button.dataset.tab==='all'));
 }
-demo();
+authMode();

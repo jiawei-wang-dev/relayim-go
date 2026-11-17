@@ -50,7 +50,7 @@ try {
     await route.fulfill({json:{code:0,message:'ok',data}});
   });
   async function login(email='test@example.com',mode='password'){
-    await page.locator('#connect').click();
+    await page.locator('#login').waitFor();
     if(await page.locator('#auth-mode').inputValue()==='password'){
       assert.equal(await page.locator('#auth-code').isVisible(),false);assert.equal(await page.locator('#auth-confirm').isVisible(),false);
     }
@@ -60,8 +60,14 @@ try {
     if(mode!=='password')await page.locator('[name=code]').fill('123456');
     await page.locator('#sign-in').click();await page.getByRole('button',{name:/Team/}).waitFor();await page.waitForFunction(()=>document.querySelector('#connection').textContent==='实时连接');
   }
-  async function logout(){await page.locator('#account').click();await page.locator('#account-sign-out').click();await page.waitForFunction(()=>document.querySelector('#connection').textContent==='演示模式');}
-  await page.goto(origin);await login();await page.getByRole('button',{name:/Peer/}).click();
+  async function logout(){await page.locator('#account').click();await page.locator('#account-sign-out').click();await page.locator('#login').waitFor();}
+  await page.goto(origin);await page.locator('#login').waitFor();
+  assert.equal(await page.locator('.workspace').isVisible(),false);
+  assert.equal(await page.locator('#threads .thread').count(),0);
+  await page.locator('#enter-demo').click();await page.getByRole('button',{name:/产品协作组/}).waitFor();
+  assert.equal(await page.locator('#login').isVisible(),false);
+  await page.locator('#connect').click();assert.equal(await page.locator('.workspace').isVisible(),false);
+  await login();await page.getByRole('button',{name:/Peer/}).click();
   await page.locator('#draft').fill('retained draft');
   await page.evaluate(async()=>{const {messageStore}=await import('/storage.js');await messageStore.putOutgoing('1001',{clientMessageId:'keep-pending',sessionId:'2001',content:'pending',createdTime:new Date().toISOString()});});
   await page.locator('#conversation-manage').click();
@@ -100,7 +106,7 @@ try {
   delayProfile=true;const requested=page.waitForRequest(request=>request.url().endsWith('/api/user/getUserInfo'));await page.locator('#account').click();await requested;
   // Keep the previous profile request outstanding across logout/login. A late
   // 401 for its token must not expire the new authenticated account.
-  await page.locator('#account-sign-out').click();await page.waitForFunction(()=>document.querySelector('#connection').textContent==='演示模式');
+  await page.locator('#account-sign-out').click();await page.locator('#login').waitFor();
   await login('test@example.com','register');assert.ok(calls.some(call=>call.path==='/api/user/register'));
   assert.equal(typeof delayedProfile,'function');delayedProfile();await page.waitForTimeout(150);assert.equal(await page.locator('#connection').textContent(),'实时连接');
   await page.locator('#account').click();await page.getByText('简介：My profile',{exact:true}).waitFor();
@@ -111,7 +117,7 @@ try {
   await page.waitForFunction(()=>document.querySelector('.profile-avatar')?.naturalWidth>0);
   assert.equal(avatarSaved,true);
   await page.locator('[name=oldPassword]').fill('Relay1234');await page.locator('[name=newPassword]').fill('Relay5678');await page.locator('#password-form [name=confirmPassword]').fill('Relay5678');await page.locator('#password-form button').click();
-  await page.getByText('密码已修改，原登录已失效，请使用新密码登录',{exact:true}).waitFor();assert.equal(await page.locator('#login').evaluate(el=>el.open),true);
+  await page.getByText('密码已修改，原登录已失效，请使用新密码登录',{exact:true}).waitFor();assert.equal(await page.locator('#login').isVisible(),true);assert.equal(await page.locator('.workspace').isVisible(),false);
   assert.deepEqual(errors,[]);
   console.log('PASS account registration/code login/profile/password invalidation, stale-login isolation and mobile layout');
 } finally { await browser?.close();if(server.exitCode===null){const stopped=once(server,'exit');server.kill();await stopped;} }

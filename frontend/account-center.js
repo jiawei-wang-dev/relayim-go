@@ -67,7 +67,7 @@ export function accountCenter({ api, account, expired, changed }) {
       if (values.newPassword !== values.confirmPassword) throw new Error('两次新密码不一致');
       await api('/api/user/updatePassword', { oldPassword: values.oldPassword, newPassword: values.newPassword }, owner.token);
       if (!current()) return;
-      form.reset(); expired(); document.getElementById('connect').click(); $('login-error').textContent = '密码已修改，原登录已失效，请使用新密码登录';
+      form.reset(); expired(); $('login-error').textContent = '密码已修改，原登录已失效，请使用新密码登录';
     });
   };
   $('account-close').onclick = () => dialog.close();

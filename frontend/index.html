@@ -5,7 +5,7 @@
 <title>RelayIM · 消息</title><link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<div class="workspace">
+<div class="workspace" hidden>
   <nav class="rail" aria-label="工作区">
     <div class="mark" aria-label="RelayIM">R<span>.</span></div>
     <button id="home" class="rail-button current" title="消息" aria-label="消息">▤</button>
@@ -52,9 +52,20 @@
     </form>
   </main>
 </div>
-<dialog id="login">
+<main id="login" class="auth-page" aria-labelledby="auth-title">
+  <section class="auth-intro" aria-labelledby="auth-brand">
+    <div class="auth-brand"><span aria-hidden="true">R.</span> RelayIM</div>
+    <div>
+      <p class="auth-kicker">实时通信工作台</p>
+      <h1 id="auth-brand">对话，<br class="auth-break">从这里开始。</h1>
+      <p class="auth-description">从一对一聊天到群组协作，把消息和联系放在同一个地方。</p>
+    </div>
+    <p class="auth-features">单聊与群聊 <span aria-hidden="true">·</span> 消息回执 <span aria-hidden="true">·</span> 离线同步</p>
+  </section>
   <form id="credentials">
-    <div class="dialog-head"><h2>连接 RelayIM</h2><button id="close" type="button" aria-label="关闭">×</button></div>
+    <p class="auth-kicker">账号入口</p>
+    <h2 id="auth-title">登录 RelayIM</h2>
+    <p class="auth-help">登录后查看你的联系人与会话。</p>
     <label id="auth-mode-label">登录方式<select id="auth-mode"><option value="password">密码登录</option><option value="code">验证码登录</option><option value="register">注册账号</option></select></label>
     <label>账号<input name="account" autocomplete="username" required></label>
     <label id="auth-password">密码<input name="password" type="password" autocomplete="current-password" required></label>
@@ -63,9 +74,10 @@
     <label id="auth-code" hidden>验证码<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" disabled><button id="send-code" type="button">获取验证码</button></label>
     <p id="login-error" role="status"></p>
     <button id="sign-in" type="submit">登录</button>
-    <button id="sign-out" type="button" hidden>退出账号并返回演示</button>
+    <button id="sign-out" type="button" hidden>退出账号</button>
+    <div class="auth-demo"><button id="enter-demo" type="button">免登录体验演示 →</button><small>仅使用示例数据，不连接你的账号。</small></div>
   </form>
-</dialog>
+</main>
 <dialog id="account-center" aria-labelledby="account-title">
   <div class="dialog-head"><h2 id="account-title">账号中心</h2><button id="account-close" type="button" aria-label="关闭账号中心">×</button></div>
   <p id="account-notice" role="status"></p><div id="account-profile"></div>

@@ -34,7 +34,7 @@ async function serve(realtime) {
   for(let attempt=0;;attempt++){try{if((await fetch(origin)).ok)return origin;}catch{}if(attempt>50)throw new Error('browser proxy not ready');await new Promise(resolve=>setTimeout(resolve,100));}
 }
 async function signIn(page,origin,email){
-  await page.goto(origin);await page.locator('#connect').click();await page.locator('[name=account]').fill(email);await page.locator('[name=password]').fill(process.env.RELAYIM_BROWSER_PASSWORD);
+  await page.goto(origin);await page.locator('#login').waitFor();await page.locator('[name=account]').fill(email);await page.locator('[name=password]').fill(process.env.RELAYIM_BROWSER_PASSWORD);
   await page.locator('#sign-in').click();await page.waitForFunction(()=>document.querySelector('#connection').textContent==='实时连接' || document.querySelector('#login-error').textContent);
   const loginError=await page.locator('#login-error').textContent();if(loginError)throw new Error('browser login failed: '+loginError);
 }
@@ -234,17 +234,16 @@ try{
   console.log('PASS real permanent rejection persists, does not replay on reconnect, and supports cancel retry');
 
   const accountContext=await browser.newContext();contexts.push(accountContext);const accountPage=await accountContext.newPage();accountPage.setDefaultTimeout(30000);
-  const newEmail='browser-account-'+Date.now()+'@example.com';await accountPage.goto(originA);await accountPage.locator('#connect').click();await accountPage.locator('#auth-mode').selectOption('register');
+  const newEmail='browser-account-'+Date.now()+'@example.com';await accountPage.goto(originA);await accountPage.locator('#login').waitFor();await accountPage.locator('#auth-mode').selectOption('register');
   await accountPage.locator('#credentials [name=account]').fill(newEmail);await accountPage.locator('#credentials [name=password]').fill('Relay1234');await accountPage.locator('#credentials [name=confirmPassword]').fill('Relay1234');await accountPage.locator('[name=nickname]').fill('Account E2E');
   await accountPage.locator('#send-code').click();await accountPage.getByText('验证码已发送，请检查邮箱或短信',{exact:true}).waitFor();await accountPage.locator('[name=code]').fill(await verificationCode(newEmail,'register'));await accountPage.locator('#sign-in').click();
   await accountPage.waitForFunction(()=>document.querySelector('#connection').textContent==='实时连接');await accountPage.locator('#account').click();await accountPage.getByText('昵称：Account E2E',{exact:true}).waitFor();
   await accountPage.locator('input[name=avatar]').setInputFiles({name:'avatar.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1cAAAAASUVORK5CYII=','base64')});await accountPage.locator('#avatar-form button').click();await accountPage.getByText('头像已更新',{exact:true}).waitFor();
   await accountPage.waitForFunction(()=>document.querySelector('.profile-avatar')?.complete && document.querySelector('.profile-avatar')?.naturalWidth>0);
-  await accountPage.locator('#account-sign-out').click();await accountPage.waitForFunction(()=>document.querySelector('#connection').textContent==='演示模式');
-  await accountPage.locator('#connect').click();await accountPage.locator('#auth-mode').selectOption('code');await accountPage.locator('#credentials [name=account]').fill(newEmail);
+  await accountPage.locator('#account-sign-out').click();await accountPage.locator('#login').waitFor();
   // Reset only the presentation timer by reloading; server-side purpose/rate
   // checks are still authoritative and the verification code is real.
-  await accountPage.reload();await accountPage.locator('#connect').click();await accountPage.locator('#auth-mode').selectOption('code');await accountPage.locator('#credentials [name=account]').fill(newEmail);await accountPage.locator('#send-code').click();await accountPage.getByText('验证码已发送，请检查邮箱或短信',{exact:true}).waitFor();
+  await accountPage.reload();await accountPage.locator('#auth-mode').selectOption('code');await accountPage.locator('#credentials [name=account]').fill(newEmail);await accountPage.locator('#send-code').click();await accountPage.getByText('验证码已发送，请检查邮箱或短信',{exact:true}).waitFor();
   await accountPage.locator('[name=code]').fill(await verificationCode(newEmail,'login'));await accountPage.locator('#sign-in').click();await accountPage.waitForFunction(()=>document.querySelector('#connection').textContent==='实时连接');
   await accountPage.locator('#account').click();await accountPage.getByAltText('当前头像').waitFor();await accountPage.waitForFunction(()=>document.querySelector('.profile-avatar')?.naturalWidth>0);
   await accountPage.locator('[name=oldPassword]').fill('Relay1234');await accountPage.locator('[name=newPassword]').fill('Relay5678');await accountPage.locator('#password-form [name=confirmPassword]').fill('Relay5678');await accountPage.locator('#password-form button').click();await accountPage.getByText('密码已修改，原登录已失效，请使用新密码登录',{exact:true}).waitFor();

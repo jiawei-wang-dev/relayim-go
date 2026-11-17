@@ -187,7 +187,7 @@ try {
     await messageStore.save('1001', '2001', rows, rows[1].messageId);
   }, rows);
   await page.reload();
-  await page.locator('#connect').click();
+  await page.locator('#login').waitFor();
   await page.locator('[name="account"]').fill('browser@example.com');
   await page.locator('[name="password"]').fill('Browser-test-123');
   await page.locator('#sign-in').click();
@@ -236,7 +236,7 @@ try {
   await page.waitForFunction(() => window.testFrames.some((frame) => frame.content === 'durable composer message'));
   const originalClientID = await page.evaluate(() => window.testFrames.find((frame) => frame.content === 'durable composer message').clientMessageId);
   await page.reload();
-  await page.locator('#connect').click();
+  await page.locator('#login').waitFor();
   await page.locator('[name="account"]').fill('browser@example.com');
   await page.locator('[name="password"]').fill('Browser-test-123');
   await page.locator('#sign-in').click();
@@ -255,7 +255,7 @@ try {
     await messageStore.save('1001', '2001', Array.from({ length: 450 }, (_, index) => ({ messageId: String(index + 2000), senderId: '1002', sessionId: '2001', sessionType: 0, createdTime: '2026-11-16T00:00:00Z', content: 'local page ' + index })));
   });
   await page.reload();
-  await page.locator('#connect').click();
+  await page.locator('#login').waitFor();
   await page.locator('[name="account"]').fill('browser@example.com');
   await page.locator('[name="password"]').fill('Browser-test-123');
   await page.locator('#sign-in').click();
