@@ -81,7 +81,7 @@ make e2e
 
 ### 登录
 
-<img src="./docs/assets/relayim-ui-login.png" width="900" alt="RelayIM 独立登录页，展示登录表单和免登录演示入口，未展示会话">
+<img src="./docs/assets/relayim-ui-sign-in.png" width="900" alt="RelayIM 独立登录页，左侧为消息往返插画，右侧为登录表单和免登录演示入口">
 
 ### 联系人与群聊入口
 

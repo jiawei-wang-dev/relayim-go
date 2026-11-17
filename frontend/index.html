@@ -55,20 +55,34 @@
 <main id="login" class="auth-page" aria-labelledby="auth-title">
   <section class="auth-intro" aria-labelledby="auth-brand">
     <div class="auth-brand"><span aria-hidden="true">R.</span> RelayIM</div>
-    <div>
-      <p class="auth-kicker">实时通信工作台</p>
-      <h1 id="auth-brand">对话，<br class="auth-break">从这里开始。</h1>
-      <p class="auth-description">从一对一聊天到群组协作，把消息和联系放在同一个地方。</p>
+    <div class="auth-story">
+      <h1 id="auth-brand">给想法一个<br>碰面的地方。</h1>
     </div>
-    <p class="auth-features">单聊与群聊 <span aria-hidden="true">·</span> 消息回执 <span aria-hidden="true">·</span> 离线同步</p>
+    <svg class="auth-art" viewBox="0 0 480 260" fill="none" aria-hidden="true" focusable="false">
+      <defs>
+        <pattern id="auth-dots" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#b9e5c2" opacity=".25"/></pattern>
+        <linearGradient id="auth-bubble" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#e2f7c8"/><stop offset="1" stop-color="#a9dcbc"/></linearGradient>
+      </defs>
+      <rect x="48" y="7" width="404" height="232" fill="url(#auth-dots)"/>
+      <ellipse cx="238" cy="133" rx="213" ry="70" transform="rotate(-17 238 133)" stroke="#a1d7af" stroke-opacity=".40" stroke-dasharray="3 7"/>
+      <ellipse cx="243" cy="132" rx="167" ry="82" transform="rotate(19 243 132)" stroke="#a1d7af" stroke-opacity=".20"/>
+      <circle cx="54" cy="167" r="5" fill="#d4f1a5"/><circle cx="421" cy="79" r="4" fill="#d4f1a5"/>
+      <path d="M368 25v24m-12-12h24M105 207v16m-8-8h16" stroke="#d1ebaa" stroke-width="2" stroke-linecap="round"/>
+      <path d="M101 42h165a22 22 0 0 1 22 22v42a22 22 0 0 1-22 22H135l-35 20v-20a22 22 0 0 1-21-22V64a22 22 0 0 1 22-22Z" fill="url(#auth-bubble)"/>
+      <path d="M111 75h103m-103 20h72" stroke="#2e624d" stroke-opacity=".72" stroke-width="6" stroke-linecap="round"/>
+      <path d="M252 123h144a22 22 0 0 1 22 22v41a22 22 0 0 1-21 22v21l-37-21H252a22 22 0 0 1-22-22v-41a22 22 0 0 1 22-22Z" fill="#285542" stroke="#7cb492" stroke-width="2"/>
+      <path d="M260 156h91m-91 20h57" stroke="#bbdfc0" stroke-width="5" stroke-linecap="round"/>
+      <circle cx="404" cy="197" r="24" fill="#d4f1a5" stroke="#142b25" stroke-width="3"/>
+      <path d="m394 197 6 6 13-13" stroke="#214637" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
   </section>
-  <form id="credentials">
-    <p class="auth-kicker">账号入口</p>
+  <div class="auth-access"><form id="credentials">
+    <p class="auth-kicker">欢迎使用</p>
     <h2 id="auth-title">登录 RelayIM</h2>
     <p class="auth-help">登录后查看你的联系人与会话。</p>
     <label id="auth-mode-label">登录方式<select id="auth-mode"><option value="password">密码登录</option><option value="code">验证码登录</option><option value="register">注册账号</option></select></label>
-    <label>账号<input name="account" autocomplete="username" required></label>
-    <label id="auth-password">密码<input name="password" type="password" autocomplete="current-password" required></label>
+    <label>账号<input name="account" placeholder="邮箱或手机号" autocomplete="username" required></label>
+    <label id="auth-password">密码<input name="password" type="password" placeholder="输入密码" autocomplete="current-password" required></label>
     <label id="auth-confirm" hidden>确认密码<input name="confirmPassword" type="password" autocomplete="new-password" disabled></label>
     <label id="auth-nickname" hidden>昵称<input name="nickname" maxlength="64" disabled></label>
     <label id="auth-code" hidden>验证码<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" disabled><button id="send-code" type="button">获取验证码</button></label>
@@ -76,7 +90,7 @@
     <button id="sign-in" type="submit">登录</button>
     <button id="sign-out" type="button" hidden>退出账号</button>
     <div class="auth-demo"><button id="enter-demo" type="button">免登录体验演示 →</button><small>仅使用示例数据，不连接你的账号。</small></div>
-  </form>
+  </form></div>
 </main>
 <dialog id="account-center" aria-labelledby="account-title">
   <div class="dialog-head"><h2 id="account-title">账号中心</h2><button id="account-close" type="button" aria-label="关闭账号中心">×</button></div>
