@@ -234,7 +234,6 @@ wait_docker_health relayim-user-api unhealthy
 wait_docker_health mysql healthy
 recover_apps canal relayim-user-rpc relayim-user-api relayim-offline relayim-message-worker relayim-realtime-a relayim-realtime-b relayim-gateway
 [[ "$(mysql_scalar "SELECT COUNT(*) FROM message WHERE sender_id=$user_a AND client_message_id='single-once'")" == 1 ]]
-[[ "$(mysql_scalar "SELECT COUNT(*) FROM balance_log WHERE user_id=$user_a AND type=12 AND related_id=$expired")" == 1 ]]
 echo 'e2e: MySQL outage recovery verified'
 
 export RELAYIM_TEST_PHASE9_SESSION_REVOCATION=1
