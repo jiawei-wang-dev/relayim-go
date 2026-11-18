@@ -1,7 +1,23 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FrameQueue, sendFailure, recordDelivery, applyReceipts, collectSummaries } from './conversation-state.js';
+import { FrameQueue, sendFailure, recordDelivery, applyReceipts, collectSummaries, capHistory } from './conversation-state.js';
 import { wireBody, parseWire } from './wire.js';
+
+test('history cap keeps active window and pending work and signals both paging directions', () => {
+  const messages=Array.from({length:1200},(_,i)=>({messageId:String(i+1)}));
+  const pending={clientMessageId:'retry-me',failed:true};
+  const t={messages:[...messages,pending],windowEnd:460};
+  assert.equal(capHistory(t,600,200),true);
+  assert.equal(t.messages.length,601);
+  assert.equal(t.messages[t.windowEnd-1].messageId,'460');
+  assert.equal(t.messages.at(-1),pending);
+  assert.equal(t.localMore,true);
+  assert.equal(t.trimmedTail,true);
+  const recent={messages:[...messages,pending]};
+  capHistory(recent,600,200);
+  assert.equal(recent.messages[0].messageId,'601');
+  assert.equal(recent.messages.at(-1),pending);
+});
 
 test('frame persistence completes before following receipts; failure does not poison the queue', async()=>{
   const order=[];let release;

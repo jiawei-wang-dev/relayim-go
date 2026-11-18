@@ -387,89 +387,6 @@ type NotificationMarkResponse {
 	Updated int64 `json:"updated"`
 }
 
-type RedPacketSendRequestBody {
-	RedPacketType        int32  `json:"redPacketType"`
-	TotalAmount          string `json:"totalAmount"`
-	TotalCount           int32  `json:"totalCount"`
-	RedPacketWrapperText string `json:"redPacketWrapperText,optional"`
-}
-
-type RedPacketSendRequest {
-	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
-	SenderId    int64  `json:"senderId,optional"`
-	SessionId   int64  `json:"sessionId"`
-	SessionType int32  `json:"sessionType"`
-	ReceiverId  *int64 `json:"receiverId,optional"`
-	Type        int32  `json:"type,optional"`
-	// Optional for old clients in phase 2; phase 6 supplies a stable compatibility value when absent.
-	ClientMessageId string                   `json:"clientMessageId,optional"`
-	Body            RedPacketSendRequestBody `json:"body"`
-}
-
-type RedPacketSendVO {
-	RedPacketId int64 `json:"redPacketId"`
-	MessageId   int64 `json:"messageId"`
-}
-
-type RedPacketReceiveRequest {
-	// Legacy identity hint only. Gateway-authenticated identity is authoritative from phase 3.
-	UserId      int64 `json:"userId,optional"`
-	RedPacketId int64 `json:"redPacketId"`
-}
-
-type ReceiveResultVO {
-	Status  int    `json:"status"`
-	Message string `json:"message"`
-	Amount  string `json:"amount,optional"`
-}
-
-type RedPacketDetailRequest {
-	RedPacketId int64 `form:"redPacketId"`
-	PageNum     int   `form:"pageNum,default=1"`
-	PageSize    int   `form:"pageSize,default=10"`
-}
-
-type RedPacketBasicRequest {
-	RedPacketId int64 `form:"redPacketId"`
-}
-
-type RedPacketReceiveVO {
-	ReceiverId       int64  `json:"receiverId"`
-	ReceiverNickname string `json:"receiverNickname"`
-	ReceiverAvatar   string `json:"receiverAvatar"`
-	Amount           string `json:"amount"`
-	ReceivedAt       string `json:"receivedAt"`
-}
-
-type RedPacketDetailVO {
-	RedPacketId          int64                `json:"redPacketId"`
-	SenderId             int64                `json:"senderId"`
-	SenderNickname       string               `json:"senderNickname"`
-	SenderAvatar         string               `json:"senderAvatar"`
-	SessionId            int64                `json:"sessionId"`
-	SessionType          int                  `json:"sessionType"`
-	RedPacketWrapperText string               `json:"redPacketWrapperText"`
-	RedPacketType        int                  `json:"redPacketType"`
-	TotalAmount          string               `json:"totalAmount"`
-	TotalCount           int                  `json:"totalCount"`
-	ReceivedCount        int                  `json:"receivedCount"`
-	ReceivedAmount       string               `json:"receivedAmount"`
-	Status               int                  `json:"status"`
-	CreatedTime          string               `json:"createdTime"`
-	ReceiveRecords       []RedPacketReceiveVO `json:"receiveRecords"`
-}
-
-type RedPacketBasicVO {
-	RedPacketId    int64  `json:"redPacketId"`
-	RedPacketType  int    `json:"redPacketType"`
-	TotalAmount    string `json:"totalAmount"`
-	TotalCount     int    `json:"totalCount"`
-	ReceivedCount  int    `json:"receivedCount"`
-	ReceivedAmount string `json:"receivedAmount"`
-	Status         int    `json:"status"`
-	CreatedTime    string `json:"createdTime"`
-}
-
 @server (
 	prefix:  /api/user
 	group:   user
@@ -626,23 +543,4 @@ service relayim-api {
 
 	@handler markAllAsRead
 	post /:userId/read/all (MarkAllAsReadReq) returns (NotificationMarkResponse)
-}
-
-@server (
-	prefix:  /api/chat
-	group:   redpacket
-	timeout: 10s
-)
-service relayim-api {
-	@handler sendRedPacket
-	post /redPacket/send (RedPacketSendRequest) returns (RedPacketSendVO)
-
-	@handler receiveRedPacket
-	post /redPacket/receive (RedPacketReceiveRequest) returns (ReceiveResultVO)
-
-	@handler getRedPacketDetail
-	get /redPacket (RedPacketDetailRequest) returns (RedPacketDetailVO)
-
-	@handler getRedPacketBasicInfo
-	get /redPacket/basic (RedPacketBasicRequest) returns (RedPacketBasicVO)
 }

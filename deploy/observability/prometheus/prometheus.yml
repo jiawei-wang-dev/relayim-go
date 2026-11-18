@@ -21,8 +21,6 @@ scrape_configs:
         labels: {service: message-worker, node: message-worker}
       - targets: [relayim-offline:8085]
         labels: {service: offline, node: offline}
-      - targets: [relayim-redpacket:8086]
-        labels: {service: redpacket, node: redpacket}
 
   - job_name: kafka-exporter
     static_configs:

@@ -48,8 +48,8 @@ func TestGeneratedRoutesUseRuntimeLogicAdapter(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	routes := httpgen.Routes(httpgen.ScopeGateway, adapter)
-	if len(routes) != 45 {
-		t.Fatalf("gateway generated route count = %d, want 45", len(routes))
+	if len(routes) != 41 {
+		t.Fatalf("gateway generated route count = %d, want 41", len(routes))
 	}
 	var target http.Handler
 	for _, route := range routes {
@@ -171,41 +171,6 @@ func TestGeneratedHistoryAcceptsMaxInt64BoundaryCursor(t *testing.T) {
 	}
 }
 
-func TestGeneratedRedPacketRoutesAcceptGatewayAuthoritativeIdentity(t *testing.T) {
-	for _, test := range []struct {
-		path string
-		body string
-	}{
-		{path: "/api/chat/redPacket/send", body: `{"sessionId":726913028331520000,"sessionType":1,"clientMessageId":"contract-identity","body":{"redPacketType":0,"totalAmount":"0.02","totalCount":1}}`},
-		{path: "/api/chat/redPacket/receive", body: `{"redPacketId":726913028331520001}`},
-	} {
-		t.Run(test.path, func(t *testing.T) {
-			called := false
-			adapter := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				called = true
-				w.WriteHeader(http.StatusNoContent)
-			})
-			var target http.Handler
-			for _, route := range httpgen.Routes(httpgen.ScopeRedPacket, adapter) {
-				if route.Method == http.MethodPost && route.Path == test.path {
-					target = route.Handler
-					break
-				}
-			}
-			if target == nil {
-				t.Fatalf("generated route %s is missing", test.path)
-			}
-			request := httptest.NewRequest(http.MethodPost, test.path, strings.NewReader(test.body))
-			request.Header.Set("Content-Type", "application/json")
-			response := httptest.NewRecorder()
-			target.ServeHTTP(response, request)
-			if !called {
-				t.Fatalf("request without legacy identity hint did not reach runtime adapter: status=%d body=%s", response.Code, response.Body.String())
-			}
-		})
-	}
-}
-
 func TestGeneratedLogoutAcceptsGatewayAuthoritativeIdentity(t *testing.T) {
 	called := false
 	adapter := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -239,8 +204,8 @@ func TestGeneratedRouteScopesHaveCanonicalOwnership(t *testing.T) {
 	}{
 		{httpgen.ScopeUser, 30},
 		{httpgen.ScopeOffline, 11},
-		{httpgen.ScopeRedPacket, 4},
-		{httpgen.ScopeGateway, 45},
+
+		{httpgen.ScopeGateway, 41},
 	} {
 		if got := len(httpgen.Routes(test.scope, adapter)); got != test.want {
 			t.Fatalf("%s route count = %d, want %d", test.scope, got, test.want)
@@ -272,7 +237,7 @@ func TestGeneratedLogicContainsNoNotImplementedFallback(t *testing.T) {
 }
 
 func TestHTTPEntrypointsUseGoZeroREST(t *testing.T) {
-	for _, command := range []string{"relayim-user-api", "relayim-offline", "relayim-redpacket", "relayim-gateway"} {
+	for _, command := range []string{"relayim-user-api", "relayim-offline", "relayim-gateway"} {
 		path := repositoryPath(t, "cmd", command, "main.go")
 		contents, err := os.ReadFile(path)
 		if err != nil {
@@ -333,7 +298,7 @@ func TestOfflineContractPayloadShapesMatchRuntime(t *testing.T) {
 	}
 }
 
-func TestAll45RoutesReachGeneratedHandlerLogicRuntimeOverHTTP(t *testing.T) {
+func TestAll41RoutesReachGeneratedHandlerLogicRuntimeOverHTTP(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -396,8 +361,8 @@ func TestAll45RoutesReachGeneratedHandlerLogicRuntimeOverHTTP(t *testing.T) {
 			t.Fatalf("%s %s did not reach generated Handler -> Logic -> runtime", route.Method, route.Path)
 		}
 	}
-	if len(seen) != 45 {
-		t.Fatalf("unique live runtime calls=%d, want 45", len(seen))
+	if len(seen) != 41 {
+		t.Fatalf("unique live runtime calls=%d, want 41", len(seen))
 	}
 	trailingRequest, err := http.NewRequest(http.MethodPost, baseURL+"/api/group/", bytes.NewReader(contractBody("/api/group")))
 	if err != nil {
@@ -455,7 +420,7 @@ func contractQuery() string {
 func contractBody(path string) []byte {
 	values := map[string]any{
 		"account": "a@example.test", "password": "Password123!", "confirmPassword": "Password123!",
-		"code": "123456", "nickname": "relay", "refreshToken": "refresh", "userId": int64(1),
+		"code": "123416", "nickname": "relay", "refreshToken": "refresh", "userId": int64(1),
 		"uri": "avatars/1.png", "msg": "hello", "receiveuserIds": []string{"2"}, "creatorId": int64(1),
 		"memberIds": []int64{2}, "sessionId": int64(1), "inviterId": int64(1), "inviteeIds": []int64{2},
 		"operatorId": int64(1), "lastAckMessageId": int64(1), "time": "2026-07-22T01:02:03Z",

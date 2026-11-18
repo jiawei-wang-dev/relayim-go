@@ -12,6 +12,8 @@ import (
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 )
 
+var ErrInvalidReplyTarget = errors.New("reply target does not belong to conversation")
+
 // ReserveIdentity records the canonical event before its first publish. A
 // reservation survives Redis loss but only a stored message proves acceptance.
 func (s *SQLMessageStore) ReserveIdentity(ctx context.Context, proposed event.MessageEvent, payload []byte) ([]byte, bool, error) {
@@ -20,6 +22,16 @@ func (s *SQLMessageStore) ReserveIdentity(ctx context.Context, proposed event.Me
 	err := txctx.WithTransaction(ctx, s.conn, func(ctx context.Context) error {
 		tx := txctx.GetSession(ctx)
 		p := proposed.Payload
+		if p.ReplyMessageID > 0 {
+			var target int64
+			err := tx.QueryRowCtx(ctx, &target, `SELECT message_id FROM message WHERE message_id=? AND session_id=? AND session_type=?`, p.ReplyMessageID, p.SessionID, p.SessionType)
+			if errors.Is(err, sqlx.ErrNotFound) || errors.Is(err, sql.ErrNoRows) {
+				return ErrInvalidReplyTarget
+			}
+			if err != nil {
+				return err
+			}
+		}
 		// Reservation row locking also serializes cleanup with a concurrent
 		// retry. The message lookup below is a current read after that lock.
 		if _, err := tx.ExecCtx(ctx, `INSERT INTO message_publish_identity (sender_id,client_message_id,event_payload)

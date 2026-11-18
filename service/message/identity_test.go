@@ -7,8 +7,29 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/jiawei-wang-dev/relayim-go/common/event"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 )
+
+func TestReserveRejectsReplyOutsideConversationBeforeWriting(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store, _ := NewSQLMessageStore(sqlx.NewSqlConnFromDB(db))
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT message_id FROM message WHERE message_id=\\? AND session_id=\\? AND session_type=\\?").
+		WithArgs(int64(71), int64(50), int32(1)).WillReturnRows(sqlmock.NewRows([]string{"message_id"}))
+	mock.ExpectRollback()
+	proposed := event.MessageEvent{Payload: event.MessagePayload{ReplyMessageID: 71, SessionID: 50, SessionType: 1}}
+	if _, _, err := store.ReserveIdentity(context.Background(), proposed, nil); !errors.Is(err, ErrInvalidReplyTarget) {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestIdentityCleanupRequiresCommittedMessageAndUsesBoundedBatch(t *testing.T) {
 	db, mock, err := sqlmock.New()

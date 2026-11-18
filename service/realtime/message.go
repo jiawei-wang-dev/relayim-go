@@ -43,6 +43,8 @@ func (UnavailablePublisher) Publish(context.Context, CanonicalMessage) (Canonica
 
 type CanonicalMessage = event.MessagePayload
 
+var ErrInvalidReplyTarget = errors.New("invalid reply target")
+
 type inboundMessage struct {
 	ClientMessageID string    `json:"clientMessageId"`
 	SenderID        wireid.ID `json:"senderId"`
@@ -51,6 +53,7 @@ type inboundMessage struct {
 	SessionType     int32     `json:"sessionType"`
 	Type            int32     `json:"type"`
 	Content         string    `json:"content"`
+	ReplyMessageID  wireid.ID `json:"replyMessageId"`
 }
 
 type MessageHandler struct {
@@ -104,6 +107,9 @@ func (h *MessageHandler) Handle(ctx context.Context, connection *Connection, pay
 		kind = "group"
 	}
 	clientID := strings.TrimSpace(inbound.ClientMessageID)
+	if inbound.ReplyMessageID < 0 {
+		return marshalOutbound(Outbound{Type: "ack", Success: false, Code: "INVALID_REPLY_TARGET", ClientMessageID: clientID})
+	}
 	// The browser/native chat boundary currently supports text only. Internal
 	// event types (including the frozen module's type 3) are not client commands.
 	if inbound.Type != 1 {
@@ -148,7 +154,7 @@ func (h *MessageHandler) Handle(ctx context.Context, connection *Connection, pay
 		return marshalOutbound(Outbound{Type: "ack", Success: false, Code: reason, ClientMessageID: clientID})
 	}
 	created := event.MessageTime(h.now())
-	message := CanonicalMessage{MessageID: h.ids.NextID(), ClientMessageID: clientID, SenderID: connection.userID, ReceiverID: receiverID, SessionID: sessionID, SessionType: inbound.SessionType, MessageType: inbound.Type, Content: inbound.Content, CreatedTime: created}
+	message := CanonicalMessage{MessageID: h.ids.NextID(), ClientMessageID: clientID, SenderID: connection.userID, ReceiverID: receiverID, SessionID: sessionID, SessionType: inbound.SessionType, MessageType: inbound.Type, Content: inbound.Content, ReplyMessageID: int64(inbound.ReplyMessageID), CreatedTime: created}
 	ctx = auth.WithIdentity(ctx, auth.Identity{UserID: connection.userID, SessionID: connection.sessionID})
 	publishCtx, publishCancel := context.WithTimeout(ctx, h.rpcTimeout)
 	publishStart := time.Now()
@@ -166,6 +172,8 @@ func (h *MessageHandler) Handle(ctx context.Context, connection *Connection, pay
 			code = "DUPLICATE_IN_PROGRESS"
 		} else if errors.Is(err, ErrClientIDConflict) {
 			code = "CLIENT_MESSAGE_ID_CONFLICT"
+		} else if errors.Is(err, ErrInvalidReplyTarget) {
+			code = "INVALID_REPLY_TARGET"
 		}
 		return marshalOutbound(Outbound{Type: "ack", Success: false, Code: code, ClientMessageID: clientID})
 	}

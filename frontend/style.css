@@ -189,6 +189,23 @@ dialog select, dialog input:not([type=checkbox]) { width:100%; min-width:0; max-
 #conversation-options input { width:auto; }
 #notifications-open { position:relative; }
 #notification-badge { position:absolute; right:-5px; top:-5px; font-size:11px; }
+.thread-item { display:grid;grid-template-columns:minmax(0,1fr) 38px;align-items:center; }
+.thread-menu { min-height:44px;border-radius:8px;color:var(--muted);font-size:19px; }
+.thread-menu:hover,.thread-menu:focus-visible { background:#e7eee9;color:var(--accent); }
+#notification-live,#recovery-status { padding:7px 12px;color:var(--accent);font-size:13px; }
+#notification-live { background:#e6f1e8;margin:4px 10px;border-radius:8px;text-align:left;min-height:40px; }
+#reply-preview { display:flex;align-items:center;gap:10px;justify-content:space-between;background:#ecf3ee;border-radius:8px;padding:5px 10px;margin-bottom:6px;font-size:13px; }
+#reply-text,.message-quote { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+#cancel-reply { flex:none;min-height:34px;color:var(--accent); }
+.message-reply,.message-quote { font-size:12px;color:var(--accent);min-height:32px; }
+.message-quote { display:block;text-align:left;background:#e9eeea;border-left:2px solid var(--accent);max-width:100%;border-radius:4px;margin-bottom:4px; }
+.search-hit .bubble { outline:2px solid var(--accent); }
+#search-dialog { width:min(520px,calc(100% - 24px)); }
+#search-results { display:grid;max-height:45dvh;overflow:auto; }
+.search-result { display:grid;gap:4px;text-align:left;overflow-wrap:anywhere;padding:10px;border-bottom:1px solid var(--line); }
+.search-result small { color:var(--muted); }
+#search-more { margin-top:8px;color:var(--accent); }
+@media(max-width:420px){.chat-actions button{padding-inline:2px;font-size:11px}}
 .auth-page{min-height:100dvh;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.92fr);align-items:stretch;gap:0;padding:clamp(18px,3vw,44px);max-width:1520px;margin:auto}
 .auth-intro{display:flex;flex-direction:column;justify-content:space-between;gap:40px;padding:clamp(32px,5vw,76px);border-radius:24px 0 0 24px;color:#f4f8f1;background:radial-gradient(ellipse at 86% 65%,#254e3e,transparent 65%),#142b25}
 .auth-brand{display:flex;align-items:center;gap:12px;font-size:20px;font-weight:750;letter-spacing:.02em}

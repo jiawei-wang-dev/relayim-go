@@ -11,7 +11,6 @@ import (
 	group "github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/handler/group"
 	notification "github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/handler/notification"
 	offline "github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/handler/offline"
-	redpacket "github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/handler/redpacket"
 	user "github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/handler/user"
 	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/svc"
 
@@ -184,33 +183,6 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 			},
 		},
 		rest.WithPrefix("/api/offline"),
-		rest.WithTimeout(10000*time.Millisecond),
-	)
-
-	server.AddRoutes(
-		[]rest.Route{
-			{
-				Method:  http.MethodGet,
-				Path:    "/redPacket",
-				Handler: redpacket.GetRedPacketDetailHandler(serverCtx),
-			},
-			{
-				Method:  http.MethodGet,
-				Path:    "/redPacket/basic",
-				Handler: redpacket.GetRedPacketBasicInfoHandler(serverCtx),
-			},
-			{
-				Method:  http.MethodPost,
-				Path:    "/redPacket/receive",
-				Handler: redpacket.ReceiveRedPacketHandler(serverCtx),
-			},
-			{
-				Method:  http.MethodPost,
-				Path:    "/redPacket/send",
-				Handler: redpacket.SendRedPacketHandler(serverCtx),
-			},
-		},
-		rest.WithPrefix("/api/chat"),
 		rest.WithTimeout(10000*time.Millisecond),
 	)
 

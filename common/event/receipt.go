@@ -215,6 +215,11 @@ func ValidateRealtimeDelivery(payload []byte, messageID int64) error {
 		return errors.New("invalid Realtime delivery payload")
 	}
 	switch header.Type {
+	case "notification_new":
+		var value NotificationReminder
+		if err := decodeStrict(payload, &value); err != nil || value.NotificationID <= 0 || value.NotificationID != messageID {
+			return errors.New("invalid notification reminder")
+		}
 	case "delivery_ack":
 		var value DeliveryAckNotification
 		if err := decodeStrict(payload, &value); err != nil || value.MessageID != messageID || value.SessionID <= 0 || value.DeliveredAt.IsZero() {

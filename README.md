@@ -19,7 +19,7 @@ RelayIM-Go 是一个基于 Go 与 go-zero 构建的分布式即时通信后端�
 
 Kafka 与 Redis Stream 解耦消息持久化和在线投递，MySQL 保存业务事实，Prometheus / Grafana 提供运行状态观测。
 
-当前范围：红包模块冻结，保留历史代码与回归测试，不继续开发红包业务。本轮聚焦 IM 消息时间精度、独立阅读状态恢复、Stream 原子确认和内部 RPC 边界。实现与面试讲解记录见 [持续改进文档](docs/INTERVIEW_IMPROVEMENTS.md#红包冻结后的-im-优化)。
+当前版本仅交付即时通信功能。红包服务、接口及运行入口已移除；已应用迁移和历史数据不做清理。已有旧部署见[封版与退役说明](docs/RELEASE_FREEZE.md)。
 
 ## 架构预览
 
@@ -109,7 +109,6 @@ flowchart LR
     subgraph Business["业务服务"]
         User["User API / RPC"]
         Offline["Offline"]
-        RedPacket["RedPacket"]
         Worker["Message Worker"]
     end
 
@@ -130,7 +129,6 @@ flowchart LR
     Client <-->|"WebSocket"| Realtime
     Gateway --> User
     Gateway --> Offline
-    Gateway --> RedPacket
     Realtime -->|"权限校验"| User
     Realtime -->|"发布消息"| Kafka
     Realtime -->|"路由租约"| Redis
@@ -144,9 +142,6 @@ flowchart LR
     User --> Redis
     User --> MinIO
     Offline --> Redis
-    RedPacket --> MySQL
-    RedPacket --> Redis
-    RedPacket --> Kafka
     MySQL --> Canal
     Canal --> Redis
     Gateway -. "服务发现" .-> Etcd
@@ -160,7 +155,6 @@ flowchart LR
 | Realtime | 管理 WebSocket 生命周期，完成消息校验与 Kafka 发布，并消费本节点 Redis Stream，将消息放入在线连接的发送队列。 |
 | Message Worker | 消费独立 Route Group，解析在线路由并写入目标节点 Redis Stream。 |
 | Offline | 消费 Store Group 写入消息与通知，提供 Pull、ACK、历史查询和 Canal 热缓存投影。 |
-| RedPacket | 负责红包发送、领取、Outbox 发布、异步结算、重放与过期退款。 |
 | MySQL | 保存持久化业务事实，是业务数据的事实来源。 |
 | Redis | 承载在线路由、热缓存和可靠 Stream 工作队列。 |
 | Kafka | 解耦消息接入、持久化和在线投递链路。 |
@@ -173,8 +167,7 @@ flowchart LR
 - **多节点实时通信：** 使用 etcd 服务发现、Redis 路由租约和双 Realtime 节点管理 WebSocket 连接。每条连接保持单 reader、单 writer，并通过有界队列、心跳和 `connectionId` 条件删除处理慢客户端与连接替换。
 - **可靠消息链路：** 消息进入 Kafka 后，由 Store 和 Route 两个独立 Consumer Group 分别完成持久化与在线路由。目标节点使用 Redis Stream Pending、ACK 和 XAUTOCLAIM 恢复未完成投递。
 - **离线同步与冷热归并：** 为每个用户、每个会话维护独立 ACK 游标，使用复合游标归并 Redis 热数据与 MySQL 完整历史，减少分页重复和遗漏。
-- **红包异步一致性：** 使用 MySQL 本地事务和 Transactional Outbox 保持扣款与业务记录一致，通过 Redis Lua、Stream、Kafka、唯一约束、失败重放和过期退款完成异步结算。
-- **可观测性与工程验证：** Prometheus 采集 10 个 Target，Grafana 自动加载两张 RelayIM Dashboard；核心链路经过 Unit Test、Contract Test、Race、Compose、E2E 和故障恢复验证。
+- **可观测性与工程验证：** Prometheus 采集 9 个 Target，Grafana 自动加载两张 RelayIM Dashboard；核心链路经过 Unit Test、Contract Test、Race、Compose、E2E 和故障恢复验证。
 
 ## 核心消息链路
 
@@ -262,17 +255,9 @@ Store Group 完成持久化验证后，会向当前请求连接异步发送对�
 
 **结果：** 重复 Pull 和 ACK 可安全重试，Redis 只承担近期加速，MySQL 始终提供完整历史与缓存失败回退。
 
-### 红包异步事务与失败重放
-
-**问题：** 扣款、缓存初始化、Kafka 发布和领取结算跨越多个系统，任一步骤失败都可能带来重复扣款、重复入账或未完成退款。
-
-**方案：** 扣款、账本、红包与 Outbox 在一个 MySQL 事务内提交；Redis Lua 原子领取，Stream publish-before-ACK，结算依赖唯一键和条件状态迁移，失败记录可持久化重放。
-
-**结果：** 系统不依赖分布式事务或 Exactly Once，使用 At-least-once 工作流和幂等业务屏障完成单次入账与单次退款效果。
-
 ## 可观测性
 
-RelayIM-Go 使用 Prometheus + Grafana 提供基础运行观测，当前 Compose 环境包含 **10/10 Prometheus Targets** 和 **2 张自动加载 Dashboard**。
+RelayIM-Go 使用 Prometheus + Grafana 提供基础运行观测，当前 Compose 环境包含 **9/9 Prometheus Targets** 和 **2 张自动加载 Dashboard**。
 
 主要覆盖：
 
@@ -283,7 +268,6 @@ RelayIM-Go 使用 Prometheus + Grafana 提供基础运行观测，当前 Compose
 - Redis Stream Pending / Claim
 - Offline Pull / ACK
 - Outbox / DLQ
-- RedPacket 异常与恢复
 
 Dashboard：
 
@@ -295,12 +279,11 @@ Dashboard：
 ## 五分钟 Demo
 
 1. 复制 `.env.example`，替换所有 `CHANGE_ME`，启动完整 Compose，并运行 `make health`。
-2. 运行 `make observability-health`，在 Prometheus Targets 页面确认 10 个 Target 为 UP。
+2. 运行 `make observability-health`，在 Prometheus Targets 页面确认 9 个 Target 为 UP。
 3. 通过 Gateway 创建两个用户，发送好友申请并接受，取得双方 token 与单聊 `sessionId`。
 4. 用户 A 连接 Realtime A，用户 B 连接 Realtime B；由 A 发送一条带 `clientMessageId` 的消息，确认 B 跨节点收到且 A 得到成功 ACK。
 5. 断开用户 B，再由 A 发送消息；B 重新上线后调用 `/api/offline/messages`，本地保存成功后调用 `/api/offline/messages/ack` 推进游标。
-6. 创建一个包含两位成员的群会话，通过 `/api/chat/redPacket/send` 发送红包，再由另一位用户调用 `/api/chat/redPacket/receive` 领取。
-7. 打开 Grafana，依次查看 WebSocket、消息 Store/Route、Kafka Lag、Redis Pending、Offline Pull/ACK、Outbox 和红包结算指标。
+6. 打开 Grafana，依次查看 WebSocket、消息 Store/Route、Kafka Lag、Redis Pending、Offline Pull/ACK和 Outbox 指标。
 8. 需要一次性自动验证完整流程时运行 `make e2e`；它使用独立 Compose 项目和端口，完成后自动清理。
 
 ## 测试与可靠性验证
@@ -323,7 +306,7 @@ make observability-smoke
 | Race Test | WebSocket 连接管理与并发路径 |
 | Contract Test | 45 个 HTTP 路由和 7 个 RPC |
 | E2E | 真实浏览器社交/阅读/草稿/失败管理、双节点消息、离线、通知、冻结模块兼容回归和故障恢复 |
-| Observability Smoke | 10 个 Target、Dashboard、PromQL 和真实消息指标 |
+| Observability Smoke | 9 个 Target、Dashboard、PromQL 和真实消息指标 |
 
 `make e2e` 会初始化空数据库、Kafka Topic 和 MinIO Bucket，注入 Kafka、Redis、MySQL、Canal 与服务重启场景，并检查幂等效果、恢复路径、指标和日志脱敏。
 
@@ -337,7 +320,7 @@ node --test frontend/*.test.js
 make e2e
 ```
 
-若已有开发栈占用测试端口，使用 `RELAYIM_E2E_PORT_OFFSET=10000 make e2e`，不必停止已有服务。真实联合 E2E 不 mock 业务 HTTP/WebSocket；固定响应的浏览器细粒度回归及客户端使用说明见 [RelayIM Web](frontend/README.md)。红包继续冻结，保留原有兼容回归，不新增业务。
+若已有开发栈占用测试端口，使用 `RELAYIM_E2E_PORT_OFFSET=10000 make e2e`，不必停止已有服务。真实联合 E2E 不 mock 业务 HTTP/WebSocket；固定响应的浏览器细粒度回归及客户端使用说明见 [RelayIM Web](frontend/README.md)。红包运行功能已移除；历史迁移未改，不清理旧数据。
 
 ### 故障边界
 
@@ -359,7 +342,7 @@ make e2e
 | User RPC 方法 | 6 |
 | 数据库表 | 19 |
 | Realtime 节点 | 2 |
-| Prometheus Target | 10 |
+| Prometheus Target | 9 |
 | Grafana Dashboard | 2 |
 
 这些数字由契约测试、Schema 测试、Compose 配置和可观测性冒烟测试固定，不包含性能或容量推测。
@@ -385,9 +368,9 @@ make e2e
 | 目录 | 说明 |
 |---|---|
 | `api/` | go-zero HTTP API 契约。 |
-| `cmd/` | Gateway、User、Realtime、Worker、Offline、RedPacket 与迁移命令入口。 |
+| `cmd/` | Gateway、User、Realtime、Worker、Offline 与迁移命令入口。 |
 | `common/` | 认证、事件、事务、ID、日志、指标及基础设施公共组件。 |
-| `service/` | 用户、消息、Realtime、Offline 和 RedPacket 的领域与运行时实现。 |
+| `service/` | 用户、消息、Realtime 和 Offline 的领域与运行时实现。 |
 | `migrations/` | 带校验和的版本化 MySQL 迁移。 |
 | `deploy/` | Docker Compose、Prometheus、Grafana 与初始化配置。 |
 | `scripts/` | 代码生成、Compose 运维、E2E 和安全检查脚本。 |
@@ -404,7 +387,6 @@ make e2e
 | [Event contracts](docs/EVENT_CONTRACTS.md) | Kafka Event、版本与 Consumer Group |
 | [Offline](docs/OFFLINE.md) | Pull/ACK、落库顺序、History 分页和通知 |
 | [面试改进笔记](docs/INTERVIEW_IMPROVEMENTS.md) | 故障场景、设计取舍、迁移和验证记录 |
-| [RedPacket](docs/REDPACKET.md) | Outbox、领取、结算、重放与退款 |
 | [Observability](docs/OBSERVABILITY.md) | 指标、Target、Dashboard 和 PromQL |
 | [Operations](docs/OPERATIONS.md) | 启停、健康检查与恢复流程 |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | 常见故障定位路径 |

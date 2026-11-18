@@ -32,6 +32,12 @@ type NotificationPayload struct {
 
 type NotificationEvent Envelope[NotificationPayload]
 
+// NotificationReminder asks a connected client to reconcile stored notifications.
+type NotificationReminder struct {
+	Type           string `json:"type"`
+	NotificationID int64  `json:"notificationId"`
+}
+
 func NewNotification(eventID, traceID string, occurredAt time.Time, payload NotificationPayload) NotificationEvent {
 	return NotificationEvent{EventID: eventID, EventType: NotificationEventType, Version: NotificationEventVersion, OccurredAt: occurredAt.UTC(), TraceID: traceID, Payload: payload}
 }

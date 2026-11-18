@@ -107,6 +107,7 @@ func run(ctx context.Context) error {
 	messageConsumer, _ := offline.NewMessageStoreConsumer(messageReader, messageHandler, config.ConsumeMinBackoff, config.ConsumeMaxBackoff)
 	messageConsumer.SetMetrics("message_store", metric)
 	notificationHandler, _ := offline.NewNotificationStoreHandler(repository, dlq, metric)
+	notificationHandler.EnableOnlineReminder(routeResolver, deliveryStream)
 	notificationReader := message.NewKafkaReader(config.KafkaBrokers, event.NotificationTopic, event.NotificationStoreGroup, config.KafkaMaxBytes)
 	notificationConsumer, _ := offline.NewNotificationStoreConsumer(notificationReader, notificationHandler, config.ConsumeMinBackoff, config.ConsumeMaxBackoff)
 	notificationConsumer.SetMetrics("notification_store", metric)

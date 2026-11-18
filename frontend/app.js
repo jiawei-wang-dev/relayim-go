@@ -2,7 +2,7 @@ import { parseWire, wireBody, apiData } from './wire.js';
 import { comparePosition, advancePosition, applyReadCursor, latestVisibleIncoming, persistAndAcknowledge, restoreOwnRead, updateUnread } from './message-state.js';
 import { messageStore } from './storage.js';
 import { ReceiptQueue } from './receipt-queue.js';
-import { FrameQueue, sendFailure, recordDelivery, applyReceipts, collectSummaries } from './conversation-state.js';
+import { FrameQueue, sendFailure, recordDelivery, applyReceipts, collectSummaries, capHistory } from './conversation-state.js';
 import { socialPanel } from './social.js';
 import { visibleThreads } from './preferences.js';
 import { accountCenter, authRequest } from './account-center.js';
@@ -51,6 +51,7 @@ let threads = new Map(), active, account, socket, tab = 'all', reconnect, reconn
 let receipts, replaying;
 let preferences = new Map();
 const RENDER_LIMIT = 200;
+let trimReconcile;
 const now = () => new Date().toISOString();
 const id = (value) => String(value ?? '');
 function node(tag, className, value) {
@@ -114,7 +115,13 @@ function renderList() {
     if (!pref.muted && (t.unread || pref.manualUnread)) meta.append(node('span', 'badge', t.unread || '·'));
     row.append(icon, details, meta);
     row.onclick = () => select(t);
-    return row;
+    if (!account) return row;
+    const holder = node('div', 'thread-item');
+    const menu = node('button', 'thread-menu', '⋯');
+    menu.type = 'button'; menu.setAttribute('aria-label', '会话选项');menu.title='管理：'+t.name;
+    menu.onclick = () => manageConversation(t);
+    holder.append(row, menu);
+    return holder;
   }));
   if (!list.length) $('threads').append(node('p', 'empty', '没有匹配的会话'));
 }
@@ -144,6 +151,12 @@ function keepReadingWindow(t, follow) {
   if(t===active && !follow && t.windowEnd===undefined && t.messages.length>=RENDER_LIMIT)t.windowEnd=t.messages.length;
 }
 function render(bottom = false) {
+  let trimmed=false;
+  for(const thread of threads.values())if(capHistory(thread, RENDER_LIMIT * 3, RENDER_LIMIT))trimmed=true;
+  if(trimmed && account && !trimReconcile){
+    const owner=account;
+    trimReconcile=setTimeout(()=>{trimReconcile=undefined;if(account===owner)refreshReadSummaries(owner);},1000);
+  }
   const anchor = !bottom && renderedThread === active
     ? [...$('messages').querySelectorAll('[data-message-id]')].find(el=>el.getBoundingClientRect().bottom>transcript.getBoundingClientRect().top) : undefined;
   const place = anchor && { id:anchor.dataset.messageId, top:anchor.getBoundingClientRect().top };
@@ -162,20 +175,24 @@ function render(bottom = false) {
   $('social-open').disabled = $('pending-open').disabled = !account;
   $('notifications-open').disabled = !account;
   $('conversation-manage').hidden = !account || !active;
+  $('message-search').hidden = !account || !active;
+  $('reply-preview').hidden = !account || !active?.reply;
+  $('reply-text').textContent = active?.reply ? '引用：' + active.reply.content : '';
+  renderRecoveryStatus();
   $('members').hidden = !account || active?.kind !== 1;
   $('unread-jump').hidden = !account || !active || !active.unread;
   $('new-messages').hidden = !active?.newMessages;
   $('new-messages').textContent = '有 '+(active?.newMessages || 0)+' 条新消息 ↓';
   $('sticker-toggle').disabled = $('send').disabled;
   if ($('send').disabled) setStickerPanel(false);
-  $('older').hidden = !account || !(active?.more || active?.localMore || (active?.windowEnd ?? active?.messages.length) > RENDER_LIMIT);
-  $('latest').hidden = !account || active?.windowEnd === undefined;
+  $('older').hidden = !account || Boolean(active?.searchView) || !(active?.more || active?.localMore || (active?.windowEnd ?? active?.messages.length) > RENDER_LIMIT);
+  $('latest').hidden = !account || (active?.windowEnd === undefined && !active?.searchView);
   const messages = $('messages');
   messages.replaceChildren();
   if (!active?.messages.length) messages.append(node('p', 'empty', active ? (active.loading ? '正在加载消息…' : '暂无消息') : '从左侧打开一个会话'));
   let previousDay;
   const windowEnd = active?.windowEnd ?? active?.messages.length ?? 0;
-  const visibleMessages = active?.messages.slice(Math.max(0, windowEnd - RENDER_LIMIT), windowEnd) || [];
+  const visibleMessages = active?.searchView?.rows || active?.messages.slice(Math.max(0, windowEnd - RENDER_LIMIT), windowEnd) || [];
   let unreadLine=false;
   for (const m of visibleMessages) {
     const label = format(day, m.createdTime);
@@ -184,7 +201,7 @@ function render(bottom = false) {
     if (!unreadLine && active?.hadUnread && !m.mine && m.messageId && (!active.openRead || comparePosition(m,active.openRead)>0)) {
       const line=node('div','unread-line','以下为未读消息');line.setAttribute('role','separator');line.dataset.unread='true';messages.append(line);unreadLine=true;
     }
-    const row = node('article', 'entry' + (m.mine ? ' mine' : ''));
+    const row = node('article', 'entry' + (m.mine ? ' mine' : '') + (m.messageId===active?.searchView?.target && m.messageId ? ' search-hit' : ''));
     if (m.messageId) row.dataset.messageId = m.messageId;
     const body = node('div', 'entry-body');
     const meta = node('div', 'entry-meta');
@@ -210,7 +227,19 @@ function render(bottom = false) {
     const content = node('div', 'entry-content');
     if (receipt && delivered) content.append(receipt);
     content.append(bubble);
+    const replyID = id(m.replyMessageId ?? m.replyId);
+    if(replyID){
+      const target=visibleMessages.find(row=>row.messageId===replyID) || active.messages.find(row=>row.messageId===replyID);
+      const quote=node('button','message-quote',target?.content || '查看引用消息');
+      quote.type='button'; quote.onclick=()=>openMessageSearch(replyID);
+      body.append(quote);
+    }
     body.append(meta, content);
+    if(account && m.messageId){
+      const reply=node('button','message-reply','引用回复');reply.type='button';
+      reply.onclick=()=>{active.reply={messageId:m.messageId,content:(m.content || '消息').slice(0,100)};render();$('draft').focus();};
+      body.append(reply);
+    }
     const icon = node('span', 'avatar');
     avatar(icon, author, m.mine ? 1 : active.color);
     row.append(...(m.mine ? [body, icon] : [icon, body]));
@@ -348,7 +377,7 @@ function merge(t, rows) {
   updateUnread(t);
   applyReceipts(t);
   const latest = t.messages.at(-1);
-  if (latest) {
+  if (latest && (!t.time || Date.parse(latest.createdTime)>=Date.parse(t.time))) {
     t.time = latest.createdTime;
     t.preview = latest.content;
   }
@@ -356,7 +385,7 @@ function merge(t, rows) {
 async function history(t, older = false) {
   if (t.loading) return;
   const owner = account;
-  const cursor = older ? t.messages[0] || t.cursor : t.cursor;
+  const cursor = older ? t.messages.find(row=>row.messageId) || t.cursor : t.cursor;
   const height = transcript.scrollHeight, top = transcript.scrollTop;
   t.loading = true;
   render();
@@ -390,6 +419,7 @@ async function recover(t) {
   if (t.recovering) return;
   const owner = account;
   t.recovering = true;
+  const indicator=setTimeout(()=>{if(account===owner && active===t)renderRecoveryStatus();},300);
   try {
     while (account === owner && active === t) {
       const batch = await api('/api/offline/messages?idFormat=string', { sessionId: t.key, limit: 100 });
@@ -402,7 +432,7 @@ async function recover(t) {
         t.localCursor = lastAckMessageId;
       });
       if (account !== owner) return;
-      const follow=active===t && !t.readView && t.windowEnd===undefined && nearBottom();
+      const follow=active===t && !t.searchView && !t.readView && t.windowEnd===undefined && nearBottom();
       const known=new Set(t.messages.map(row=>row.messageId));
       const incoming=rows.filter(row=>id(row.senderId)!==id(owner.userId) && !known.has(id(row.messageId))).length;
       keepReadingWindow(t,follow);
@@ -417,7 +447,9 @@ async function recover(t) {
   } catch (error) {
     if (account === owner && active === t) $('notice').textContent = error.message;
   } finally {
+    clearTimeout(indicator);
     t.recovering = false;
+    if(account===owner && active===t)renderRecoveryStatus();
   }
 }
 // Route can observe an offline recipient before Store commits the message.
@@ -442,6 +474,11 @@ function select(t) {
   $('draft').value = t.draft || '';
   render(true);
   if (account) openConversation(t);
+}
+function renderRecoveryStatus(){
+  const badge=$('recovery-status');
+  badge.hidden=!account || !active?.recovering;
+  badge.textContent=badge.hidden?'':'正在同步离线消息…';
 }
 
 async function openConversation(t) {
@@ -503,7 +540,7 @@ async function showUnread(t) {
 }
 
 function markVisibleRead() {
-  if (!account || !active || active.opening || active.readLoading || document.querySelector('dialog[open]') || document.hidden || !document.hasFocus() || socket?.readyState !== WebSocket.OPEN ||
+  if (!account || !active || active.opening || active.readLoading || active.searchView || document.querySelector('dialog[open]') || document.hidden || !document.hasFocus() || socket?.readyState !== WebSocket.OPEN ||
       (mobile.matches && !workspace.classList.contains('open'))) return;
   const bounds = transcript.getBoundingClientRect();
   const visible = new Set();
@@ -537,7 +574,7 @@ function connect() {
   if (!account) return;
   const live = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/live`, ['relayim', 'bearer.' + account.token]);
   socket = live;
-  $('connection').textContent = '正在连接';
+  $('connection').textContent = reconnectDelay > 1000 ? '正在重连' : '正在连接';
   live.onopen = () => {
     if (socket !== live) return;
     reconnectDelay = 1000;
@@ -572,6 +609,10 @@ function connect() {
     try { frame = parseWire(data); } catch { return; }
     const owner = account;
     if (!owner) return;
+    if (frame.type==='notification_new' && frame.notificationId) {
+      notifications.remind(String(frame.notificationId));
+      return;
+    }
     if (/^(read_ack|deliver_ack)_(ack|result)$/.test(frame.type)) {
       receipts?.handle(frame).catch((error) => { if (account === owner) $('notice').textContent = error.message; });
     }
@@ -607,7 +648,7 @@ function connect() {
       t.kind ??= row.sessionType;
       if (!t.peer && t.kind === 0) t.peer = id(mine ? row.receiverId : row.senderId);
       const seen=t.messages.some(message=>message.messageId===id(row.messageId));
-      const follow=t===active && !t.readView && t.windowEnd===undefined && nearBottom();
+      const follow=t===active && !t.searchView && !t.readView && t.windowEnd===undefined && nearBottom();
       keepReadingWindow(t,follow);
       merge(t, [row]);
       if (!mine) {
@@ -675,7 +716,8 @@ async function transmit(t, m, clearDraft) {
   }
   m.failed = false;
   m.status = '发送中';
-  socket.send(wireBody({ sessionId: t.key, ...(t.kind ? {} : { receiverId: t.peer }), sessionType: t.kind, type: 1, clientMessageId: m.clientMessageId, content: m.content }));
+  socket.send(wireBody({ sessionId: t.key, ...(t.kind ? {} : { receiverId: t.peer }), sessionType: t.kind, type: 1, clientMessageId: m.clientMessageId, content: m.content,
+    ...(m.replyMessageId && {replyMessageId: m.replyMessageId}) }));
   m.timer = setTimeout(() => {
     if (m.status === '发送中') {
       failMessage(m, '发送超时');
@@ -684,15 +726,17 @@ async function transmit(t, m, clearDraft) {
   }, 12000);
   render(true);
 }
-async function sendMessage(content, clearDraft) {
+async function sendMessage(content, clearDraft, includeReply = false) {
   if (!content || !active || $('send').disabled) return false;
   const m = { content, mine: true, createdTime: now(), clientMessageId: crypto.randomUUID() };
+  const selectedReply=includeReply && active.reply;
+  if(selectedReply)m.replyMessageId=selectedReply.messageId;
   active.messages.push(m);
   active.preview = stickers.has(content) ? '［表情］' + stickers.get(content) : content;
   active.time = m.createdTime;
   if (account) {
     const t=active;t.committing=true;render();
-    try{await transmit(t,m,clearDraft);}finally{t.committing=false;render();}
+    try{await transmit(t,m,clearDraft);if(selectedReply===t.reply && !m.failed)t.reply=undefined;}finally{t.committing=false;render();}
   }
   else {
     m.status = '已送达';
@@ -705,8 +749,9 @@ $('composer').onsubmit = async (event) => {
   event.preventDefault();
   const raw=$('draft').value;
   const real=Boolean(account);
-  if (await sendMessage(raw.trim(),raw) && !real) active.draft = $('draft').value = '';
+  if (await sendMessage(raw.trim(),raw,true) && !real) active.draft = $('draft').value = '';
 };
+$('cancel-reply').onclick=()=>{if(active)active.reply=undefined;render();$('draft').focus();};
 
 function setStickerPanel(open) {
   $('stickers').hidden = !open;
@@ -792,7 +837,9 @@ $('older').onclick = async () => {
   if (end > RENDER_LIMIT) { t.windowEnd = end - RENDER_LIMIT; render(true); return; }
   if (t.localMore) {
     try {
-      const page = await messageStore.load(id(owner.userId), t.key, { before: t.localBefore });
+      const first=t.messages.find(row=>row.messageId);
+      const before=first ? {sortTime:Date.parse(first.createdTime)||0,sortID:id(first.messageId).padStart(19,'0')} : t.localBefore;
+      const page = await messageStore.load(id(owner.userId), t.key, { before });
       if (account !== owner || active !== t) return;
       merge(t, page.rows);
       t.localMore = page.hasMore;
@@ -806,12 +853,89 @@ $('older').onclick = async () => {
 };
 async function jumpLatest(){
   if(!active)return;
-  const t=active,readView=t.readView;t.readView=false;t.windowEnd=undefined;t.newMessages=0;
-  if(readView)await history(t);
+  const t=active,owner=account,reload=t.readView || t.trimmedTail || t.searchView;
+  if(reload){
+    try {
+      const local=await messageStore.load(id(owner.userId),t.key);
+      if(account!==owner || active!==t)return;
+      t.messages=t.messages.filter(row=>!row.messageId);
+      t.localBefore=local.rows[0];t.localMore=local.hasMore;
+      t.windowEnd=undefined;merge(t,local.rows);
+    } catch(error){if(account===owner)$('notice').textContent=error.message;return;}
+  }
+  t.readView=false;t.searchView=undefined;t.trimmedTail=false;t.windowEnd=undefined;t.newMessages=0;
+  if(reload)await history(t);
   if(active===t)render(true);
 }
 $('latest').onclick = $('new-messages').onclick = jumpLatest;
 $('unread-jump').onclick=()=>{if(active)showUnread(active);};
+
+let messageSearch;
+function openMessageSearch(target){
+  if(!account || !active)return;
+  messageSearch={owner:account,thread:active,target};
+  $('message-search-form').reset();
+  $('search-results').replaceChildren();
+  $('search-more').hidden=true;
+  $('search-status').textContent=target?'正在查找引用的原消息。':'从最近的历史开始搜索，可继续查找更早的消息。';
+  $('search-dialog').showModal();
+  if(target){
+    const rows=active.searchView?.rows?.some(row=>row.messageId===target) ? active.searchView.rows : active.messages;
+    const index=rows.findIndex(row=>row.messageId===target);
+    if(index>=0)showSearchContext(messageSearch,rows.slice(Math.max(0,index-20),index+21),target);
+    else searchMessages(messageSearch);
+  }
+}
+function showSearchContext(state, rows, target){
+  if(messageSearch!==state || account!==state.owner || active!==state.thread)return;
+  const t=state.thread;
+  t.searchView={target,rows:rows.map(row=>({...row,messageId:id(row.messageId),mine:id(row.senderId)===id(state.owner.userId) || row.mine===true})).sort(comparePosition)};
+  $('search-dialog').close();
+  render();
+  const match=$('messages').querySelector('[data-message-id="'+CSS.escape(target)+'"]');
+  match?.classList.add('search-hit');match?.scrollIntoView({block:'center'});
+}
+async function searchMessages(state){
+  if(state.busy || state.done)return;
+  const valid=()=>messageSearch===state && account===state.owner && active===state.thread && $('search-dialog').open;
+  state.busy=true;$('search-more').disabled=true;
+  $('search-status').textContent='正在搜索…';
+  const body=$('search-results');
+  try{
+    for(let page=0;page<5;page++){
+      const rows=await api('/api/offline/historical/messages?idFormat=string',{sessionId:state.thread.key,limit:40,
+        beforeCreatedTime:state.before?.createdTime || now(),beforeMessageId:state.before?.messageId || '9223372036854775807'},state.owner.token);
+      if(!valid())return;
+      const before=rows.at(-1);
+      if(before && state.before && comparePosition(before,state.before)>=0)throw new Error('历史分页没有推进，请重新搜索');
+      state.before=before;state.done=rows.length<40;
+      const matches=rows.filter(row=> state.target ? id(row.messageId)===state.target : (row.content || '').toLocaleLowerCase().includes(state.query));
+      if(state.target && matches.length){showSearchContext(state,rows,state.target);return;}
+      for(const row of matches){
+        if(body.children.length>=200){state.done=true;break;}
+        const hit=node('button','search-result');
+        hit.type='button';hit.append(node('strong','',(row.content || '消息').slice(0,160)),node('small','',format(day,row.createdTime)+' '+format(clock,row.createdTime)));
+        hit.onclick=()=>showSearchContext(state,rows,id(row.messageId));body.append(hit);
+      }
+      if(state.done || matches.length)break;
+    }
+    $('search-more').hidden=state.done;
+    $('search-status').textContent=body.children.length ? '找到 '+body.children.length+' 条消息' : state.done?'没有找到匹配的历史消息。':'这批历史没有匹配，可以继续查找更早消息。';
+  }catch(error){if(valid()){$('search-status').textContent=error.message;$('search-more').hidden=false;}}
+  finally{if(valid())$('search-more').disabled=false;state.busy=false;}
+}
+$('message-search').onclick=()=>openMessageSearch();
+$('search-close').onclick=()=>$('search-dialog').close();
+$('search-dialog').addEventListener('close',()=>{if(!$('search-dialog').open){messageSearch=undefined;$('search-results').replaceChildren();}});
+$('search-more').onclick=()=>{if(messageSearch)searchMessages(messageSearch);};
+$('message-search-form').onsubmit=event=>{
+  event.preventDefault();
+  const query=event.currentTarget.elements.query.value.trim().toLocaleLowerCase();
+  if(!query || !account || !active)return;
+  messageSearch={owner:account,thread:active,query};
+  $('search-results').replaceChildren();$('search-more').hidden=true;
+  searchMessages(messageSearch);
+};
 
 async function cancelOutgoing(t,m){
   const owner=account;if(!owner)return;
@@ -853,8 +977,8 @@ async function savePreference(key, patch) {
   if(account!==owner)return;
   preferences.set(key,{...preferences.get(key),...patch});renderList();
 }
-$('conversation-manage').onclick=()=>{
-  const owner=account,t=active;if(!owner || !t)return;
+function manageConversation(t){
+  const owner=account;if(!owner || !t)return;
   const dialog=$('conversation-settings'),body=$('conversation-options');body.replaceChildren();$('conversation-notice').textContent='';
   for(const [key,label] of [['pinned','置顶会话'],['muted','免打扰'],['hidden','隐藏会话'],['manualUnread','标记为未读']]){
     const wrapper=node('label'),input=node('input');input.type='checkbox';input.checked=Boolean(preferences.get(t.key)?.[key]);input.dataset.preference=key;wrapper.append(input,document.createTextNode(label));body.append(wrapper);
@@ -863,7 +987,8 @@ $('conversation-manage').onclick=()=>{
     }catch(error){if(account===owner){input.checked=!value;$('conversation-notice').textContent=error.message;}}finally{input.disabled=false;}};
   }
   dialog.showModal();
-};
+}
+$('conversation-manage').onclick=()=>manageConversation(active);
 $('conversation-close').onclick=()=>$('conversation-settings').close();
 $('social-open').onclick=()=>social.show();
 $('members').onclick=()=>social.show('members');
@@ -996,7 +1121,7 @@ function expireAccount() {
 }
 function closePanels(){
   social.close();accounts.close();notifications.close();
-  for(const key of ['pending','conversation-settings'])if($(key).open)$(key).close();
+  for(const key of ['pending','conversation-settings','search-dialog'])if($(key).open)$(key).close();
 }
 function resetFilters(){
   tab='all';$('filter').value='';

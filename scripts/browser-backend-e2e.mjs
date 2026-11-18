@@ -49,7 +49,7 @@ async function makePage(origin,email){
       socket.send=payload=>{
         let frame;try{frame=decode(payload);window.__sent.push({type:frame.type,clientMessageId:frame.clientMessageId,messageId:frame.messageId,sessionId:frame.sessionId});}catch{}
         send(payload);
-        if(frame?.type===1 && typeof frame.content==='string')window.__sentByContent.set(frame.content,{clientMessageId:frame.clientMessageId,sessionId:frame.sessionId});
+        if(frame?.type===1 && typeof frame.content==='string')window.__sentByContent.set(frame.content,{clientMessageId:frame.clientMessageId,sessionId:frame.sessionId,replyMessageId:frame.replyMessageId});
       };
       socket.addEventListener('message',({data})=>{try{const frame=JSON.parse(data);window.__received.push({type:frame.type,success:frame.success,code:frame.code,clientMessageId:frame.clientMessageId,messageId:frame.messageId ?? frame.payload?.messageId,sessionId:frame.sessionId ?? frame.payload?.sessionId});}catch{}});
       return socket;
@@ -88,6 +88,7 @@ try{
   browser=await chromium.launch({headless:true,executablePath:process.env.RELAYIM_CHROME_PATH || undefined});
   const a=await makePage(originA,process.env.RELAYIM_BROWSER_ACCOUNT_A),b=await makePage(originB,process.env.RELAYIM_BROWSER_ACCOUNT_B),c=await makePage(originB,process.env.RELAYIM_BROWSER_ACCOUNT_C);
   await requestFriend(a,b);await acceptFriend(b,'Full browser-a');await conversation(a,'Full browser-b');
+  await a.page.locator('#notification-live').waitFor();
   const first='real-browser-message-'+Date.now();const outgoing=await send(a.page,first);
   await outgoing.locator('[aria-label="已送达"]').waitFor(); // B has NOT opened this conversation.
   await conversation(b,'Full browser-a');await b.page.bringToFront();
@@ -98,7 +99,7 @@ try{
   await a.page.locator('#notifications-open').click();await a.page.getByText('好友申请已通过',{exact:true}).first().waitFor();
   await a.page.getByRole('button',{name:'打开相关会话',exact:true}).first().click();await a.page.waitForFunction(()=>!document.querySelector('#notifications').open);
   await a.page.locator('#notifications-open').click();await a.page.getByRole('button',{name:'标记已读',exact:true}).first().click();await a.page.getByText('暂无未读系统通知',{exact:true}).waitFor();await a.page.locator('#notifications-close').click();
-  await a.page.locator('#draft').fill('management-retained-draft');await a.page.locator('#conversation-manage').click();
+  await a.page.locator('#draft').fill('management-retained-draft');await a.page.locator('.thread-item').filter({hasText:'Full browser-b'}).getByRole('button',{name:'会话选项'}).click();
   for(const pref of ['pinned','manualUnread']){await a.page.locator('[data-preference='+pref+']').check();await a.page.locator('[data-preference='+pref+']:enabled').waitFor();}
   await a.page.locator('[data-preference=hidden]').check();await a.page.waitForFunction(()=>!document.querySelector('#conversation-settings').open);
   await signIn(a.page,originA,a.email);await a.page.locator('[data-tab=hidden]').click();await a.page.getByRole('button',{name:/Full browser-b/}).click();
@@ -183,6 +184,22 @@ try{
     const row=rows.find(row=>row.content===content);if(!row)return false;return String((await messageStore.load(row.owner,row.sessionID)).cursor)===String(row.messageId);
   },offline);
   console.log('PASS real offline pull commits IndexedDB and synchronization ACK separately from reading');
+
+  await a.page.locator('#message-search').click();
+  await a.page.getByRole('searchbox',{name:'消息关键词'}).fill(first);
+  await a.page.locator('#message-search-form button').click();
+  await a.page.locator('#search-results button').filter({hasText:first}).click();
+  const hit=a.page.locator('#messages .search-hit');await hit.waitFor();
+  const quotedID=await hit.getAttribute('data-message-id');
+  await hit.getByRole('button',{name:'引用回复'}).click();
+  // Search remains an inspection view; the reply is displayed in the normal timeline.
+  await a.page.locator('#latest').click();
+  const response='quoted-reply-'+Date.now();await send(a.page,response);
+  await a.page.locator('#messages article').filter({hasText:response}).locator('.message-quote').waitFor();
+  await b.page.locator('#messages article').filter({hasText:response}).locator('.message-quote').waitFor();
+  const replyID=await a.page.evaluate(content=>window.__sentByContent.get(content).replyMessageId,response);
+  assert.equal(String(replyID),quotedID);
+  console.log('PASS real historical search context, exact stored quote and recipient rendering');
 
   await requestFriend(a,c);await acceptFriend(c,'Full browser-a');
   await a.page.locator('#social-open').click();await a.page.locator('[data-social=create]').click();

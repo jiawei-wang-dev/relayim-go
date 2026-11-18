@@ -21,8 +21,8 @@ var (
 
 func TestHTTPRoutesPreserveBaselineAndAddACK(t *testing.T) {
 	routes := parseRoutes(t, repositoryPath(t, "api", "relayim.api"))
-	if len(routes) != 45 {
-		t.Fatalf("HTTP route count changed: got %d want 45", len(routes))
+	if len(routes) != 41 {
+		t.Fatalf("HTTP route count changed: got %d want 41", len(routes))
 	}
 	expected := []string{
 		"GET /api/user/sendCaptcha", "POST /api/user/loginPassword", "POST /api/user/loginCode",
@@ -42,8 +42,6 @@ func TestHTTPRoutesPreserveBaselineAndAddACK(t *testing.T) {
 		"GET /api/offline/notification/:userId/unread", "GET /api/offline/notification/:userId/unread/count",
 		"POST /api/offline/notification/:userId/read/:notificationId",
 		"POST /api/offline/notification/:userId/read/batch", "POST /api/offline/notification/:userId/read/all",
-		"POST /api/chat/redPacket/send", "POST /api/chat/redPacket/receive", "GET /api/chat/redPacket",
-		"GET /api/chat/redPacket/basic",
 	}
 	sort.Strings(expected)
 	if strings.Join(routes, "\n") != strings.Join(expected, "\n") {

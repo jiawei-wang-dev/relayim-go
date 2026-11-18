@@ -5,9 +5,29 @@ const reasons = {
   NOT_FRIEND: '对方还不是好友，请先添加好友', BLOCKED_BY_RECEIVER: '对方已屏蔽消息', FRIEND_DELETED: '好友关系已删除',
   NOT_GROUP_MEMBER: '你已不在该群聊中', INVALID_SESSION: '会话已失效', CLIENT_MESSAGE_ID_CONFLICT: '消息身份冲突，不能自动重发',
   UNSUPPORTED_MESSAGE_TYPE: '当前只支持文本消息', INVALID_MESSAGE: '消息内容或参数无效',
+  INVALID_REPLY_TARGET: '引用消息不存在或不属于此会话，可取消引用后重新发送',
 };
 export function sendFailure(code) {
   return { terminal: !transient.has(code), reason: code, status: reasons[code] || (transient.has(code) ? '暂时未能发送，可重试' : '发送被拒绝：' + code) };
+}
+
+// Keep the current viewport plus its neighbours. Pending rows remain until
+// acknowledged/cancelled; they are not part of the confirmed history budget.
+export function capHistory(thread, limit, windowSize) {
+  const rows = thread.messages;
+  if (rows.length <= limit) return;
+  const confirmed = rows.filter(row => row.messageId);
+  if (confirmed.length <= limit) return;
+  const end = thread.windowEnd;
+  const anchor = end === undefined ? undefined : rows[end - 1];
+  const older = end === undefined ? confirmed.length : rows.slice(0, end).filter(row => row.messageId).length;
+  const start = end === undefined ? confirmed.length - limit : Math.max(0, Math.min(older - windowSize * 2, confirmed.length - limit));
+  const retained = new Set(confirmed.slice(start, start + limit));
+  thread.messages = rows.filter(row => !row.messageId || retained.has(row));
+  if (anchor) thread.windowEnd = thread.messages.indexOf(anchor) + 1;
+  if (start > 0) {thread.more = true;thread.localMore = true;}
+  if (start + limit < confirmed.length) thread.trimmedTail = true;
+  return true;
 }
 
 // DOM onmessage callbacks don't await each other. Serialize persistence and

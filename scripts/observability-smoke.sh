@@ -21,7 +21,7 @@ host_port() {
 command -v curl >/dev/null || fail "curl is required"
 command -v jq >/dev/null || fail "jq is required"
 "$repo_dir/scripts/observability.sh" health "$env_file" "$project"
-pass "Prometheus Ready, Grafana Health, and 10 scrape targets"
+pass "Prometheus Ready, Grafana Health, and 9 scrape targets"
 
 prometheus_port="$(host_port prometheus 9090)"
 grafana_port="$(host_port grafana 3000)"
@@ -30,7 +30,7 @@ realtime_a_port="$(host_port relayim-realtime-a 8083)"
 realtime_b_port="$(host_port relayim-realtime-b 8083)"
 prometheus_url="http://127.0.0.1:$prometheus_port"
 
-for target in relayim-gateway:8080 relayim-user-api:8081 relayim-user-rpc:9091 relayim-realtime-a:8083 relayim-realtime-b:8083 relayim-message-worker:8084 relayim-offline:8085 relayim-redpacket:8086; do
+for target in relayim-gateway:8080 relayim-user-api:8081 relayim-user-rpc:9091 relayim-realtime-a:8083 relayim-realtime-b:8083 relayim-message-worker:8084 relayim-offline:8085; do
   first_line="$("${compose[@]}" exec -T prometheus wget -q -O - "http://$target/metrics" | sed -n '1p')"
   [[ "$first_line" == \#* ]] || fail "$target /metrics did not return Prometheus text"
 done

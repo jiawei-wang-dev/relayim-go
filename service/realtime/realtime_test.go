@@ -301,6 +301,17 @@ func TestMessageHandlerBindsSenderAndNeverFakesPublishSuccess(t *testing.T) {
 	}
 }
 
+func TestMessageHandlerPassesExactReplyIdentityAndReturnsPermanentRejection(t *testing.T) {
+	publisher := &publisherStub{err: ErrInvalidReplyTarget}
+	handler, _ := NewMessageHandler(&validatorStub{allowed: true}, publisher, &sequenceIDs{}, time.Second)
+	connection := testConnection(t, 42, "reply", newFakeSocket(), &fakeRoutes{}, 1)
+	response := handler.Handle(context.Background(), connection, []byte(`{"clientMessageId":"reply1","receiverId":43,"sessionId":50,"sessionType":0,"type":1,"content":"hello","replyMessageId":"726913028331520155"}`))
+	var ack Outbound
+	if err := json.Unmarshal(response, &ack); err != nil || ack.Success || ack.Code != "INVALID_REPLY_TARGET" || publisher.message.ReplyMessageID != 726913028331520155 {
+		t.Fatalf("reply=%d ack=%+v err=%v", publisher.message.ReplyMessageID, ack, err)
+	}
+}
+
 func TestMessageHandlerMetricsPublishSuccessAndFailure(t *testing.T) {
 	registry := prometheus.NewRegistry()
 	metric, err := relaymetrics.New("relayim-realtime", registry)

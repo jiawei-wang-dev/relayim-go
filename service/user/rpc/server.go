@@ -64,6 +64,9 @@ func (s *Server) ReserveMessageIdentity(ctx context.Context, request *pb.Reserve
 		return nil, status.Error(codes.PermissionDenied, "sender identity mismatch")
 	}
 	canonical, stored, err := s.identities.Store.ReserveIdentity(ctx, proposed, request.ProposedEvent)
+	if errors.Is(err, message.ErrInvalidReplyTarget) {
+		return nil, status.Error(codes.FailedPrecondition, "invalid reply target")
+	}
 	if errors.Is(err, message.ErrMessageIdentityConflict) {
 		return nil, status.Error(codes.AlreadyExists, "message identity conflicts")
 	}

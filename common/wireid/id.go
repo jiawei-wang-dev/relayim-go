@@ -92,7 +92,7 @@ func rewrite(value any) {
 		for key, field := range value {
 			switch key {
 			case "messageId", "sessionId", "senderId", "receiverId", "readerUserId",
-				"replyId", "replyMessageId", "lastAckMessageId", "lastMessageId", "lastReadMessageId", "nextSessionId",
+				"replyId", "replyMessageId", "notificationId", "lastAckMessageId", "lastMessageId", "lastReadMessageId", "nextSessionId",
 				"SessionID", "LastMessageID": // Legacy Offline summary fields.
 				if number, ok := field.(json.Number); ok {
 					value[key] = number.String()

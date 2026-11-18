@@ -1,16 +1,11 @@
 # RelayIM-Go working boundaries
 
-## Frozen RedPacket module
+## Retired RedPacket module
 
-RedPacket is frozen by explicit user request (2026-11-16). Do not add features,
-fix RedPacket business behavior, change its financial/claim/refund rules or
-add RedPacket schema migrations unless the user explicitly reopens that scope.
-Do not silently remove or disable existing services/endpoints either.
-
-Preserve `service/redpacket/` and existing regression tests. Shared infrastructure
-changes may require minimal process wiring (for example RPC signing); explain
-that compatibility exception and run the existing regressions. Retained code is
-historical repository functionality, not evidence of the user's authorship.
+RedPacket was removed from the running product at the user's request on 2026-11-18.
+Do not reintroduce its routes, services, or workers. Keep applied migrations and
+historical data intact; removing code does not authorize financial data purges.
+Legacy message and ledger read compatibility may remain.
 
 ## IM changes
 

@@ -252,7 +252,7 @@ try {
   });
   await page.evaluate(async () => {
     const { messageStore } = await import('/storage.js');
-    await messageStore.save('1001', '2001', Array.from({ length: 450 }, (_, index) => ({ messageId: String(index + 2000), senderId: '1002', sessionId: '2001', sessionType: 0, createdTime: '2026-11-16T00:00:00Z', content: 'local page ' + index })));
+    await messageStore.save('1001', '2001', Array.from({ length: 850 }, (_, index) => ({ messageId: String(index + 2000), senderId: '1002', sessionId: '2001', sessionType: 0, createdTime: '2026-11-16T00:00:00Z', content: 'local page ' + index })));
   });
   await page.reload();
   await page.locator('#login').waitFor();
@@ -262,9 +262,12 @@ try {
   await page.getByRole('button', { name: /测试会话/ }).click();
   await page.waitForFunction(() => document.querySelectorAll('#messages article').length === 200);
   const newest = await page.locator('#messages article').last().getAttribute('data-message-id');
-  await page.locator('#older').click();
-  await page.waitForFunction((newest) => document.querySelector('#messages article:last-child')?.dataset.messageId !== newest, newest);
-  assert.ok(await page.locator('#messages article').count() <= 200);
+  for(let i=0;i<3;i++){
+    const previous=await page.locator('#messages article').last().getAttribute('data-message-id');
+    await page.locator('#older').click();
+    await page.waitForFunction(previous=>document.querySelector('#messages article:last-child')?.dataset.messageId!==previous,previous);
+    assert.ok(await page.locator('#messages article').count()<=200);
+  }
   await page.locator('#latest').click();
   await page.waitForFunction((newest) => document.querySelector('#messages article:last-child')?.dataset.messageId === newest, newest);
   console.log('PASS composer commit-before-send, refresh retry identity, local paging and bounded DOM window');
@@ -282,6 +285,27 @@ try {
   await page.locator('#new-messages').click();
   await page.waitForFunction(messageID=>window.testFrames.some(frame=>frame.type==='read_ack' && String(frame.messageId)===messageID),lateOffline.messageId);
   console.log('PASS foreground reconciliation recovers late Store after empty Pull without moving a full reading window or marking it read');
+
+  await page.locator('#message-search').click();
+  await page.getByRole('searchbox',{name:'消息关键词'}).fill('visible incoming');
+  await page.locator('#message-search-form button').click();
+  await page.locator('#search-results .search-result').click();
+  const found = page.locator('.search-hit');
+  assert.equal(await found.getAttribute('data-message-id'),rows[1].messageId);
+  await found.getByRole('button',{name:'引用回复'}).click();
+  await page.locator('#latest').click();
+  await page.locator('#reply-text').getByText('引用：visible incoming').waitFor();
+  await page.locator('#draft').fill('quoted browser reply');
+  await page.locator('#send').click();
+  await page.waitForFunction(target=>window.testFrames.some(frame=>frame.content==='quoted browser reply' && String(frame.replyMessageId)===target),rows[1].messageId);
+  const reply = await page.evaluate(async()=>{const {messageStore}=await import('/storage.js');return (await messageStore.outgoing('1001')).find(row=>row.content==='quoted browser reply');});
+  assert.equal(reply.replyMessageId,rows[1].messageId);
+  await page.evaluate(()=>window.testSocket.onmessage({data:'{"type":"notification_new","notificationId":726913028331520155}'}));
+  await page.locator('#notification-live').waitFor();
+  await page.locator('.thread-item').filter({hasText:'测试会话'}).getByRole('button',{name:'会话选项'}).click();
+  await page.locator('[data-preference=muted]').check();
+  await page.waitForFunction(async()=>{const {messageStore}=await import('/storage.js');return (await messageStore.preferences('1001')).some(row=>row.sessionID==='2001' && row.muted);});
+  console.log('PASS historical search and context, exact durable quote, online notification hint and list options');
 } finally {
   await browser?.close();
   server.kill('SIGTERM');

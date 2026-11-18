@@ -9,11 +9,11 @@ runtime_dir="$run_dir/runtime"
 env_file="$run_dir/compose.env"
 project="relayim-full-e2e-$RANDOM-$RANDOM"
 mysql_port=13306 redis_port=16379 kafka_port=19092 etcd_port=12379 minio_port=19000 minio_console_port=19001
-gateway_port=18080 user_api_port=18081 user_rpc_port=18082 realtime_a_port=18083 message_port=18084 offline_port=18085 redpacket_port=18086 realtime_b_port=18087
+gateway_port=18080 user_api_port=18081 user_rpc_port=18082 realtime_a_port=18083 message_port=18084 offline_port=18085 realtime_b_port=18087
 prometheus_port=19090 grafana_port=13000 canal_port=11111
 port_offset="${RELAYIM_E2E_PORT_OFFSET:-0}"
 [[ "$port_offset" =~ ^[0-9]+$ && ${#port_offset} -le 5 ]] && ((10#$port_offset<=30000)) || { echo 'invalid E2E port offset' >&2; exit 1; }
-for port_name in mysql_port redis_port kafka_port etcd_port minio_port minio_console_port gateway_port user_api_port user_rpc_port realtime_a_port message_port offline_port redpacket_port realtime_b_port prometheus_port grafana_port canal_port; do
+for port_name in mysql_port redis_port kafka_port etcd_port minio_port minio_console_port gateway_port user_api_port user_rpc_port realtime_a_port message_port offline_port realtime_b_port prometheus_port grafana_port canal_port; do
   printf -v "$port_name" '%d' "$(( ${!port_name} + 10#$port_offset ))"
 done
 gateway_url="http://127.0.0.1:$gateway_port"
@@ -47,17 +47,17 @@ printf '%s\n' \
   "RELAYIM_JWT_SIGNING_KEY=$jwt_secret" "RELAYIM_INTERNAL_IDENTITY_SECRET=$identity_secret" "RELAYIM_VERIFICATION_PEPPER=$verification_pepper" \
   RELAYIM_CORS_ALLOWED_ORIGINS=http://localhost:3000 RELAYIM_REALTIME_ALLOWED_ORIGINS=http://localhost:3000 \
   "RELAYIM_GATEWAY_PORT=$gateway_port" "RELAYIM_USER_PORT=$user_api_port" "RELAYIM_USER_RPC_PORT=$user_rpc_port" \
-  "RELAYIM_REALTIME_A_PORT=$realtime_a_port" "RELAYIM_MESSAGE_WORKER_PORT=$message_port" "RELAYIM_OFFLINE_PORT=$offline_port" "RELAYIM_REDPACKET_PORT=$redpacket_port" "RELAYIM_REALTIME_B_PORT=$realtime_b_port" \
+  "RELAYIM_REALTIME_A_PORT=$realtime_a_port" "RELAYIM_MESSAGE_WORKER_PORT=$message_port" "RELAYIM_OFFLINE_PORT=$offline_port" "RELAYIM_REALTIME_B_PORT=$realtime_b_port" \
   "RELAYIM_PROMETHEUS_PORT=$prometheus_port" "RELAYIM_GRAFANA_PORT=$grafana_port" "RELAYIM_GRAFANA_ADMIN_PASSWORD=$grafana_password" \
   "RELAYIM_REALTIME_A_PUBLIC_WS_URL=ws://localhost:$realtime_a_port/ws/chat" "RELAYIM_REALTIME_B_PUBLIC_WS_URL=ws://localhost:$realtime_b_port/ws/chat" \
-  RELAYIM_REDPACKET_VALID_FOR=6s RELAYIM_REDPACKET_STATE_TTL=90s RELAYIM_REDPACKET_CLAIM_RETENTION=30s RELAYIM_REDPACKET_PROCESSING_TIMEOUT=10s RELAYIM_REDPACKET_EXPIRATION_LOCK_TTL=5s RELAYIM_REDPACKET_EXPIRATION_INTERVAL=500ms >"$env_file"
+  >"$env_file"
 chmod 600 "$env_file"
 compose=(docker compose --project-name "$project" --env-file "$env_file" -f "$repo_dir/deploy/compose/docker-compose.yml" -f "$repo_dir/deploy/compose/docker-compose.e2e.yml")
 export COMPOSE_PARALLEL_LIMIT="${COMPOSE_PARALLEL_LIMIT:-1}"
 node --input-type=module -e 'import net from "node:net";for(const value of process.argv.slice(1)){await new Promise((resolve,reject)=>{const server=net.createServer();server.once("error",()=>reject(new Error("E2E port occupied: "+value)));server.listen(Number(value),"0.0.0.0",()=>server.close(resolve));});}' \
-  "$mysql_port" "$redis_port" "$kafka_port" "$etcd_port" "$minio_port" "$minio_console_port" "$gateway_port" "$user_api_port" "$user_rpc_port" "$realtime_a_port" "$message_port" "$offline_port" "$redpacket_port" "$realtime_b_port" "$prometheus_port" "$grafana_port" "$canal_port"
+  "$mysql_port" "$redis_port" "$kafka_port" "$etcd_port" "$minio_port" "$minio_console_port" "$gateway_port" "$user_api_port" "$user_rpc_port" "$realtime_a_port" "$message_port" "$offline_port" "$realtime_b_port" "$prometheus_port" "$grafana_port" "$canal_port"
 
-for build_service in minio minio-init migration relayim-user-rpc relayim-user-api relayim-offline relayim-redpacket relayim-message-worker relayim-realtime-a relayim-gateway; do
+for build_service in minio minio-init migration relayim-user-rpc relayim-user-api relayim-offline relayim-message-worker relayim-realtime-a relayim-gateway; do
   "${compose[@]}" build "$build_service"
 done
 "${compose[@]}" up -d --no-build --wait
@@ -70,11 +70,11 @@ wait_http() {
   echo "HTTP readiness failed: $endpoint" >&2
   return 1
 }
-for endpoint in "$gateway_port" "$user_api_port" "$realtime_a_port" "$message_port" "$offline_port" "$redpacket_port" "$realtime_b_port"; do wait_http "http://127.0.0.1:$endpoint/readyz"; done
+for endpoint in "$gateway_port" "$user_api_port" "$realtime_a_port" "$message_port" "$offline_port" "$realtime_b_port"; do wait_http "http://127.0.0.1:$endpoint/readyz"; done
 echo 'e2e: runtime ready'
 [[ "$("${compose[@]}" ps --services --filter status=running | wc -l | tr -d ' ')" -ge 13 ]]
 topics="$("${compose[@]}" exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list --exclude-internal | sort)"
-[[ "$topics" == $'message-topic\nnotification-topic\nredpacket-claimed-topic' ]] || { echo "e2e: business Kafka topic set mismatch" >&2; false; }
+[[ "$topics" == $'message-topic\nnotification-topic' ]] || { echo "e2e: business Kafka topic set mismatch" >&2; false; }
 for init_service in mysql-init migration kafka-init minio-init; do
   init_id="$("${compose[@]}" ps -q -a "$init_service")"
   [[ -n "$init_id" && "$(docker inspect -f '{{.State.ExitCode}}' "$init_id")" == 0 ]]
@@ -177,42 +177,22 @@ notification_file="$(mktemp)"; notification_status="$(curl -sS -o "$notification
 mark_file="$(mktemp)"; mark_status="$(curl -sS -o "$mark_file" -w '%{http_code}' -X POST "$gateway_url/api/offline/notification/$user_a/read/$notification_id" -H "Authorization: Bearer $token_a")"; mark_body="$(<"$mark_file")"; rm -f "$mark_file"; [[ "$mark_status" == 200 ]] || { echo "notification mark failed: HTTP $mark_status $mark_body" >&2; false; }
 for _ in $(seq 1 60); do hot="$("${compose[@]}" exec -T -e REDISCLI_AUTH="$redis_password" redis redis-cli ZCARD "relayim-full-e2e:offline:session:$single_session:ids" 2>/dev/null | tr -d '\r')"; [[ "$hot" -ge 1 ]] && break; sleep .5; done; [[ "$hot" -ge 1 ]]
 
-"${compose[@]}" exec -T mysql mysql -urelayim -p"$mysql_password" relayim -e "UPDATE user_balance SET balance=1000 WHERE user_id=$user_a" >/dev/null 2>&1
-send_packet() { id=$1 kind=$2 amount=$3 count=$4; curl -fsS "$gateway_url/api/chat/redPacket/send" -H "Authorization: Bearer $token_a" -H 'Content-Type: application/json' -d "{\"sessionId\":$group_session,\"sessionType\":1,\"clientMessageId\":\"$id\",\"body\":{\"redPacketType\":$kind,\"totalAmount\":\"$amount\",\"totalCount\":$count}}" | jq -er '.data.redPacketId'; }
-receive_packet() { token=$1 packet=$2; curl -fsS "$gateway_url/api/chat/redPacket/receive" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d "{\"redPacketId\":$packet}" | jq -e '.code == 0' >/dev/null; }
-wait_packet_pool() { packet=$1 expected=$2; for _ in $(seq 1 100); do pool="$("${compose[@]}" exec -T -e REDISCLI_AUTH="$redis_password" redis redis-cli LLEN "relayim-full-e2e:redpacket:$packet:pool" 2>/dev/null | tr -d '\r')"; [[ "$pool" == "$expected" ]] && return; sleep .2; done; echo "red packet pool wait failed: $packet => $pool" >&2; return 1; }
-normal="$(send_packet full-normal 0 0.06 2)"; wait_packet_pool "$normal" 2; receive_packet "$token_b" "$normal" & normal_b=$!; receive_packet "$token_c" "$normal" & normal_c=$!; wait "$normal_b"; wait "$normal_c"; wait_sql "SELECT CONCAT(status,':',received_amount) FROM red_packet WHERE red_packet_id=$normal" "1:6"
-lucky="$(send_packet full-lucky 1 0.05 2)"; wait_packet_pool "$lucky" 2; receive_packet "$token_b" "$lucky" & lucky_b=$!; receive_packet "$token_c" "$lucky" & lucky_c=$!; wait "$lucky_b"; wait "$lucky_c"; wait_sql "SELECT CONCAT(status,':',received_amount) FROM red_packet WHERE red_packet_id=$lucky" "1:5"
-expired="$(send_packet full-expire 0 0.04 2)"; wait_sql "SELECT CONCAT(status,':',refunded_amount) FROM red_packet WHERE red_packet_id=$expired" "2:4"; [[ "$(mysql_scalar "SELECT COUNT(*) FROM balance_log WHERE user_id=$user_a AND type=12 AND related_id=$expired")" == 1 ]]
-echo 'e2e: red packet settlement and refund verified'
-
-# Failure recovery: no false WS success while Kafka is down. Inject durable
-# records at the persistence boundary, then verify the real runners publish and
-# complete them after broker recovery.
-replay_packet="$(send_packet full-replay 0 0.02 1)"; wait_packet_pool "$replay_packet" 1
-receive_packet "$token_b" "$replay_packet"
-wait_sql "SELECT CONCAT(status,':',received_amount) FROM red_packet WHERE red_packet_id=$replay_packet" "1:2"
+# Removed routes must not be exposed.
+[[ "$(curl -sS -o /dev/null -w '%{http_code}' "$gateway_url/api/chat/redPacket" -H "Authorization: Bearer $token_a")" == 404 ]]
 "${compose[@]}" stop kafka >/dev/null
-"${compose[@]}" exec -T mysql mysql -urelayim -p"$mysql_password" relayim -e "INSERT INTO red_packet_claim_failure(claim_id,red_packet_id,receiver_id,amount,received_at,event_version,original_stream_id,retry_reason,retry_count,status) SELECT CAST(red_packet_receive_id AS CHAR),red_packet_id,receiver_id,amount,received_at,1,CONCAT('e2e-',red_packet_receive_id),'E2E_KAFKA_OUTAGE',1,0 FROM red_packet_receive WHERE red_packet_id=$replay_packet; UPDATE outbox_event SET status=0,retry_count=0,next_retry_at=UTC_TIMESTAMP(3),published_time=NULL WHERE aggregate_id='$replay_packet';" >/dev/null 2>&1
-[[ "$(mysql_scalar "SELECT COUNT(*) FROM red_packet_claim_failure WHERE red_packet_id=$replay_packet AND status=0")" == 1 ]]
-[[ "$(mysql_scalar "SELECT status FROM outbox_event WHERE aggregate_id='$replay_packet'")" == 0 ]]
 export RELAYIM_TEST_PHASE9_KAFKA_OUTAGE=1
 (cd "$repo_dir" && go test ./tests/messaging -run Phase9KafkaOutage -count=1 -timeout=30s)
 unset RELAYIM_TEST_PHASE9_KAFKA_OUTAGE
 "${compose[@]}" start kafka >/dev/null
 for _ in $(seq 1 90); do [[ "$(docker inspect -f '{{.State.Health.Status}}' "$("${compose[@]}" ps -q kafka)")" == healthy ]] && break; sleep 1; done
-"${compose[@]}" up -d --wait relayim-redpacket >/dev/null
-# Recovery must allow the configured bounded exponential retry (up to 64s).
-wait_sql "SELECT status FROM outbox_event WHERE aggregate_id='$replay_packet'" 1 90
-wait_sql "SELECT COUNT(*) FROM red_packet_claim_failure WHERE red_packet_id=$replay_packet AND status=1" 1 90
 echo 'e2e: Kafka outage recovery verified'
 
 "${compose[@]}" restart canal >/dev/null; canal_id="$("${compose[@]}" ps -q canal)"; for _ in $(seq 1 60); do [[ "$(docker inspect -f '{{.State.Health.Status}}' "$canal_id")" == healthy ]] && break; sleep 1; done
 canal_message_id=$((offline_id+1000000)); "${compose[@]}" exec -T mysql mysql -urelayim -p"$mysql_password" relayim -e "INSERT INTO message(message_id,sender_id,session_id,type,content,session_type,created_time,updated_time) VALUES($canal_message_id,$user_a,$single_session,1,'canal-restart-catchup',0,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))" >/dev/null 2>&1
 for _ in $(seq 1 60); do cached="$("${compose[@]}" exec -T -e REDISCLI_AUTH="$redis_password" redis redis-cli ZSCORE "relayim-full-e2e:offline:session:$single_session:ids" "$canal_message_id" 2>/dev/null | tr -d '\r')"; [[ -n "$cached" ]] && break; sleep .5; done; [[ -n "$cached" ]]
 echo 'e2e: Canal restart catch-up verified'
-"${compose[@]}" restart relayim-offline relayim-realtime-b relayim-redpacket >/dev/null
-for endpoint in "$offline_port" "$redpacket_port" "$realtime_b_port"; do for _ in $(seq 1 60); do curl -fsS --max-time 2 "http://127.0.0.1:$endpoint/readyz" >/dev/null 2>&1 && break; sleep 1; done; curl -fsS "http://127.0.0.1:$endpoint/readyz" >/dev/null; done
+"${compose[@]}" restart relayim-offline relayim-realtime-b >/dev/null
+for endpoint in "$offline_port" "$realtime_b_port"; do for _ in $(seq 1 60); do curl -fsS --max-time 2 "http://127.0.0.1:$endpoint/readyz" >/dev/null 2>&1 && break; sleep 1; done; curl -fsS "http://127.0.0.1:$endpoint/readyz" >/dev/null; done
 echo 'e2e: service restart recovery verified'
 
 # Dependency outages must surface through Compose health and recover without
@@ -245,14 +225,14 @@ wait_docker_health relayim-gateway healthy
 wait_docker_health relayim-gateway unhealthy
 "${compose[@]}" start redis >/dev/null
 wait_docker_health redis healthy
-recover_apps relayim-user-rpc relayim-user-api relayim-offline relayim-redpacket relayim-message-worker relayim-realtime-a relayim-realtime-b relayim-gateway
+recover_apps relayim-user-rpc relayim-user-api relayim-offline relayim-message-worker relayim-realtime-a relayim-realtime-b relayim-gateway
 echo 'e2e: Redis outage recovery verified'
 wait_docker_health relayim-user-api healthy
 "${compose[@]}" stop mysql >/dev/null
 wait_docker_health relayim-user-api unhealthy
 "${compose[@]}" start mysql >/dev/null
 wait_docker_health mysql healthy
-recover_apps canal relayim-user-rpc relayim-user-api relayim-offline relayim-redpacket relayim-message-worker relayim-realtime-a relayim-realtime-b relayim-gateway
+recover_apps canal relayim-user-rpc relayim-user-api relayim-offline relayim-message-worker relayim-realtime-a relayim-realtime-b relayim-gateway
 [[ "$(mysql_scalar "SELECT COUNT(*) FROM message WHERE sender_id=$user_a AND client_message_id='single-once'")" == 1 ]]
 [[ "$(mysql_scalar "SELECT COUNT(*) FROM balance_log WHERE user_id=$user_a AND type=12 AND related_id=$expired")" == 1 ]]
 echo 'e2e: MySQL outage recovery verified'
@@ -280,12 +260,7 @@ for query in \
   'sum(relayim_message_route_total)' \
   'sum(relayim_message_delivery_duration_seconds_count)' \
   'sum(relayim_offline_pull_total)' \
-  'sum(relayim_offline_ack_total)' \
-  'sum(relayim_redpacket_create_total)' \
-  'sum(relayim_redpacket_claim_total)' \
-  'sum(relayim_redpacket_settlement_total)' \
-  'sum(relayim_redpacket_refund_total)' \
-  'sum(relayim_redpacket_replay_total)'; do
+  'sum(relayim_offline_ack_total)'; do
   value="$(prom_value "max_over_time(($query)[10m:])")"
   awk -v value="$value" 'BEGIN {exit !(value > 0)}' || { echo "observability metric remained zero: $query" >&2; exit 1; }
 done
@@ -293,5 +268,5 @@ grafana_auth="admin:$grafana_password"
 curl -fsS -u "$grafana_auth" "http://127.0.0.1:$grafana_port/api/dashboards/uid/relayim-system-overview" | jq -e '.dashboard.title == "System Overview"' >/dev/null
 curl -fsS -u "$grafana_auth" "http://127.0.0.1:$grafana_port/api/dashboards/uid/relayim-messaging-reliability" | jq -e '.dashboard.title == "Messaging and Reliability"' >/dev/null
 echo 'e2e: observability metrics and dashboards verified'
-"${compose[@]}" stop --timeout 15 relayim-gateway relayim-realtime-a relayim-realtime-b relayim-message-worker relayim-offline relayim-redpacket relayim-user-api relayim-user-rpc >/dev/null
+"${compose[@]}" stop --timeout 15 relayim-gateway relayim-realtime-a relayim-realtime-b relayim-message-worker relayim-offline relayim-user-api relayim-user-rpc >/dev/null
 echo 'full-system e2e passed'

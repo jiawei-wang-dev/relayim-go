@@ -2,12 +2,16 @@
 export function notificationCenter({ api, account, applications, openConversation }) {
   const $ = id => document.getElementById(id), dialog = $('notifications');
   let generation = 0, page = 1, rows = [], busy = false, countsRequest;
+  const seenHints=new Set();
   const root = owner => '/api/offline/notification/' + owner.userId;
   const node = (tag, text) => { const el = document.createElement(tag); if (text !== undefined) el.textContent = text; return el; };
   const button = (text, action) => { const el = node('button', text); el.type = 'button'; el.onclick = action; return el; };
-  async function counts() {
+  async function counts(force = false) {
     const owner = account(); if (!owner) { $('notification-badge').hidden = true; return; }
-    if (countsRequest?.owner === owner) return countsRequest.promise;
+    if (countsRequest?.owner === owner) {
+      if(force)countsRequest.again=true;
+      return countsRequest.promise;
+    }
     const request = { owner }; countsRequest = request;
     request.promise = (async () => {
       const results = await Promise.allSettled([api(root(owner) + '/unread/count', undefined, owner.token), api('/api/contact/' + owner.userId + '/applyCount', undefined, owner.token)]);
@@ -17,13 +21,18 @@ export function notificationCenter({ api, account, applications, openConversatio
       const total = (notifications || 0) + (requests || 0), badge = $('notification-badge');
       badge.hidden = !total && results.every(result => result.status === 'fulfilled'); badge.textContent = total ? String(total) : '!';
       $('notification-applications').textContent = '好友申请' + (requests === undefined ? '（暂不可用）' : '（' + requests + '）');
-    })().finally(() => { if (countsRequest === request) countsRequest = undefined; });
+    })().finally(() => {
+      if (countsRequest !== request) return;
+      countsRequest = undefined;
+      if(request.again && account()===owner)counts();
+    });
     return request.promise;
   }
   async function show(more = false) {
     const owner = account(); if (!owner || busy) return;
     const version = ++generation, next = more ? page + 1 : 1;
     if (!dialog.open) dialog.showModal();
+    $('notification-live').hidden=true;
     const operation = {}; $('notification-notice').textContent = '正在加载…'; busy = operation;
     try {
       const data = await api(root(owner) + '/unread?pageNum=' + next + '&pageSize=50', undefined, owner.token);
@@ -59,6 +68,7 @@ export function notificationCenter({ api, account, applications, openConversatio
     finally { if (busy === operation) busy = false; }
   }
   $('notifications-close').onclick = () => dialog.close();
+  $('notification-live').onclick = () => show();
   $('notification-refresh').onclick = () => show(); $('notification-more').onclick = () => show(true);
   $('notification-applications').onclick = () => { dialog.close(); applications(); };
   $('notification-all').onclick = () => { if (confirm('将当前账号所有系统通知标记已读？好友申请和聊天未读不受影响。')) mark('/read/all'); };
@@ -71,5 +81,12 @@ export function notificationCenter({ api, account, applications, openConversatio
   const timer = setInterval(() => { if (!document.hidden && account()) counts(); }, 30000);
   window.addEventListener('pagehide', () => clearInterval(timer), { once: true });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) counts(); });
-  return { show, counts, close: () => { if (dialog.open) dialog.close(); $('notification-badge').hidden = true; } };
+  function remind(notificationId){
+    if(!account() || seenHints.has(notificationId))return;
+    seenHints.add(notificationId);
+    if(seenHints.size>200)seenHints.delete(seenHints.values().next().value);
+    $('notification-live').hidden=false;
+    counts(true);
+  }
+  return { show, counts, remind, close: () => { if (dialog.open) dialog.close(); seenHints.clear(); $('notification-live').hidden=$('notification-badge').hidden=true; } };
 }

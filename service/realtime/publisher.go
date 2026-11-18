@@ -48,6 +48,9 @@ func (s RPCMessageIdentityStore) Reserve(ctx context.Context, proposal []byte) (
 	if status.Code(err) == codes.AlreadyExists {
 		return nil, false, ErrClientIDConflict
 	}
+	if status.Code(err) == codes.FailedPrecondition {
+		return nil, false, ErrInvalidReplyTarget
+	}
 	if err != nil {
 		return nil, false, err
 	}

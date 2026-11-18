@@ -198,7 +198,6 @@ services:
         }
         create_topic message-topic 604800000
         create_topic notification-topic 2592000000
-        create_topic redpacket-claimed-topic 604800000
     restart: "no"
 
   minio-init:
@@ -307,36 +306,6 @@ services:
       retries: 40
       start_period: 15s
 
-  relayim-redpacket:
-    build: {context: ../.., dockerfile: Dockerfile, args: {SERVICE: redpacket}}
-    image: relayim/redpacket:phase9
-    entrypoint: ["/usr/local/bin/relayim-redpacket"]
-    restart: on-failure:10
-    depends_on:
-      migration: {condition: service_completed_successfully}
-      kafka-init: {condition: service_completed_successfully}
-      relayim-user-rpc: {condition: service_healthy}
-    environment:
-      <<: *relayim-app-environment
-      RELAYIM_REDPACKET_LISTEN_ADDR: 0.0.0.0:8086
-      RELAYIM_REDPACKET_ADVERTISE_ADDR: relayim-redpacket:8086
-      RELAYIM_REDPACKET_NODE_ID: redpacket-a
-      RELAYIM_REDPACKET_SNOWFLAKE_WORKER_ID: "5"
-      RELAYIM_REDPACKET_SNOWFLAKE_DATACENTER_ID: "0"
-      RELAYIM_REDPACKET_VALID_FOR: ${RELAYIM_REDPACKET_VALID_FOR:-24h}
-      RELAYIM_REDPACKET_STATE_TTL: ${RELAYIM_REDPACKET_STATE_TTL:-48h}
-      RELAYIM_REDPACKET_CLAIM_RETENTION: ${RELAYIM_REDPACKET_CLAIM_RETENTION:-24h}
-      RELAYIM_REDPACKET_PROCESSING_TIMEOUT: ${RELAYIM_REDPACKET_PROCESSING_TIMEOUT:-30s}
-      RELAYIM_REDPACKET_EXPIRATION_LOCK_TTL: ${RELAYIM_REDPACKET_EXPIRATION_LOCK_TTL:-5s}
-      RELAYIM_REDPACKET_EXPIRATION_INTERVAL: ${RELAYIM_REDPACKET_EXPIRATION_INTERVAL:-1s}
-    ports: ["${RELAYIM_REDPACKET_PORT:-8086}:8086"]
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8086/readyz >/dev/null && nc -z mysql 3306 && nc -z redis 6379 && nc -z kafka 9092 && nc -z etcd 2379 && nc -z relayim-user-rpc 8082"]
-      interval: 5s
-      timeout: 3s
-      retries: 30
-      start_period: 10s
-
   relayim-message-worker:
     build: {context: ../.., dockerfile: Dockerfile, args: {SERVICE: message-worker}}
     image: relayim/message-worker:phase9
@@ -420,7 +389,6 @@ services:
     depends_on:
       relayim-user-api: {condition: service_healthy}
       relayim-offline: {condition: service_healthy}
-      relayim-redpacket: {condition: service_healthy}
     environment:
       <<: *relayim-app-environment
       RELAYIM_GATEWAY_LISTEN_ADDR: 0.0.0.0:8080

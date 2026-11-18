@@ -120,7 +120,8 @@ export const messageStore = {
     // Store only wire intent; never persist timers, DOM objects or tokens.
     const value = { owner: String(owner), key: row.clientMessageId, clientMessageId: row.clientMessageId,
       sessionId: row.sessionId, sessionType: row.sessionType, receiverId: row.receiverId,
-      senderId: String(owner), type: 1, content: row.content, createdTime: row.createdTime };
+      senderId: String(owner), type: 1, content: row.content, createdTime: row.createdTime,
+      ...(row.replyMessageId && {replyMessageId: String(row.replyMessageId)}) };
     const db = await open();
     return new Promise((resolve,reject) => {
       const tx = db.transaction(['outbox','drafts'],'readwrite'), store = tx.objectStore('outbox');

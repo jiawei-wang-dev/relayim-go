@@ -27,7 +27,7 @@ case "$action" in
     ;;
   up)
     "$0" bootstrap "$env_file" "$project"
-    for service in minio minio-init migration relayim-user-rpc relayim-user-api relayim-offline relayim-redpacket relayim-message-worker relayim-realtime-a relayim-gateway; do
+    for service in minio minio-init migration relayim-user-rpc relayim-user-api relayim-offline relayim-message-worker relayim-realtime-a relayim-gateway; do
       "${compose[@]}" build "$service"
     done
     "${compose[@]}" up -d --no-build --wait
@@ -43,7 +43,7 @@ case "$action" in
     "${compose[@]}" logs --tail=200
     ;;
   health)
-    for target in relayim-gateway:8080 relayim-user-api:8081 relayim-realtime-a:8083 relayim-message-worker:8084 relayim-offline:8085 relayim-redpacket:8086 relayim-realtime-b:8083; do
+    for target in relayim-gateway:8080 relayim-user-api:8081 relayim-realtime-a:8083 relayim-message-worker:8084 relayim-offline:8085 relayim-realtime-b:8083; do
       service="${target%:*}"
       container_port="${target##*:}"
       host_port="$("${compose[@]}" port "$service" "$container_port" | tail -n 1 | awk -F: '{print $NF}')"

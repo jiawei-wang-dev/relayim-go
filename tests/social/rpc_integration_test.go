@@ -52,9 +52,9 @@ func TestPhase4UserRPCIntegration(t *testing.T) {
 	if err != nil || user.UserId != userA {
 		t.Fatalf("GetUserInfo response=%v err=%v", user, err)
 	}
-	batch, err := newClient("redpacket").BatchGetUserInfos(ctx, &pb.BatchGetUserInfosReq{UserIds: []int64{userB, userA, userB}})
-	if err != nil || len(batch.Users) != 2 {
-		t.Fatalf("BatchGetUserInfos response=%v err=%v", batch, err)
+	_, err = newClient("redpacket").BatchGetUserInfos(ctx, &pb.BatchGetUserInfosReq{UserIds: []int64{userB, userA, userB}})
+	if status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("retired RedPacket service authorization: %v", err)
 	}
 	members, err := newClient("message-worker").GetGroupMemberIds(ctx, &pb.SessionIdReq{SessionId: groupSession})
 	if err != nil || len(members.UserIds) != 2 {

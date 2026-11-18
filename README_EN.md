@@ -18,7 +18,7 @@ RelayIM-Go is a distributed instant-messaging backend built with Go and go-zero,
 
 Kafka and Redis Streams decouple durable storage from online delivery, MySQL preserves business facts, and Prometheus / Grafana expose runtime behavior.
 
-Scope update: RedPacket is frozen; historical code and regression coverage remain, but no RedPacket business development is planned. Current improvements focus on IM timestamp precision, restoring independent read state, atomic Stream acknowledgement, and internal RPC authentication. See the [living improvement notes](docs/INTERVIEW_IMPROVEMENTS.md#红包冻结后的-im-优化).
+This release ships the messaging product only. RedPacket runtime services, APIs, and commands were removed; applied migrations and historical data are preserved. See [retirement notes](docs/RELEASE_FREEZE.md) before upgrading an old deployment.
 
 ## Architecture preview
 
@@ -88,7 +88,6 @@ flowchart LR
     subgraph Business["Business Services"]
         User["User API / RPC"]
         Offline["Offline"]
-        RedPacket["RedPacket"]
         Worker["Message Worker"]
     end
 
@@ -109,7 +108,6 @@ flowchart LR
     Client <-->|"WebSocket"| Realtime
     Gateway --> User
     Gateway --> Offline
-    Gateway --> RedPacket
     Realtime -->|"Authorization"| User
     Realtime -->|"Publish message"| Kafka
     Realtime -->|"Route lease"| Redis
@@ -123,9 +121,6 @@ flowchart LR
     User --> Redis
     User --> MinIO
     Offline --> Redis
-    RedPacket --> MySQL
-    RedPacket --> Redis
-    RedPacket --> Kafka
     MySQL --> Canal
     Canal --> Redis
     Gateway -. "Service discovery" .-> Etcd
@@ -139,7 +134,6 @@ flowchart LR
 | Realtime | Owns the WebSocket lifecycle, validates and publishes inbound messages to Kafka, and consumes the node-specific Redis Stream before enqueueing deliveries to active connections. |
 | Message Worker | Consumes the Route group, resolves online routes, and appends work to target-node Redis Streams. |
 | Offline | Consumes the Store group, persists messages and notifications, serves Pull/ACK/history, and maintains the Canal hot projection. |
-| RedPacket | Owns send, claim, Outbox publication, settlement, replay, expiry, and refund workflows. |
 | MySQL | Stores durable business facts and remains the source of truth. |
 | Redis | Provides online routing, hot caches, and reliable Stream work queues. |
 | Kafka | Decouples message ingress, persistence, and online delivery. |
@@ -152,8 +146,7 @@ See the [architecture documentation](docs/ARCHITECTURE.md) for complete service 
 - **Multi-node realtime:** etcd discovery, Redis route leases, and dual Realtime nodes manage WebSocket connections. Each connection has one reader, one writer, a bounded queue, heartbeat deadlines, and conditional cleanup by `connectionId`.
 - **Reliable message pipeline:** separate Kafka Store and Route consumer groups handle persistence and online delivery. Target nodes use Redis Stream Pending entries, ACK, and XAUTOCLAIM to recover unfinished work.
 - **Offline synchronization:** every user-session pair owns an independent ACK cursor. A composite cursor merges recent Redis data with complete MySQL history without relying on read-and-delete behavior.
-- **Asynchronous RedPacket consistency:** a MySQL local transaction and Transactional Outbox bind the debit to business records. Redis Lua, Streams, Kafka, unique constraints, durable replay, and expiry refunds complete settlement.
-- **Observability and engineering evidence:** Prometheus scrapes 10 targets and Grafana provisions two RelayIM dashboards. Unit, contract, race, Compose, E2E, and recovery tests exercise the critical paths.
+- **Observability and engineering evidence:** Prometheus scrapes 9 targets and Grafana provisions two RelayIM dashboards. Unit, contract, race, Compose, E2E, and recovery tests exercise the critical paths.
 
 ## Core message path
 
@@ -213,17 +206,9 @@ sequenceDiagram
 
 **Outcome:** Pull and ACK are retryable, Redis remains an acceleration layer, and MySQL supplies complete history and cache-failure fallback.
 
-### Asynchronous RedPacket transactions and replay
-
-**Problem:** Debit, cache initialization, Kafka publication, claim settlement, and refund span several systems and can fail independently.
-
-**Approach:** Debit, ledger, packet, and Outbox commit in one MySQL transaction. Redis Lua claims atomically, Streams publish before ACK, and unique keys plus conditional transitions protect settlement and durable replay.
-
-**Outcome:** The design avoids distributed transactions and Exactly Once claims. At-least-once work and idempotent barriers produce single-credit and single-refund business effects.
-
 ## Observability
 
-RelayIM-Go uses Prometheus and Grafana for basic runtime observability. The local Compose environment exposes **10/10 Prometheus targets** and provisions **2 Grafana dashboards**.
+RelayIM-Go uses Prometheus and Grafana for basic runtime observability. The local Compose environment exposes **9/9 Prometheus targets** and provisions **2 Grafana dashboards**.
 
 Coverage includes:
 
@@ -234,7 +219,6 @@ Coverage includes:
 - Redis Stream pending / claim state
 - Offline Pull / ACK
 - Outbox / DLQ
-- RedPacket failures and recovery
 
 Dashboards:
 
@@ -246,12 +230,11 @@ See [Observability](docs/OBSERVABILITY.md) for metrics, PromQL, dashboards, and 
 ## Five-minute interview demonstration
 
 1. Copy `.env.example`, replace all `CHANGE_ME` values, start the full Compose stack, and run `make health`.
-2. Run `make observability-health` and confirm that all 10 Prometheus targets are UP.
+2. Run `make observability-health` and confirm that all 9 Prometheus targets are UP.
 3. Create two users through Gateway, send and accept a friend request, and retain both tokens and the direct-chat `sessionId`.
 4. Connect user A to Realtime A and user B to Realtime B. Send a message with a `clientMessageId`; verify the cross-node delivery and sender ACK.
 5. Disconnect user B and send another message. Reconnect B, call `/api/offline/messages`, persist the response, and call `/api/offline/messages/ack`.
-6. Create a group containing both users, call `/api/chat/redPacket/send`, and claim it from the second account through `/api/chat/redPacket/receive`.
-7. Open Grafana and inspect WebSocket, Store/Route, Kafka lag, Redis Pending, Offline Pull/ACK, Outbox, and RedPacket settlement panels.
+6. Open Grafana and inspect WebSocket, Store/Route, Kafka lag, Redis Pending, Offline Pull/ACK, and Outbox panels.
 8. Run `make e2e` when an automated demonstration is preferred; it uses an isolated Compose project and removes it on completion.
 
 ## Testing and reliability evidence
@@ -273,8 +256,8 @@ make observability-smoke
 | Unit Test | Transactions, idempotency, authorization, cursors, and state machines |
 | Race Test | WebSocket connection management and concurrent paths |
 | Contract Test | 43 HTTP routes and 6 RPC methods |
-| E2E | Registration, friends, messaging, offline sync, notifications, RedPacket, and failure recovery |
-| Observability Smoke | 10 targets, dashboards, PromQL, and real message metric changes |
+| E2E | Registration, friends, messaging, offline sync, notifications and failure recovery |
+| Observability Smoke | 9 targets, dashboards, PromQL, and real message metric changes |
 
 `make e2e` initializes an empty database, Kafka topics, and a MinIO bucket. It injects Kafka, Redis, MySQL, Canal, and service restarts, then checks idempotent effects, recovery paths, metrics, and log redaction.
 
@@ -298,7 +281,7 @@ Unit tests and the full E2E workflow cover these behaviors. See [Operations](doc
 | User RPC methods | 6 |
 | Database tables | 19 |
 | Realtime nodes | 2 |
-| Prometheus targets | 10 |
+| Prometheus targets | 9 |
 | Grafana dashboards | 2 |
 
 Contract tests, schema tests, Compose configuration, and the observability smoke test pin these values. They are not capacity or performance claims.
@@ -324,9 +307,9 @@ See [Dependency Decisions](docs/DEPENDENCY_DECISIONS.md) for version selection a
 | Directory | Purpose |
 |---|---|
 | `api/` | go-zero HTTP API contract. |
-| `cmd/` | Process entry points for Gateway, User, Realtime, workers, Offline, RedPacket, and migrations. |
+| `cmd/` | Process entry points for Gateway, User, Realtime, workers, Offline, and migrations. |
 | `common/` | Shared authentication, events, transactions, IDs, logging, metrics, and infrastructure clients. |
-| `service/` | Domain and runtime implementations for User, Message, Realtime, Offline, and RedPacket. |
+| `service/` | Domain and runtime implementations for User, Message, Realtime, and Offline. |
 | `migrations/` | Checksum-verified, versioned MySQL migrations. |
 | `deploy/` | Docker Compose, Prometheus, Grafana, and initialization configuration. |
 | `scripts/` | Generation, Compose operations, E2E, and security-check scripts. |
@@ -342,7 +325,6 @@ See [Dependency Decisions](docs/DEPENDENCY_DECISIONS.md) for version selection a
 | [API compatibility](docs/API_COMPATIBILITY.md) | HTTP routes and RPC contracts |
 | [Event contracts](docs/EVENT_CONTRACTS.md) | Kafka events, versions, and consumer groups |
 | [Offline](docs/OFFLINE.md) | Pull/ACK, cursors, hot/cold merge, and notifications |
-| [RedPacket](docs/REDPACKET.md) | Outbox, claims, settlement, replay, and refunds |
 | [Observability](docs/OBSERVABILITY.md) | Metrics, targets, dashboards, and PromQL |
 | [Operations](docs/OPERATIONS.md) | Startup, shutdown, health, and recovery procedures |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | Failure diagnosis paths |

@@ -72,9 +72,8 @@ func TestUserRPCTransportRejectsAllUnsignedBusinessMethods(t *testing.T) {
 		}
 	}
 	client := dial(signer.UnaryServiceClient("redpacket"))
-	mock.ExpectQuery("SELECT user_id,nickname").WithArgs(int64(1)).WillReturnRows(sqlmock.NewRows([]string{"user_id", "nickname", "avatar", "email", "phone", "description", "gender", "state"}).AddRow(1, "one", nil, nil, nil, nil, 2, 0))
-	if response, err := client.BatchGetUserInfos(ctx, &pb.BatchGetUserInfosReq{UserIds: []int64{1}}); err != nil || len(response.Users) != 1 {
-		t.Fatalf("signed compatibility call: response=%v err=%v", response, err)
+	if _, err := client.BatchGetUserInfos(ctx, &pb.BatchGetUserInfosReq{UserIds: []int64{1}}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("retired service unexpectedly authorized: %v", err)
 	}
 	if _, err := client.GetGroupMemberIds(ctx, &pb.SessionIdReq{SessionId: 9}); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("wrong role: %v", err)

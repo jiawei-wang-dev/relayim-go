@@ -132,8 +132,11 @@ strings. The request bodies accept both decimal strings and exact JSON integers.
 Friend acceptance writes its durable notification and versioned notification
 Outbox record in the same transaction. The Outbox publisher sends to
 `notification-topic`; `relayim-notification-store-v1` persists idempotently by
-unique `message_id`. The separate `relayim-notification-route-v1` name is
-reserved for online delivery and is never shared with persistence.
+unique `message_id`. Only after the write succeeds, the same handler may send
+a best-effort `notification_new` hint through the current Realtime route.
+It includes only the notification ID, not the content. When offline or when
+the hint is lost, reconnect and periodic unread queries reconcile with the
+stored state. The reserved `relayim-notification-route-v1` group is not required.
 
 Unread list/count and single, batch (maximum 100), and all-read updates always
 bind `receiver_id` to signed Gateway identity. A path `userId` is only a

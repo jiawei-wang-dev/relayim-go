@@ -21,13 +21,14 @@
       <div class="tabs" aria-label="会话筛选"><button data-tab="all" aria-pressed="true">全部</button><button data-tab="unread" aria-pressed="false">未读</button><button data-tab="group" aria-pressed="false">群聊</button><button data-tab="hidden" aria-pressed="false">已隐藏</button></div>
     </div>
     <div id="threads"></div>
+    <button id="notification-live" type="button" hidden>有新通知，点击查看</button>
     <footer><span class="dot"></span><span id="connection">演示模式</span><button id="connect">连接账号 ↗</button></footer>
   </aside>
   <main class="chat">
     <header class="chat-head">
       <button id="back" aria-label="返回会话">‹</button>
       <div id="chat-avatar" class="avatar"></div><div><h2 id="chat-title"></h2><p id="chat-subtitle"></p></div>
-      <div class="chat-actions"><button id="unread-jump" type="button" hidden>首条未读</button><button id="members" type="button" hidden>群成员</button><button id="conversation-manage" type="button" hidden>会话管理</button></div>
+      <div class="chat-actions"><button id="message-search" type="button" hidden>搜消息</button><button id="unread-jump" type="button" hidden>首条未读</button><button id="members" type="button" hidden>群成员</button><button id="conversation-manage" type="button" hidden>会话管理</button></div>
     </header>
     <details id="demo-tools">
       <summary>消息流程演示</summary>
@@ -45,6 +46,8 @@
       <button id="new-messages" type="button" hidden>有新消息 ↓</button>
     </section>
     <form class="composer" id="composer">
+      <p id="recovery-status" role="status" hidden></p>
+      <div id="reply-preview" hidden><span id="reply-text"></span><button id="cancel-reply" type="button">取消引用</button></div>
       <div id="stickers" class="stickers" aria-label="表情包" hidden></div>
       <div class="compose-box"><button id="sticker-toggle" type="button" aria-label="表情包" aria-controls="stickers" aria-expanded="false">☺</button><textarea id="draft" rows="1" maxlength="2000" aria-label="消息内容" placeholder="输入消息…" title="Enter 发送，Shift + Enter 换行"></textarea>
       <button id="send" type="submit">发送</button></div>
@@ -52,6 +55,12 @@
     </form>
   </main>
 </div>
+<dialog id="search-dialog" aria-labelledby="search-title">
+  <div class="dialog-head"><h2 id="search-title">搜索会话消息</h2><button id="search-close" type="button" aria-label="关闭搜索">×</button></div>
+  <form id="message-search-form"><label>消息关键词<input name="query" type="search" required maxlength="120"></label><button type="submit">搜索</button></form>
+  <p id="search-status" role="status"></p><div id="search-results"></div>
+  <button id="search-more" type="button" hidden>继续查找更早消息</button>
+</dialog>
 <main id="login" class="auth-page" aria-labelledby="auth-title">
   <section class="auth-intro" aria-labelledby="auth-brand">
     <div class="auth-brand"><span aria-hidden="true">R.</span> RelayIM</div>

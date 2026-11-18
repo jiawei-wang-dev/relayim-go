@@ -66,7 +66,9 @@ database failures remain uncommitted for retry.
 - Notification version 1 uses `relayim.notification.created` on
   `notification-topic`, keyed by authenticated receiver ID. Friend acceptance
   is a real transactional-Outbox producer and
-  `relayim-notification-store-v1` persists independently. Online delivery keeps
-  the distinct `relayim-notification-route-v1` boundary and never shares Store
-  offsets.
+  `relayim-notification-store-v1` persists independently of chat messages.
+  After persistence it may enqueue a best-effort `notification_new` refresh
+  hint to the recipient's existing Realtime stream. The hint is not a second
+  durable notification, and failure does not hold the Kafka offset.
+  `relayim-notification-route-v1` remains reserved and is not started.
 - RedPacket delivery is at-least-once and does not claim Exactly Once.

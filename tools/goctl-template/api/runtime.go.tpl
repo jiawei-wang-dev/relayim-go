@@ -28,7 +28,6 @@ type NotificationMarkResponse = contracttypes.NotificationMarkResponse
 const (
 	ScopeUser      Scope = "user"
 	ScopeOffline   Scope = "offline"
-	ScopeRedPacket Scope = "redpacket"
 	ScopeGateway   Scope = "gateway"
 )
 
@@ -76,8 +75,6 @@ func owns(scope Scope, path string) bool {
 		return strings.HasPrefix(path, "/api/user/") || strings.HasPrefix(path, "/api/contact/") || strings.HasPrefix(path, "/api/group")
 	case ScopeOffline:
 		return strings.HasPrefix(path, "/api/offline/")
-	case ScopeRedPacket:
-		return path == "/api/chat/redPacket" || strings.HasPrefix(path, "/api/chat/redPacket/")
 	default:
 		panic(fmt.Sprintf("unknown RelayIM HTTP scope %q", scope))
 	}
