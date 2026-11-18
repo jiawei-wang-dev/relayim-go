@@ -242,13 +242,13 @@ unset RELAYIM_TEST_PHASE9_SESSION_REVOCATION
 [[ "$(mysql_scalar "SELECT COUNT(*) FROM message WHERE sender_id=$user_a AND client_message_id='after-logout-rejected'")" == 0 ]]
 echo 'e2e: logout revoked established WebSocket verified'
 [[ "$(curl -sS -o /dev/null -w '%{http_code}' "$gateway_url/api/user/balance/$user_a" -H "Authorization: Bearer $token_a")" == 401 ]]
-if "${compose[@]}" logs --no-color | rg -n "$token_a|$token_b|$token_c|$refresh_a|$mysql_password|$redis_password|$minio_secret|$jwt_secret" >/dev/null; then echo 'secret found in Compose logs' >&2; exit 1; fi
+if "${compose[@]}" logs --no-color | grep -F -e "$token_a" -e "$token_b" -e "$token_c" -e "$refresh_a" -e "$mysql_password" -e "$redis_password" -e "$minio_secret" -e "$jwt_secret" >/dev/null; then echo 'secret found in Compose logs' >&2; exit 1; fi
 for _ in $(seq 1 30); do
-  target_count="$(curl -fsS "http://127.0.0.1:$prometheus_port/api/v1/targets?state=active" | jq '[.data.activeTargets[] | select(.health=="up")]|length')"
-  [[ "$target_count" == 10 ]] && break
+  targets="$(curl -fsS "http://127.0.0.1:$prometheus_port/api/v1/targets?state=active")"
+  if jq -e '(.data.activeTargets|length)==9 and all(.data.activeTargets[]; .health=="up")' <<<"$targets" >/dev/null; then break; fi
   sleep 1
 done
-[[ "$target_count" == 10 ]]
+jq -e '(.data.activeTargets|length)==9 and all(.data.activeTargets[]; .health=="up")' <<<"$targets" >/dev/null
 prom_value() {
   curl -fsSG "http://127.0.0.1:$prometheus_port/api/v1/query" --data-urlencode "query=$1" | jq -er '(.data.result[0].value[1] // "0") | tonumber'
 }
