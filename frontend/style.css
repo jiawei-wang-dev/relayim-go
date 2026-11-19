@@ -54,7 +54,6 @@ footer{padding:17px 15px;display:flex;align-items:center;gap:7px;border-top:1px 
 .chat-actions button { font-size:12px; color:var(--accent); min-height:40px; }
 .unread-line { text-align:center; color:#98421d; border-top:1px solid #c99875; margin:16px 0; padding-top:8px; font-size:12px; }
 #new-messages { position:sticky; bottom:0; display:block; margin:8px auto 0; background:var(--accent); color:white; padding:10px 16px; border-radius:20px; }
-#social, #pending { width:min(600px,calc(100% - 24px)); max-height:85dvh; overflow:auto; }
 #social-notice { color:#98421d; font-size:13px; margin:10px 0; }
 #social-body form { display:flex; flex-wrap:wrap; gap:10px; margin:12px 0; }
 #social-body form input:not([type=checkbox]) { flex:1; min-width:0; }
@@ -175,8 +174,7 @@ dialog{width:min(390px,calc(100% - 30px));background:var(--panel);border:1px sol
 }
 .profile-avatar { width:96px; height:96px; object-fit:cover; border-radius:24px; }
 .tabs { flex-wrap:wrap; }
-#notifications { width:min(600px,calc(100% - 24px)); }
-#account-center, #notifications, #conversation-settings { max-height:85dvh; overflow:auto; }
+#account-center, #conversation-settings { max-height:85dvh; overflow:auto; }
 #account-center button, #notifications button, #conversation-settings button { min-height:44px; color:var(--accent); }
 #account-notice, #notification-notice, #conversation-notice { color:#98421d; font-size:13px; margin-block:12px; }
 .chat-head > div:nth-of-type(2) { flex:1; }
@@ -189,6 +187,37 @@ dialog select, dialog input:not([type=checkbox]) { width:100%; min-width:0; max-
 #conversation-options input { width:auto; }
 #notifications-open { position:relative; }
 #notification-badge { position:absolute; right:-5px; top:-5px; font-size:11px; }
+.rail > button[data-tip] { position:relative; }
+.rail > button[data-tip]::after {
+  content:attr(data-tip);display:none;position:absolute;z-index:10;pointer-events:none;
+  inset-inline-start:calc(100% + 8px);top:50%;transform:translateY(-50%);
+  border-radius:6px;padding:6px 9px;background:#203c31;color:#fff;white-space:nowrap;
+  font:600 12px/1.4 system-ui,sans-serif;box-shadow:0 3px 10px #182d282b;
+}
+.rail > button[data-tip]:hover::after,.rail > button[data-tip]:focus-visible::after { display:block; }
+@media(max-width:690px){
+  .rail > button[data-tip]::after { inset-inline-start:50%;top:calc(100% + 5px);transform:translateX(-50%); }
+  .rail > #account::after,.rail > #notifications-open::after { inset-inline-start:auto;inset-inline-end:0;transform:none; }
+}
+.workspace.feature-open { grid-template-columns:72px minmax(0,1fr); }
+.feature-page { min-width:0;min-height:0;overflow:auto;background:#f6f6f2; }
+.feature-content { max-width:960px;margin-inline:auto;padding:clamp(18px,5vw,56px); }
+.feature-head { display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:24px; }
+.feature-head h1 { margin:6px 0 0;font-size:clamp(23px,4vw,34px); }
+.feature-head button { flex:none;min-height:44px;padding:8px 14px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--accent);font-size:13px; }
+.feature-card { padding:clamp(14px,3vw,28px);border:1px solid var(--line);border-radius:16px;background:var(--panel); }
+.feature-card > p { color:var(--muted);font-size:13px;line-height:1.6; }
+.feature-card > .tabs { margin-top:0; }
+.feature-card input:not([type=checkbox]) { background:#f5f6f2;border:1px solid var(--line);padding:9px;border-radius:7px;color:inherit; }
+#pending-notice { margin-block:10px;color:#98421d; }
+.demo-page-note { margin-bottom:10px; }
+@media(max-width:690px){
+  .workspace.feature-open { grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr); }
+  .workspace.open.feature-open .rail { display:flex; }
+}
+.demo-panel-row { display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 0;border-bottom:1px solid var(--line); }
+.demo-panel-row small { display:block;color:var(--muted);margin-top:4px; }
+.demo-panel-row button { flex:none;min-height:40px;color:var(--accent); }
 .thread-item { display:grid;grid-template-columns:minmax(0,1fr) 38px;align-items:center; }
 .thread-menu { min-height:44px;border-radius:8px;color:var(--muted);font-size:19px; }
 .thread-menu:hover,.thread-menu:focus-visible { background:#e7eee9;color:var(--accent); }

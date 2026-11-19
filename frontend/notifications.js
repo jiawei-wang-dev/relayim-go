@@ -1,6 +1,6 @@
 // Notification read endpoints never enqueue chat ReadAck or Offline ACK.
 export function notificationCenter({ api, account, applications, openConversation }) {
-  const $ = id => document.getElementById(id), dialog = $('notifications');
+  const $ = id => document.getElementById(id), panel = $('notifications');
   let generation = 0, page = 1, rows = [], busy = false, countsRequest;
   const seenHints=new Set();
   const root = owner => '/api/offline/notification/' + owner.userId;
@@ -29,14 +29,13 @@ export function notificationCenter({ api, account, applications, openConversatio
     return request.promise;
   }
   async function show(more = false) {
-    const owner = account(); if (!owner || busy) return;
+    const owner = account(); if (!owner || busy || panel.hidden) return;
     const version = ++generation, next = more ? page + 1 : 1;
-    if (!dialog.open) dialog.showModal();
     $('notification-live').hidden=true;
     const operation = {}; $('notification-notice').textContent = '正在加载…'; busy = operation;
     try {
       const data = await api(root(owner) + '/unread?pageNum=' + next + '&pageSize=50', undefined, owner.token);
-      if (account() !== owner || generation !== version || !dialog.open) return;
+      if (account() !== owner || generation !== version || panel.hidden) return;
       const unique = new Map((more ? rows : []).map(row => [String(row.notificationId), row]));
       for (const row of data) unique.set(String(row.notificationId), row);
       rows = [...unique.values()]; page = next; $('notification-more').hidden = data.length < 50;
@@ -47,8 +46,9 @@ export function notificationCenter({ api, account, applications, openConversatio
         const text = node('div'); text.append(label, node('small', row.createdTime));
         const actions = [button('标记已读', () => mark('/read/' + row.notificationId))];
         if (row.content?.sessionId) actions.unshift(button('打开相关会话', async () => {
-          try { await openConversation(String(row.content.sessionId), owner); if (account() === owner && dialog.open) dialog.close(); }
-          catch (error) { if (account() === owner && dialog.open) $('notification-notice').textContent = error.message; }
+          const current = () => account() === owner && generation === version && !panel.hidden;
+          try { await openConversation(String(row.content.sessionId), current); }
+          catch (error) { if (current()) $('notification-notice').textContent = error.message; }
         }));
         box.append(text, ...actions); body.append(box);
       }
@@ -62,22 +62,20 @@ export function notificationCenter({ api, account, applications, openConversatio
     const operation = {}; busy = operation; $('notification-notice').textContent = '正在保存…';
     try {
       await api(root(owner) + path, data ?? {}, owner.token);
-      if (account() !== owner || generation !== version || !dialog.open) return;
+      if (account() !== owner || generation !== version || panel.hidden) return;
       busy = false; await show();
     } catch (error) { if (account() === owner && generation === version) $('notification-notice').textContent = error.message; }
     finally { if (busy === operation) busy = false; }
   }
-  $('notifications-close').onclick = () => dialog.close();
-  $('notification-live').onclick = () => show();
   $('notification-refresh').onclick = () => show(); $('notification-more').onclick = () => show(true);
-  $('notification-applications').onclick = () => { dialog.close(); applications(); };
+  $('notification-applications').onclick = applications;
   $('notification-all').onclick = () => { if (confirm('将当前账号所有系统通知标记已读？好友申请和聊天未读不受影响。')) mark('/read/all'); };
   $('notification-batch').onclick = () => {
     const ids = [...$('notification-list').querySelectorAll('input:checked')].map(el => el.value);
     if (!ids.length) { $('notification-notice').textContent = '请先选择通知'; return; }
     mark('/read/batch', { notificationIds: ids });
   };
-  dialog.addEventListener('close', () => { generation++; busy=false; rows = []; $('notification-list').replaceChildren(); });
+  function reset() { generation++; busy=false; rows=[]; page=1; $('notification-list').replaceChildren(); $('notification-more').hidden=true; $('notification-notice').textContent=''; }
   const timer = setInterval(() => { if (!document.hidden && account()) counts(); }, 30000);
   window.addEventListener('pagehide', () => clearInterval(timer), { once: true });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) counts(); });
@@ -88,5 +86,5 @@ export function notificationCenter({ api, account, applications, openConversatio
     $('notification-live').hidden=false;
     counts(true);
   }
-  return { show, counts, remind, close: () => { if (dialog.open) dialog.close(); seenHints.clear(); $('notification-live').hidden=$('notification-badge').hidden=true; } };
+  return { show, counts, remind, reset, close: () => { reset(); seenHints.clear(); $('notification-live').hidden=$('notification-badge').hidden=true; } };
 }

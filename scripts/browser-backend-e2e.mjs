@@ -58,7 +58,7 @@ async function makePage(origin,email){
   const page=await context.newPage();page.setDefaultTimeout(30000);page.setDefaultNavigationTimeout(30000);
   await signIn(page,origin,email);return {page,context,origin,email};
 }
-async function closeSocial(page){if(await page.locator('#social').evaluate(el=>el.open))await page.locator('#social [data-close]').click();}
+async function closeSocial(page){if(await page.locator('#social').isVisible())await page.locator('#social [data-close]').click();}
 async function requestFriend(sender,receiver){
   const page=sender.page;await page.locator('#social-open').click();await page.getByRole('textbox',{name:'搜索用户',exact:true}).fill(receiver.email);
   await page.locator('#social-body button[type=submit]').click();await page.getByRole('button',{name:'发送好友申请',exact:true}).click();
@@ -97,7 +97,7 @@ try{
 
   // Notification read is a different API/fact from the chat's Read Cursor.
   await a.page.locator('#notifications-open').click();await a.page.getByText('好友申请已通过',{exact:true}).first().waitFor();
-  await a.page.getByRole('button',{name:'打开相关会话',exact:true}).first().click();await a.page.waitForFunction(()=>!document.querySelector('#notifications').open);
+  await a.page.getByRole('button',{name:'打开相关会话',exact:true}).first().click();await a.page.locator('#notifications').waitFor({state:'hidden'});
   await a.page.locator('#notifications-open').click();await a.page.getByRole('button',{name:'标记已读',exact:true}).first().click();await a.page.getByText('暂无未读系统通知',{exact:true}).waitFor();await a.page.locator('#notifications-close').click();
   await a.page.locator('#draft').fill('management-retained-draft');await a.page.locator('.thread-item').filter({hasText:'Full browser-b'}).getByRole('button',{name:'会话选项'}).click();
   for(const pref of ['pinned','manualUnread']){await a.page.locator('[data-preference='+pref+']').check();await a.page.locator('[data-preference='+pref+']:enabled').waitFor();}
@@ -204,7 +204,7 @@ try{
   await requestFriend(a,c);await acceptFriend(c,'Full browser-a');
   await a.page.locator('#social-open').click();await a.page.locator('[data-social=create]').click();
   await a.page.getByLabel('Full browser-b',{exact:true}).check();await a.page.locator('#social-body button[type=submit]').click();
-  await a.page.waitForFunction(()=>!document.querySelector('#social').open && document.querySelector('#chat-subtitle').textContent.includes('群聊'));
+  await a.page.waitForFunction(()=>document.querySelector('#social').hidden && document.querySelector('#chat-subtitle').textContent.includes('群聊'));
   await a.page.locator('#members').click();await a.page.getByRole('button',{name:'邀请好友',exact:true}).click();
   await a.page.getByLabel('Full browser-c',{exact:true}).check();await a.page.locator('#social-body button[type=submit]').click();
   await a.page.locator('#social-body .social-row').filter({hasText:'Full browser-c'}).waitFor();await closeSocial(a.page);
