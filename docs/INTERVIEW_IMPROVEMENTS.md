@@ -305,3 +305,36 @@ Linux CI 还暴露了测试夹具的 UID 差异：容器写出的验证码文件
 回执重试与 Offline ACK 完全独立。`*_ack` 只表示回执请求 Publish 成功，`*_result` 表示业务持久化成功或明确拒绝；仅前者成功不能删除待确认工作。结果通知丢失时客户端重复请求，服务端保持 At-least-once + 幂等。
 
 验证状态：本轮 `go test ./...`、`go vet ./...`、`go test -race ./...`、真实 MySQL race 集成、10 项 Node 测试及 Chromium/IndexedDB 检查已通过。完整 Compose 已输出 `full-system e2e passed`，覆盖 Kafka 实确认故障恢复、过期红包回放与注销旧 WebSocket。另补充测试确保旧版 `:accepted` 缓存不能绕过新的 broker 确认，当前缓存使用 `:accepted:v2`，不清空用户 Redis 命名空间。GitHub CI 的实际结果以本提交对应的 [Actions](https://github.com/jiawei-wang-dev/relayim-go/actions) 为准。上一提交 `44b75be` 的 CI 并非全绿，浏览器安装与集成初始化失败是本轮明确处理的问题。
+</details>
+
+# 2026-11-16 WatchOps 路由重复投递复现与修复
+
+原镜像在同一故障条件下重复复现：暂停 message-worker 35 秒，发送 12 条，入库 12 条，故障期间送达 0，恢复后唯一送达 12，原始重复 1，严格无重复验收失败。
+
+额外追踪证明 messageId 2122266497014308864 在 Kafka 只有一条记录，Redis Stream 执行两次 XADD，客户端收到两帧相同 eventId。Kafka broker 日志记录 09:52:44 心跳过期移除消费者、09:52:58 重新加入并完成 generation 7 分配。第一次 XADD 在 09:52:52，第二次在 09:52:58。定位为暂停触发 rebalance 后重放，路由入队缺少幂等。Realtime 两次确认的是两条独立 Stream 记录。
+
+修复在 RedisDeliveryStream.Add 中使用 Lua，原子执行入队和七天有效期的入队凭据。凭据按 node、user、connection、message 和事件字节区分，保留到 Realtime XACK/XDEL 后，因此 Kafka 重放不会重新创建已处理的 Stream 记录。不同连接、不同回执事件保持独立。该边界仍为 at-least-once 加有限期幂等，Redis 数据丢失、凭据过期或淘汰后可重放。单实例 Redis 的多 key Lua 实现未扩展 Redis Cluster 跨 slot 支持。Realtime 不访问 MySQL，ACK 语义保持原有职责。
+
+回归入口为 service/message/router_dedupe_test.go，覆盖已删除条目重放、20 个并发重放、TTL 不续期、合法连接/事件差异、XADD 失败可重试。router_dedupe_integration_test.go 通过 RELAYIM_DEDUPE_TEST_REDIS_ADDR 和 RELAYIM_DEDUPE_TEST_REDIS_PASSWORD 显式启用真实 Redis 测试。WatchOps 的 scripts/relayim-recovery.mjs 保留原有 12 条批次、35 秒暂停、零遗漏和零重复断言，增加去敏的入队命令与接收帧标识记录。
+
+修复后的真实故障实验通过：12 条接受、12 条入库、故障期间 0 条送达、恢复后 12 条唯一消息送达、遗漏 0、重复 0。恢复观测 8.89 秒，包含 3 秒额外重复观测。Kafka 再次出现心跳过期和重新入组，每条消息只有一次 Stream XADD。局部单元/race、真实 Redis 和 go vet ./service/message 通过。全量测试在 tests/contracts 遇到现有其他路由改动的数量契约失败（45/44 对 43、offline 10 对 9），未改 expected。GitHub CI 未执行。WatchOps data/experiments/relayim-latest.json 保留本轮结果，relayim-before-fix-traced.json 保留修复前证据。
+
+## 2026-11-19 v1.0.0 封版预览的去重补丁验证
+
+WatchOps 在持久目录从 v1.0.0 标签重建时，未包含工作区上述未提交路由修复，因此同条件再现12条唯一送达但重复1帧。新增追踪复现报告为 WatchOps 的 data/observation-runs/1795078990304.json：重复消息2123341136595525632收到2帧，入队命令次数为其他消息的两倍。此轮入队计数包含消息及回执，单凭次数不能证明具体Kafka offset；结合此前同事件双XADD证据、v1.0.0的直接XADD实现及ACK后重放专项测试，定位为原路由入队缺少幂等，而非简单UI渲染重复。
+
+本轮没有重写现有未提交router.go补丁；将其最小差异应用到持久预览的标签源码快照，仅重编译并替换message-worker。其余服务仍为v1.0.0。新增测试验证不同接收者不能互相去重、七天凭据到期后允许重新入队，明确有限期边界。真实Redis集成测试使用独立命名空间并清理测试键，已通过；日志不输出Redis密码。本轮RelayIM与WatchOps均执行go test ./...、go test -race ./...、go vet ./...，全部通过；macOS链接器有LC_DYSYMTAB警告但未导致失败。GitHub CI未执行。
+
+同一脚本 node scripts/relayim-observation-smoke.mjs 12 --fault 修复后报告为 WatchOps data/observation-runs/1795079133178.json：暂停期间送达0、确认12、入库12、唯一送达12、遗漏0、重复0，恢复等待5825ms。故障诊断和恢复后route_lag=0、worker_up=1断言均通过。消息数、暂停等待、去重和遗漏断言未改变。未调用LLM，失败报告保留；该实验记录生成时尚未提交或推送。全量测试状态以本轮实际执行日志为准，不冒充GitHub CI。
+
+## 通讯录、待发消息和通知中心改为独立页面
+
+这三个页面有各自的 URL 片段和浏览器历史，不再盖住聊天。切过去时保留当前会话和草稿，但聊天不可见期间不推进阅读位置；通知的已读仍只影响通知。异步加载结束前如果切页或退出账号，旧结果不会再填进页面。免登录只展示样例，不调用真实账号接口。
+
+验证：本机 23 项前端单测通过；`scripts/browser-management.mjs` 使用真实 Chrome 和 IndexedDB、模拟后端，覆盖桌面前进后退、手机返回消息、真实账号界面的草稿保留与通知已读隔离。真实后端联合 E2E 的页面定位已同步，未执行该套测试，未跑 GitHub CI。
+
+## 2026-11-19 提交前功能与安全复核
+
+保留之前未提交的前端页面、文档和路由补丁，一并检查，没有回滚或重新调整故障验收条件。真实 Redis 集成测试补充构造、查询、删除及独立测试键清理的错误检查，避免错误返回被零值掩盖；在现有预览 Redis 的全新测试命名空间运行通过，不读取或删除业务键。路由生产算法未因本次提交检查而重写。
+
+当前源码执行 `go test -count=1 ./...`、`go test -race -count=1 ./...`、`go vet ./...` 及23项前端单测，全部通过。两套 Chrome 浏览器回归 `browser-management.mjs`、`browser-smoke.mjs` 通过，使用实际浏览器与 IndexedDB、固定后端响应。真实后端联合 Compose E2E 未重跑，不把浏览器模拟响应称作真实后端通过；此前真实故障报告仍在 WatchOps 中独立保留。本次没有调用付费模型或重新注入故障。GitHub CI 状态须以推送后的远端结果为准。

@@ -2,6 +2,8 @@ package message
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
@@ -93,11 +95,38 @@ func (s *RedisDeliveryStream) Key(nodeID string) string {
 	return s.namespace + ":realtime:deliver:" + nodeID
 }
 
+// Kafka may replay after a rebalance or a lost commit response. Keep the
+// enqueue receipt after Realtime XACK/XDEL, so a replay cannot recreate the
+// already-delivered entry. The bounded window matches default publish dedupe.
+const deliveryEnqueueDedupeTTL = 7 * 24 * time.Hour
+
+var appendDeliveryOnce = redis.NewScript(`
+if redis.call('EXISTS', KEYS[2]) == 1 then
+ return 0
+end
+redis.call('XADD', KEYS[1], '*',
+ 'messageId', ARGV[1], 'userId', ARGV[2],
+ 'connectionId', ARGV[3], 'event', ARGV[4])
+redis.call('SET', KEYS[2], '1', 'PX', ARGV[5])
+return 1
+`)
+
+func (s *RedisDeliveryStream) dedupeKey(delivery Delivery) string {
+	// Include event bytes: chat messages and receipt notifications can share a
+	// messageId. A new connection must also remain eligible for delivery.
+	digest := sha256.Sum256([]byte(fmt.Sprintf("%d:%d:%s:%s",
+		delivery.MessageID, delivery.UserID, delivery.ConnectionID, delivery.EventJSON)))
+	return s.Key(delivery.NodeID) + ":enqueued:" + hex.EncodeToString(digest[:])
+}
+
 func (s *RedisDeliveryStream) Add(ctx context.Context, delivery Delivery) error {
 	if delivery.MessageID <= 0 || delivery.UserID <= 0 || delivery.NodeID == "" || delivery.ConnectionID == "" || delivery.EventJSON == "" {
 		return errors.New("delivery stream entry is invalid")
 	}
-	_, err := s.client.XAdd(ctx, &redis.XAddArgs{Stream: s.Key(delivery.NodeID), Values: map[string]any{"messageId": delivery.MessageID, "userId": delivery.UserID, "connectionId": delivery.ConnectionID, "event": delivery.EventJSON}}).Result()
+	_, err := appendDeliveryOnce.Run(ctx, s.client,
+		[]string{s.Key(delivery.NodeID), s.dedupeKey(delivery)},
+		delivery.MessageID, delivery.UserID, delivery.ConnectionID,
+		delivery.EventJSON, deliveryEnqueueDedupeTTL.Milliseconds()).Result()
 	if err != nil {
 		return fmt.Errorf("append realtime delivery: %w", err)
 	}

@@ -65,11 +65,44 @@ try {
   assert.equal(await page.locator('.workspace').isVisible(),false);
   assert.equal(await page.locator('#threads .thread').count(),0);
   await page.locator('#enter-demo').click();await page.getByRole('button',{name:/产品协作组/}).waitFor();
+  for(const [selector,label,sample,panel,hash] of [
+    ['#social-open','通讯录与好友申请','陈知夏','#social','#contacts'],
+    ['#pending-open','待发送与失败消息','产品协作组 · 等待重连','#pending','#pending'],
+    ['#notifications-open','通知中心','陈知夏已通过你的好友申请','#notifications','#notifications'],
+  ]){
+    const shortcut=page.locator(selector);
+    await shortcut.hover();
+    assert.deepEqual(await shortcut.evaluate(el=>{
+      const tip=getComputedStyle(el,'::after');
+      return [tip.display,JSON.parse(tip.content)];
+    }),['block',label]);
+    await shortcut.click();
+    await page.locator(panel).getByText(sample,{exact:true}).waitFor();
+    assert.equal(new URL(page.url()).hash,hash);
+    assert.equal(await shortcut.getAttribute('aria-current'),'page');
+    assert.equal(await page.locator('.chat').isVisible(),false);
+    assert.equal(await page.locator('dialog[open]').count(),0);
+    await page.goBack();await page.locator('#inbox').waitFor();
+    await page.goForward();await page.locator(panel).waitFor();
+    await page.goBack();await page.locator('#inbox').waitFor();
+  }
+  await page.setViewportSize({width:390,height:844});
+  await page.locator('#notifications-open').click();
+  await page.locator('#notifications h1').waitFor();
+  assert.equal(await page.locator('#notifications').evaluate(el=>el.scrollWidth<=el.clientWidth),true);
+  await page.locator('#notifications-close').click();
+  await page.locator('#inbox').waitFor();
+  await page.setViewportSize({width:1280,height:900});
+  console.log('PASS standalone demo pages, tooltips, browser history and mobile return to messages');
   assert.equal(await page.locator('#login').isVisible(),false);
   await page.locator('#connect').click();assert.equal(await page.locator('.workspace').isVisible(),false);
   await login();await page.getByRole('button',{name:/Peer/}).click();
   await page.locator('#draft').fill('retained draft');
   await page.evaluate(async()=>{const {messageStore}=await import('/storage.js');await messageStore.putOutgoing('1001',{clientMessageId:'keep-pending',sessionId:'2001',content:'pending',createdTime:new Date().toISOString()});});
+  await page.locator('#pending-open').click();
+  await page.locator('#pending-body').getByText('pending',{exact:true}).waitFor();
+  await page.locator('#pending-close').click();
+  assert.equal(await page.locator('#draft').inputValue(),'retained draft');
   await page.locator('#conversation-manage').click();
   for(const pref of ['pinned','muted','manualUnread']){await page.locator('[data-preference='+pref+']').check();await page.locator('[data-preference='+pref+']:enabled').waitFor();}
   await page.locator('[data-preference=hidden]').check();await page.waitForFunction(()=>!document.querySelector('#conversation-settings').open);

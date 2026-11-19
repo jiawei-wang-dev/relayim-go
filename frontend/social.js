@@ -1,19 +1,20 @@
 // Presentation over the existing authorized social APIs, not a second social
 // state store. Every async screen is scoped to its login and open generation.
 export function socialPanel({ api, pages, account, refresh, openChat, active, leave, changed }) {
-  const dialog = document.getElementById('social'), body = document.getElementById('social-body'), notice = document.getElementById('social-notice');
+  const panel = document.getElementById('social'), body = document.getElementById('social-body'), notice = document.getElementById('social-notice');
   let generation = 0, profileID;
   const node = (tag, text) => { const value=document.createElement(tag); if(text!==undefined)value.textContent=text; return value; };
   function button(label, action) { const value=node('button',label);value.type='button';value.onclick=action;return value; }
   async function show(screen='friends') {
     const owner=account(); if(!owner) return;
-    const version=++generation, current=()=>account()===owner && version===generation && dialog.open;
+    const version=++generation, current=()=>account()===owner && version===generation && !panel.hidden;
     const call=(path,data,method)=>api(path,data,owner.token,method);
-    if(!dialog.open)dialog.showModal(); body.replaceChildren(); notice.textContent='正在加载…';
+    for(const tab of panel.querySelectorAll('[data-social]'))tab.setAttribute('aria-pressed',String(tab.dataset.social===screen));
+    body.replaceChildren(); notice.textContent='正在加载…';
     const task=async(action,success,next=screen)=>{
       if(!current())return;
-      const controls=[...dialog.querySelectorAll('button,input')];controls.forEach(el=>el.disabled=true);
-      try { await action(); if(!current())return; await refresh();if(!current())return;await show(next);notice.textContent=success; }
+      const controls=[...body.querySelectorAll('button,input')].filter(el=>!el.disabled);controls.forEach(el=>el.disabled=true);
+      try { await action(); if(!current())return; await refresh();if(!current())return;const result=show(next), updated=generation;await result;if(account()===owner && generation===updated && !panel.hidden)notice.textContent=success; }
       catch(error){if(current())notice.textContent=error.message;}
       finally{controls.forEach(el=>el.disabled=false);}
     };
@@ -30,7 +31,7 @@ export function socialPanel({ api, pages, account, refresh, openChat, active, le
           }catch(error){if(current())notice.textContent=error.message;}finally{submit.disabled=false;}
         };
         const friends=await pages(friendPath+'/friend',owner.token);if(!current())return;
-        for(const friend of friends)body.append(row(friend.nickname,(Number(friend.status)===1?'已拉黑':'好友')+' · '+friend.userId,[button('查看资料',()=>{profileID=String(friend.userId);show('profile');}),button('发消息',()=>{dialog.close();openChat(friend);}),button('删除好友',()=>{if(confirm('确认删除好友 '+friend.nickname+'？'))task(()=>call(friendPath+'/friend/'+friend.userId,undefined,'DELETE'),'好友已删除');})]));
+        for(const friend of friends)body.append(row(friend.nickname,(Number(friend.status)===1?'已拉黑':'好友')+' · '+friend.userId,[button('查看资料',()=>{profileID=String(friend.userId);show('profile');}),button('发消息',()=>openChat(friend)),button('删除好友',()=>{if(confirm('确认删除好友 '+friend.nickname+'？'))task(()=>call(friendPath+'/friend/'+friend.userId,undefined,'DELETE'),'好友已删除');})]));
         if(!friends.length)body.append(node('p','还没有好友。可以搜索邮箱或手机号发送申请。'));
       } else if(screen==='profile') {
         const friend=await call(friendPath+'/friend/'+profileID);if(!current())return;
@@ -40,7 +41,7 @@ export function socialPanel({ api, pages, account, refresh, openChat, active, le
         body.append(node('p',status===1?'关系：已拉黑':status===0?'关系：好友':'关系：非好友'));
         if(status===0 || status===1){
           body.append(button(status===1?'解除拉黑':'拉黑好友',()=>{if(confirm(status===1?'确认解除拉黑？':'确认拉黑 '+friend.nickname+'？双方发送会受服务端关系校验限制。'))task(()=>call(friendPath+'/block/'+friend.userId,undefined,status===1?'DELETE':'POST'),status===1?'已解除拉黑':'已拉黑好友','profile');}));
-          body.append(button('发消息',()=>{dialog.close();openChat(friend);}));
+          body.append(button('发消息',()=>openChat(friend)));
         }
         body.append(button('返回好友列表',()=>show('friends')));
       } else if(screen==='applications') {
@@ -62,7 +63,7 @@ export function socialPanel({ api, pages, account, refresh, openChat, active, le
         const submit=node('button',screen==='create'?'创建群聊':'邀请入群');submit.type='submit';form.append(list,submit);body.append(form);
         form.onsubmit=event=>{event.preventDefault();const ids=new FormData(form).getAll('members');if(!ids.length){notice.textContent='请至少选择一位好友';return;}
           task(async()=>{
-            if(screen==='create'){const group=await call('/api/group',{creatorId:String(owner.userId),memberIds:ids});if(!current())return;await refresh();if(!current())return;dialog.close();openChat({sessionId:group.sessionId,name:group.sessionName,kind:1,memberCount:group.membersCount});}
+            if(screen==='create'){const group=await call('/api/group',{creatorId:String(owner.userId),memberIds:ids});if(!current())return;await refresh();if(!current())return;openChat({sessionId:group.sessionId,name:group.sessionName,kind:1,memberCount:group.membersCount});}
             else {const result=await call('/api/group/invite',{sessionId:t.key,inviterId:String(owner.userId),inviteeIds:ids});if(result.failedIds?.length)throw new Error('部分成员邀请失败：'+result.failedIds.join('、'));}
           },screen==='create'?'群聊已创建':'邀请完成',screen==='invite'?'members':screen);
         };
@@ -90,8 +91,6 @@ export function socialPanel({ api, pages, account, refresh, openChat, active, le
       if(current())notice.textContent='';
     }catch(error){if(current())notice.textContent=error.message;}
   }
-  dialog.addEventListener('close',()=>{generation++;body.replaceChildren();notice.textContent='';});
-  dialog.querySelector('[data-close]').onclick=()=>dialog.close();
-  for(const tab of dialog.querySelectorAll('[data-social]'))tab.onclick=()=>show(tab.dataset.social);
-  return { show, close:()=>{if(dialog.open)dialog.close();} };
+  for(const tab of panel.querySelectorAll('[data-social]'))tab.onclick=()=>show(tab.dataset.social);
+  return { show, reset:()=>{generation++;profileID=undefined;body.replaceChildren();notice.textContent='';} };
 }

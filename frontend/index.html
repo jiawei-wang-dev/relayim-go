@@ -8,12 +8,12 @@
 <div class="workspace" hidden>
   <nav class="rail" aria-label="工作区">
     <div class="mark" aria-label="RelayIM">R<span>.</span></div>
-    <button id="home" class="rail-button current" title="消息" aria-label="消息">▤</button>
-    <button id="reload" class="rail-button" title="刷新会话" aria-label="刷新会话">↻</button>
-    <button id="social-open" class="rail-button" title="通讯录与好友申请" aria-label="通讯录">♧</button>
-    <button id="pending-open" class="rail-button" title="待发送与失败消息" aria-label="待发送消息">☷</button>
-    <button id="notifications-open" class="rail-button" title="通知中心" aria-label="通知中心">♢<span id="notification-badge" class="badge" hidden></span></button>
-    <button id="account" class="self" title="连接账号" aria-label="连接账号">林</button>
+    <button id="home" class="rail-button current" data-tip="消息" aria-label="消息">▤</button>
+    <button id="reload" class="rail-button" data-tip="刷新会话" aria-label="刷新会话">↻</button>
+    <button id="social-open" class="rail-button" data-tip="通讯录与好友申请" aria-label="通讯录">♧</button>
+    <button id="pending-open" class="rail-button" data-tip="待发送与失败消息" aria-label="待发送消息">☷</button>
+    <button id="notifications-open" class="rail-button" data-tip="通知中心" aria-label="通知中心">♢<span id="notification-badge" class="badge" hidden></span></button>
+    <button id="account" class="self" data-tip="登录账号" aria-label="登录账号">林</button>
   </nav>
   <aside class="inbox" id="inbox">
     <div class="inbox-head"><div class="wordmark">RelayIM</div><h1>消息</h1>
@@ -53,6 +53,34 @@
       <button id="send" type="submit">发送</button></div>
       <p id="notice" role="status"></p>
     </form>
+  </main>
+  <main id="social" class="feature-page" aria-labelledby="social-title" hidden>
+    <div class="feature-content">
+      <header class="feature-head"><div><div class="wordmark">RelayIM</div><h1 id="social-title" tabindex="-1">通讯录</h1></div><button type="button" data-close>返回消息</button></header>
+      <div class="feature-card" data-live>
+        <nav class="tabs" aria-label="通讯录功能"><button type="button" data-social="friends">好友</button><button type="button" data-social="applications">好友申请</button><button type="button" data-social="create">创建群聊</button></nav>
+        <p id="social-notice" role="status"></p><div id="social-body"></div>
+      </div>
+      <div class="feature-card" data-demo hidden></div>
+    </div>
+  </main>
+  <main id="pending" class="feature-page" aria-labelledby="pending-title" hidden>
+    <div class="feature-content">
+      <header class="feature-head"><div><div class="wordmark">RelayIM</div><h1 id="pending-title" tabindex="-1">待发送与失败消息</h1></div><button id="pending-close" type="button">返回消息</button></header>
+      <div class="feature-card" data-live><p>取消重试仅移除本地待发项，不撤回服务端可能已经接收的消息。</p><p id="pending-notice" role="status"></p><div id="pending-body"></div></div>
+      <div class="feature-card" data-demo hidden></div>
+    </div>
+  </main>
+  <main id="notifications" class="feature-page" aria-labelledby="notifications-title" hidden>
+    <div class="feature-content">
+      <header class="feature-head"><div><div class="wordmark">RelayIM</div><h1 id="notifications-title" tabindex="-1">通知中心</h1></div><button id="notifications-close" type="button">返回消息</button></header>
+      <div class="feature-card" data-live>
+        <p>通知标记不影响聊天阅读位置。仅列出未处理的系统通知。</p>
+        <div class="toolbar"><button id="notification-applications" type="button">好友申请</button><button id="notification-refresh" type="button">刷新通知</button><button id="notification-batch" type="button">标记所选已读</button><button id="notification-all" type="button">全部通知已读</button></div>
+        <p id="notification-notice" role="status"></p><div id="notification-list"></div><button id="notification-more" type="button" hidden>加载更多通知</button>
+      </div>
+      <div class="feature-card" data-demo hidden></div>
+    </div>
   </main>
 </div>
 <dialog id="search-dialog" aria-labelledby="search-title">
@@ -108,25 +136,10 @@
   <form id="password-form"><h3>修改密码</h3><label>原密码<input name="oldPassword" type="password" autocomplete="current-password" required></label><label>新密码<input name="newPassword" type="password" autocomplete="new-password" required minlength="8" maxlength="72"></label><label>确认新密码<input name="confirmPassword" type="password" autocomplete="new-password" required></label><button type="submit">修改密码</button></form>
   <button id="account-sign-out" type="button">退出登录</button>
 </dialog>
-<dialog id="notifications" aria-labelledby="notifications-title">
-  <div class="dialog-head"><h2 id="notifications-title">通知中心</h2><button id="notifications-close" type="button" aria-label="关闭通知中心">×</button></div>
-  <p>通知标记不影响聊天阅读位置。仅列出未处理的系统通知。</p>
-  <div class="toolbar"><button id="notification-applications" type="button">好友申请</button><button id="notification-refresh" type="button">刷新通知</button><button id="notification-batch" type="button">标记所选已读</button><button id="notification-all" type="button">全部通知已读</button></div>
-  <p id="notification-notice" role="status"></p><div id="notification-list"></div><button id="notification-more" type="button" hidden>加载更多通知</button>
-</dialog>
 <dialog id="conversation-settings" aria-labelledby="conversation-title">
   <div class="dialog-head"><h2 id="conversation-title">会话管理</h2><button id="conversation-close" type="button" aria-label="关闭会话管理">×</button></div>
   <p>仅保存本账号在此浏览器的偏好。手动未读是本地书签，不回退已读位置；免打扰隐藏数字徽标，不中断接收或同步；隐藏不删除消息、草稿或待发项。</p>
   <div id="conversation-options"></div><p id="conversation-notice" role="status"></p>
-</dialog>
-<dialog id="social" aria-labelledby="social-title">
-  <div class="dialog-head"><h2 id="social-title">通讯录</h2><button type="button" data-close aria-label="关闭通讯录">×</button></div>
-  <nav class="tabs" aria-label="通讯录功能"><button type="button" data-social="friends">好友</button><button type="button" data-social="applications">好友申请</button><button type="button" data-social="create">创建群聊</button></nav>
-  <p id="social-notice" role="status"></p><div id="social-body"></div>
-</dialog>
-<dialog id="pending" aria-labelledby="pending-title">
-  <div class="dialog-head"><h2 id="pending-title">待发送与失败消息</h2><button id="pending-close" type="button" aria-label="关闭待发送消息">×</button></div>
-  <p>取消重试仅移除本地待发项，不撤回服务端可能已经接收的消息。</p><div id="pending-body"></div>
 </dialog>
 <script type="module" src="/app.js"></script>
 </body>

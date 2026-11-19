@@ -47,6 +47,21 @@ const demoRows = [
   ['周远', 0, '周五的评审改到三点了。', 0],
   ['许安然', 0, '好，那我们明天见。', 0],
 ];
+const demoPanels = {
+  contacts: [
+    ['陈知夏','好友 · 设计协作', '2'],
+    ['周远','好友 · 项目协作', '4'],
+    ['许安然','好友 · 产品同事', '5'],
+  ],
+  pending: [
+    ['下午三点一起看演示稿？','产品协作组 · 等待重连'],
+    ['我把测试结果整理好了。','研发讨论组 · 发送失败样例'],
+  ],
+  notifications: [
+    ['陈知夏已通过你的好友申请','系统通知 · 好友关系', '2'],
+    ['你已加入「研发讨论组」','系统通知 · 群聊', '3'],
+  ],
+};
 let threads = new Map(), active, account, socket, tab = 'all', reconnect, reconnectDelay = 1000;
 let receipts, replaying;
 let preferences = new Map();
@@ -172,8 +187,9 @@ function render(bottom = false) {
   $('demo-read').disabled = demoOffline || !active?.messages.some((m) => m.mine && m.status === '已送达');
   $('draft').disabled = !active;
   $('send').disabled = !active || active.committing || (account ? socket?.readyState !== WebSocket.OPEN || active.kind !== 1 && (!active.peer || active.blocked) : demoOffline);
-  $('social-open').disabled = $('pending-open').disabled = !account;
-  $('notifications-open').disabled = !account;
+  const accountLabel = account ? '账号中心' : '登录账号';
+  $('account').dataset.tip = accountLabel;
+  $('account').setAttribute('aria-label',accountLabel);
   $('conversation-manage').hidden = !account || !active;
   $('message-search').hidden = !account || !active;
   $('reply-preview').hidden = !account || !active?.reply;
@@ -461,6 +477,7 @@ setInterval(()=>{
   recover(t);
 },5000);
 function select(t) {
+  if(featurePage) navigateWorkspace('');
   active = t;
   if (account && preferences.get(t.key)?.manualUnread) savePreference(t.key, { manualUnread: false }).catch(error=>{$('notice').textContent=error.message;});
   if(!t.opened){t.openRead=t.confirmedRead && {...t.confirmedRead};t.hadUnread=t.unread>0;t.opened=true;}
@@ -540,7 +557,7 @@ async function showUnread(t) {
 }
 
 function markVisibleRead() {
-  if (!account || !active || active.opening || active.readLoading || active.searchView || document.querySelector('dialog[open]') || document.hidden || !document.hasFocus() || socket?.readyState !== WebSocket.OPEN ||
+  if (!account || workspace.hidden || featurePage || !active || active.opening || active.readLoading || active.searchView || document.querySelector('dialog[open]') || document.hidden || !document.hasFocus() || socket?.readyState !== WebSocket.OPEN ||
       (mobile.matches && !workspace.classList.contains('open'))) return;
   const bounds = transcript.getBoundingClientRect();
   const visible = new Set();
@@ -941,12 +958,20 @@ async function cancelOutgoing(t,m){
   const owner=account;if(!owner)return;
   try{await messageStore.deleteOutgoing(id(owner.userId),m.clientMessageId);if(account!==owner)return;
     clearTimeout(m.timer);t.messages=t.messages.filter(row=>row!==m || row.messageId);render();
-    if($('pending').open)await showPending();
-  }catch(error){if(account===owner)$('notice').textContent=error.message;}
+    if(featurePage==='pending')await showPending();
+  }catch(error){if(account===owner)$(featurePage==='pending'?'pending-notice':'notice').textContent=error.message;}
 }
+let pendingLoad=0;
 async function showPending(){
   const owner=account;if(!owner)return;
-  const rows=await messageStore.outgoing(id(owner.userId));if(account!==owner)return;
+  const request=++pendingLoad;
+  const current=()=>account===owner && featurePage==='pending' && request===pendingLoad;
+  $('pending-notice').textContent='正在加载…';
+  let rows;
+  try{rows=await messageStore.outgoing(id(owner.userId));}
+  catch(error){if(current())$('pending-notice').textContent=error.message;return;}
+  if(!current())return;
+  $('pending-notice').textContent='';
   const body=$('pending-body');body.replaceChildren();
   for(const row of rows){
     const box=node('div','social-row'), label=node('div');label.append(node('strong','',row.content),node('small','',row.status || '发送结果未知，可按原身份重试'));
@@ -954,23 +979,85 @@ async function showPending(){
     let m=t.messages.find(m=>m.clientMessageId===row.clientMessageId);
     if(!m){m={...row,mine:true,failed:true};t.messages.push(m);}
     const retry=node('button','','重试'),cancel=node('button','','取消重试');
-    retry.onclick=async()=>{retry.disabled=true;await transmit(t,m);if(account===owner && $('pending').open)await showPending();};
+    retry.onclick=async()=>{retry.disabled=true;await transmit(t,m);if(current())await showPending();};
     cancel.onclick=()=>cancelOutgoing(t,m);box.append(label,retry,cancel);body.append(box);
   }
   if(!rows.length)body.append(node('p','empty','没有待发送消息'));
-  if(!$('pending').open)$('pending').showModal();
 }
-$('pending-open').onclick=()=>showPending().catch(error=>{$('notice').textContent=error.message;});
-$('pending-close').onclick=()=>$('pending').close();
+function showDemoPanel(panel,kind){
+  const rows=demoPanels[kind];
+  panel.querySelector('[data-demo]').replaceChildren(node('p','demo-page-note','演示数据 · 不会发送消息或修改真实账号'),...rows.map(([heading,detail,key])=>{
+    const row=node('div','demo-panel-row');
+    const description=node('div');
+    description.append(node('strong','',heading),node('small','',detail));
+    row.append(description);
+    if(key){
+      const open=node('button','','查看会话');
+      open.type='button';
+      open.onclick=()=>{const thread=threads.get(key);if(thread && !account)select(thread);};
+      row.append(open);
+    }
+    return row;
+  }));
+}
 const social=socialPanel({api,pages,account:()=>account,refresh:sync,active:()=>active,changed:()=>render(),
   openChat:item=>{const t=addThread(id(item.sessionId),{});Object.assign(t,{name:item.nickname || item.name || '群聊',kind:item.kind ?? 0,peer:id(item.userId),members:item.memberCount,blocked:Number(item.status)===1});select(t);},
   leave:t=>{threads.delete(t.key);if(active===t){active=undefined;workspace.classList.remove('open');$('draft').value='';}render();},
 });
 const accounts=accountCenter({api,account:()=>account,expired:expireAccount,changed:()=>render()});
-const notifications=notificationCenter({api,account:()=>account,applications:()=>social.show('applications'),
-  openConversation:async(key,owner)=>{await sync();if(account!==owner)return;const t=threads.get(key);if(!t)throw new Error('相关会话已不可用，请刷新通讯录');select(t);},
+const notifications=notificationCenter({api,account:()=>account,applications:()=>navigateWorkspace('contacts','applications'),
+  openConversation:async(key,current)=>{await sync();if(!current())return;const t=threads.get(key);if(!t)throw new Error('相关会话已不可用，请刷新通讯录');select(t);},
 });
-$('notifications-open').onclick=()=>notifications.show();
+const featurePages=new Map([['contacts',$('social')],['pending',$('pending')],['notifications',$('notifications')]]);
+const railPages=new Map([['',$('home')],['contacts',$('social-open')],['pending',$('pending-open')],['notifications',$('notifications-open')]]);
+let featurePage='';
+function pageFromURL(){const key=location.hash.slice(1);return featurePages.has(key)?key:'';}
+function renderWorkspacePage(key='',screen){
+  const previous=featurePage;
+  if(previous!==key){
+    if(previous==='contacts')social.reset();
+    if(previous==='notifications')notifications.reset();
+    if(previous==='pending'){pendingLoad++;$('pending-body').replaceChildren();$('pending-notice').textContent='';}
+  }
+  featurePage=key;
+  workspace.classList.toggle('feature-open',Boolean(key));
+  $('inbox').hidden=document.querySelector('.chat').hidden=Boolean(key);
+  for(const [name,panel] of featurePages)panel.hidden=name!==key;
+  for(const [name,button] of railPages){
+    button.classList.toggle('current',name===key);
+    if(name===key)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');
+  }
+  const panel=featurePages.get(key);
+  if(!panel){
+    document.title='RelayIM · 消息';
+    if(previous && !workspace.hidden){
+      const target=mobile.matches && workspace.classList.contains('open')?$('back'):railPages.get(previous);
+      target?.focus({preventScroll:true});
+      requestAnimationFrame(markVisibleRead);
+    }
+    return;
+  }
+  const title=panel.querySelector('h1');
+  if(key==='contacts')title.textContent=screen==='members'?'群成员':'通讯录';
+  document.title='RelayIM · '+title.textContent;
+  panel.querySelector('[data-live]').hidden=!account;
+  panel.querySelector('[data-demo]').hidden=Boolean(account);
+  panel.scrollTop=0;
+  title.focus({preventScroll:true});
+  if(!account)showDemoPanel(panel,key);
+  else if(key==='contacts')social.show(screen);
+  else if(key==='pending')showPending();
+  else notifications.show();
+}
+function navigateWorkspace(key,screen){
+  if(pageFromURL()!==key || window.history.state?.socialScreen!==screen)
+    window.history.pushState({socialScreen:screen},'',key?'#'+key:location.pathname+location.search);
+  renderWorkspacePage(key,screen);
+}
+window.addEventListener('popstate',()=>{if(!workspace.hidden)renderWorkspacePage(pageFromURL(),window.history.state?.socialScreen);});
+for(const [key,button] of railPages)if(key)button.onclick=()=>navigateWorkspace(key);
+$('notification-live').onclick=()=>navigateWorkspace('notifications');
+for(const button of [$('pending-close'),$('notifications-close'),$('social').querySelector('[data-close]')])button.onclick=()=>navigateWorkspace('');
 async function savePreference(key, patch) {
   const owner=account;if(!owner)return;
   await messageStore.patchPreference(id(owner.userId),key,patch);
@@ -990,10 +1077,10 @@ function manageConversation(t){
 }
 $('conversation-manage').onclick=()=>manageConversation(active);
 $('conversation-close').onclick=()=>$('conversation-settings').close();
-$('social-open').onclick=()=>social.show();
-$('members').onclick=()=>social.show('members');
+$('members').onclick=()=>navigateWorkspace('contacts','members');
 for(const dialog of document.querySelectorAll('dialog'))dialog.addEventListener('close',()=>requestAnimationFrame(markVisibleRead));
 $('back').onclick = $('home').onclick = () => {
+  if(featurePage){navigateWorkspace('');return;}
   $('draft').blur();
   setStickerPanel(false);
   workspace.classList.remove('open');
@@ -1006,6 +1093,7 @@ $('connect').onclick = $('account').onclick = () => {
 };
 function showLogin(message=''){
   workspace.hidden=true;
+  renderWorkspacePage();
   workspace.classList.remove('open');
   $('login').hidden=false;
   $('credentials').reset();
@@ -1017,6 +1105,7 @@ $('enter-demo').onclick=()=>{
   $('login').hidden=true;workspace.hidden=false;
   $('connection').textContent='演示模式';$('account').textContent='林';
   demo();
+  renderWorkspacePage(pageFromURL());
 };
 function authMode(){
   const mode=$('auth-mode').value;
@@ -1070,6 +1159,7 @@ $('credentials').onsubmit = async (event) => {
     workspace.hidden=false;
     connect();
     render();
+    renderWorkspacePage(pageFromURL());
     sync();
   } catch (error) {
     if (account) expireAccount();
@@ -1120,8 +1210,10 @@ function expireAccount() {
   showLogin('登录已失效，请重新登录');render();
 }
 function closePanels(){
-  social.close();accounts.close();notifications.close();
-  for(const key of ['pending','conversation-settings','search-dialog'])if($(key).open)$(key).close();
+  accounts.close();notifications.close();
+  renderWorkspacePage();
+  if(location.hash)window.history.replaceState(null,'',location.pathname+location.search);
+  for(const key of ['conversation-settings','search-dialog'])if($(key).open)$(key).close();
 }
 function resetFilters(){
   tab='all';$('filter').value='';
