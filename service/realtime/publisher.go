@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jiawei-wang-dev/relayim-go/common/auth"
+	"github.com/jiawei-wang-dev/relayim-go/common/chatmsg"
 	"github.com/jiawei-wang-dev/relayim-go/common/event"
 	"github.com/jiawei-wang-dev/relayim-go/service/user/rpc/pb"
 	redis "github.com/redis/go-redis/v9"
@@ -47,6 +48,9 @@ func (s RPCMessageIdentityStore) Reserve(ctx context.Context, proposal []byte) (
 	result, err := s.Client.ReserveMessageIdentity(ctx, &pb.ReserveMessageIdentityReq{ProposedEvent: proposal})
 	if status.Code(err) == codes.AlreadyExists {
 		return nil, false, ErrClientIDConflict
+	}
+	if status.Code(err) == codes.InvalidArgument {
+		return nil, false, chatmsg.ErrInvalid
 	}
 	if status.Code(err) == codes.FailedPrecondition {
 		return nil, false, ErrInvalidReplyTarget

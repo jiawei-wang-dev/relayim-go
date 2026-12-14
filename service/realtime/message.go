@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jiawei-wang-dev/relayim-go/common/auth"
+	"github.com/jiawei-wang-dev/relayim-go/common/chatmsg"
 	"github.com/jiawei-wang-dev/relayim-go/common/event"
 	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
 	"github.com/jiawei-wang-dev/relayim-go/common/wireid"
@@ -95,7 +96,7 @@ func (h *MessageHandler) Handle(ctx context.Context, connection *Connection, pay
 		}
 		return marshalOutbound(Outbound{Type: "error", Success: false, Code: "INVALID_MESSAGE"})
 	}
-	if inbound.SessionID <= 0 || (inbound.SessionType != SessionSingle && inbound.SessionType != SessionGroup) || len(strings.TrimSpace(inbound.Content)) == 0 || len(inbound.Content) > 65535 {
+	if inbound.SessionID <= 0 || (inbound.SessionType != SessionSingle && inbound.SessionType != SessionGroup) || len(strings.TrimSpace(inbound.Content)) == 0 || len(inbound.Content) > chatmsg.MaxContent {
 		if h.metrics != nil {
 			h.metrics.MessageReceived(kind, "failed")
 		}
@@ -110,9 +111,12 @@ func (h *MessageHandler) Handle(ctx context.Context, connection *Connection, pay
 	if inbound.ReplyMessageID < 0 {
 		return marshalOutbound(Outbound{Type: "ack", Success: false, Code: "INVALID_REPLY_TARGET", ClientMessageID: clientID})
 	}
-	// The browser/native chat boundary currently supports text only. Internal
-	// event types (including the frozen module's type 3) are not client commands.
-	if inbound.Type != 1 {
+	// Client commands are explicitly allowlisted. Reserved event types stay private.
+	if inbound.Type == chatmsg.Rich || inbound.Type == chatmsg.Comment {
+		if _, err := chatmsg.DecodeClient(inbound.Type, inbound.Content, inbound.SessionType == SessionGroup, connection.userID, int64(inbound.ReplyMessageID)); err != nil {
+			return marshalOutbound(Outbound{Type: "ack", Success: false, Code: "INVALID_MESSAGE_DETAIL", ClientMessageID: clientID})
+		}
+	} else if inbound.Type != chatmsg.Text {
 		return marshalOutbound(Outbound{Type: "ack", Success: false, Code: "UNSUPPORTED_MESSAGE_TYPE", ClientMessageID: clientID})
 	}
 	if clientID == "" {
@@ -172,6 +176,8 @@ func (h *MessageHandler) Handle(ctx context.Context, connection *Connection, pay
 			code = "DUPLICATE_IN_PROGRESS"
 		} else if errors.Is(err, ErrClientIDConflict) {
 			code = "CLIENT_MESSAGE_ID_CONFLICT"
+		} else if errors.Is(err, chatmsg.ErrInvalid) {
+			code = "INVALID_MESSAGE_DETAIL"
 		} else if errors.Is(err, ErrInvalidReplyTarget) {
 			code = "INVALID_REPLY_TARGET"
 		}

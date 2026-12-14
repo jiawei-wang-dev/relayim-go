@@ -209,7 +209,7 @@ review are deferred, not claimed fixed. See the scope and interview evidence in
 | KI-055 | Own Read Cursor and unread badges disappear after refresh. | Authenticated summary includes own cursor and separate reading unread count; browser restores independently of Offline ACK. |
 | KI-056 | Separate XACK/XDEL leaves unreclaimable retained entries after a failure between commands. | Single-key Lua acknowledgement/removal; cancellation/replay and real Redis assertions. |
 | KI-057 | Internal User RPC methods accept unsigned calls; host port defaults to all interfaces. | Signed service/method/body/time interceptor, deny-default permissions, loopback host publication; seven-method transport tests. |
-| KI-058 | Unsupported client types can poison Store retries after SQL range rejection. | Text-only ingress, storage-bound event validation, durable DLQ for permanent SQL data errors. |
+| KI-058 | Unsupported client types can poison Store retries after SQL range rejection. | Explicit types 1, 4 and 5 with canonical rich content, storage-bound validation, durable DLQ for permanent SQL data errors. |
 | KI-059 | Incoming messages force historical readers to newest and spuriously advance ReadAck. | Visible-anchor restoration, near-bottom following, unread/newest navigation, focused reading only. |
 | KI-060 | DeliverAck can overtake asynchronous SendAck persistence and identity binding. | Serialized frame handling plus bounded early-receipt projection and History recovery. |
 | KI-061 | Explicit send refusals replay automatically after reconnect. | Durable terminal failures, original-identity retry, explicit cancel management. |

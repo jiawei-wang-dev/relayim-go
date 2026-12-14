@@ -5,7 +5,7 @@
 After WS authentication and one User RPC permission check, Realtime constructs
 the server-owned message and publishes its canonical event to `message-topic`,
 keyed by `sessionId` using Hash partitioning. Publication is synchronous with
-`RequireAll` broker/ISR acknowledgements and a deadline; Kafka failure returns
+`RequireAll` broker/ISR acknowledgements and a deadline. A Kafka failure returns
 a failed ACK. Ambiguous outcomes can repeat the same canonical event.
 
 For `(senderId,clientMessageId)`, MySQL reserves the canonical event via an
@@ -20,14 +20,14 @@ and ID. Legacy clients get
 
 MySQL independently enforces primary `message_id` and unique
 `(sender_id,client_message_id)`. The system is at-least-once with idempotent
-business effects; it does not claim Kafka Exactly Once.
+business effects.
 
 ## Independent Kafka groups
 
 | Consumer group | Responsibility |
 |---|---|
-| `relayim-message-store-v1` | Offline owns this group: validate and idempotently insert MySQL `message`; persist delivery receipts/read cursors after validation; record permanent poison/conflict metadata in `dead_letter_event` |
-| `relayim-message-route-v1` | Resolve online chat-message targets and append per-node Redis Stream entries; ACK request events are deliberately not fanned out |
+| `relayim-message-store-v1` | Offline inserts validated messages idempotently, persists verified receipts and read cursors, and records permanent failures in `dead_letter_event` |
+| `relayim-message-route-v1` | Resolve online chat-message targets and append per-node Redis Stream entries. Skip ACK requests |
 
 The groups each receive the same event. Required persistence and routing
 operations retry before offset commit. Permanent malformed events are
@@ -52,15 +52,19 @@ block the independent Store group.
 Every Realtime node consumes only its Stream using group
 `relayim-realtime-delivery-v1` and a unique process consumer name. It verifies
 the current local connection ID and enqueues through the connection's bounded
-write pump. It XACKs only after enqueue. A missing/replaced connection is
+write pump. For a live connection it XACKs after enqueue. A missing/replaced connection is
 ACKed because MySQL remains authoritative and phase 7 Offline sync can recover
 it. Queue pressure first leaves the item pending and closes the slow client.
 
 `XAUTOCLAIM` reassigns idle Pending entries after a node crash. Invalid or
 retry-exhausted Stream entries are copied to a node DLQ Stream with only IDs,
 reason, time, and payload digest before ACK. Redis/XADD/XACK failures are
-returned; a Router retry may create duplicate Stream entries, and clients must
-deduplicate by `messageId`.
+returned. [The router](../service/message/router.go) uses a bounded seven-day
+Redis enqueue receipt keyed by target node, message, user, connection and
+event digest. A new connection or changed receipt event remains eligible.
+On a dead-letter transition the node checks the current pending owner before
+writing and clearing work. Retries can still cause duplicate deliveries, so
+clients deduplicate by `messageId`.
 
 The node process owns these Stream keys. Successfully acknowledged entries are
 deleted after XACK so the online transport does not grow forever. The
@@ -75,8 +79,8 @@ boundary:
 
 | Boundary | Meaning | Does not mean |
 |---|---|---|
-| SendAck (`type: "ack"`) | Realtime successfully published the canonical message to Kafka | MySQL stored it, the receiver got it, or the receiver read it |
-| Redis Stream XACK | The target Realtime node successfully enqueued the payload into the matching Connection send queue | The WebSocket peer received or read it |
+| SendAck (`type: "ack"`) | Realtime accepted the canonical message. First publication requires Kafka acknowledgement | MySQL stored it, the receiver got it, or the receiver read it |
+| Redis Stream XACK | The node completed the queue item. Normal online delivery has enqueued it. Stale connections and terminal dead letters can also complete an item | The WebSocket peer received or read it |
 | DeliverAck | A single-chat receiver client explicitly confirmed receipt | The user read it; group delivery state is not supported |
 | ReadAck | A session member explicitly confirmed reading through a validated message position | The client durably synchronized every message |
 | Offline ACK | A client confirmed how far it synchronized/persisted offline data | The user read through that position |

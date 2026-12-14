@@ -19,6 +19,7 @@ import (
 type Handler struct {
 	service *userservice.Service
 	social  *social.Service
+	chat    http.Handler
 	signer  *auth.IdentitySigner
 }
 
@@ -30,11 +31,13 @@ func NewHandler(service *userservice.Service, signer *auth.IdentitySigner) (http
 	return handler.routes(), nil
 }
 
-func NewHandlerWithSocial(service *userservice.Service, socialService *social.Service, signer *auth.IdentitySigner) (http.Handler, error) {
-	if service == nil || socialService == nil || signer == nil {
+// NewHandlerWithSocial mounts the signed account, relationship and conversation handlers.
+func NewHandlerWithSocial(service *userservice.Service, socialService *social.Service, signer *auth.IdentitySigner, chat http.Handler) (http.Handler, error) {
+	if service == nil || socialService == nil || signer == nil || chat == nil {
 		return nil, errors.New("user API and social dependencies are required")
 	}
-	return (&Handler{service: service, social: socialService, signer: signer}).routes(), nil
+	h := &Handler{service: service, social: socialService, signer: signer, chat: chat}
+	return h.routes(), nil
 }
 
 func (h *Handler) routes() http.Handler {
@@ -54,6 +57,9 @@ func (h *Handler) routes() http.Handler {
 	mux.Handle("POST /api/user/update/avatar", h.protected(http.HandlerFunc(h.updateAvatar)))
 	mux.Handle("GET /api/user/balance/{userId}", h.protected(http.HandlerFunc(h.balance)))
 	mux.Handle("GET /api/user/balanceDetail/{userId}", h.protected(http.HandlerFunc(h.balanceDetail)))
+	if h.chat != nil {
+		mux.Handle("/api/user/chat/", h.protected(h.chat))
+	}
 	if h.social != nil {
 		h.registerSocialRoutes(mux)
 	}

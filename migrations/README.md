@@ -45,3 +45,28 @@ the old cursor values that were reset.
 The identity maintenance runner removes reservations backed by stored messages.
 Pending reservations preserve retry identity and are measured through the
 identity inventory metrics.
+
+## Chat features and integrity
+
+Apply 000010 and 000011 together with message writers, chat APIs and offline
+readers stopped. Back up MySQL and the private object store before the upgrade.
+Run the normal migrator with the existing ledger. Historical migrations and
+their SHA-256 checksums stay unchanged.
+
+000010 creates the attachment, session state, current revision, favorite and
+mention tables. 000011 adds ready and publication markers, re-links matching
+published files, adds foreign keys and preserves the history of removed
+favorites and mentions. Active links use a generated nullable column and a
+unique key. A new save after removal creates a new position.
+
+000011 verifies each of its five DDL operations after a restart. The second
+statement is the data backfill. It commits with its checkpoint. Unexpected
+columns, index layout, foreign keys or checksums stop migration for review.
+Neither migration resets the read cursor or offline sequence. Test with an
+isolated MySQL 8 server using `TestMySQLChatResumePreservesLinksAndPositions`.
+The test creates and drops its own disposable databases.
+
+Both chat down scripts deliberately signal an error. Reversing the active-link
+index could destroy history. Fix forward or restore a coordinated snapshot of
+the pre-upgrade state with writes stopped. Do not drop revision rows to roll
+back a release because that could disclose previously recalled messages.

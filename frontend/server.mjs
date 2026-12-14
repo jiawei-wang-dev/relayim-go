@@ -21,10 +21,20 @@ function request(target, options, onResponse) {
 }
 
 const assets = {
+  '/lake.svg': ['lake.svg','image/svg+xml'],
+  ...Object.fromEntries(['chat-content.js','chat-sync.js','chat-tools.js','mention-picker.js','transfers.js','appearance.js','chat.css','theme.css']
+    .map(name=>['/'+name,[name,name.endsWith('.css')?'text/css':'text/javascript']])),
+  '/shoreline.svg': ['shoreline.svg', 'image/svg+xml'],
+  '/timeline.js': ['timeline.js', 'text/javascript'],
+  '/timeline.css': ['timeline.css', 'text/css'],
+  '/coast.jpg': ['coast.jpg', 'image/jpeg'],
+  '/portraits.jpg': ['portraits.jpg', 'image/jpeg'],
+  '/media.js': ['media.js', 'text/javascript'],
   '/': ['index.html', 'text/html'],
   '/style.css': ['style.css', 'text/css'],
   '/app.js': ['app.js', 'text/javascript'],
   '/wire.js': ['wire.js', 'text/javascript'],
+  '/message-search.js': ['message-search.js', 'text/javascript'],
   '/message-state.js': ['message-state.js', 'text/javascript'],
   '/storage.js': ['storage.js', 'text/javascript'],
   '/receipt-queue.js': ['receipt-queue.js', 'text/javascript'],
@@ -59,12 +69,26 @@ const server = http.createServer(async (req, res) => {
   }
   if (url.pathname.startsWith('/api/')) {
     const target = new URL(url.pathname + url.search, gateway);
+    const upload=url.pathname==='/api/user/chat/upload';
+    const download=url.pathname==='/api/user/chat/file';
+    if(upload && Number(req.headers['content-length'])>10*1024*1024+65536){
+      res.writeHead(413,{'Content-Type':'application/json'}).end(JSON.stringify({message:'文件须小于等于 10 MB'}));return;
+    }
     const headers = { accept: 'application/json' };
     for (const name of ['authorization', 'content-type', 'content-length']) {
       if (req.headers[name]) headers[name] = req.headers[name];
     }
-    const upstream = request(target, { method: req.method, headers, timeout: 15000 }, (reply) => {
-      res.writeHead(reply.statusCode, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    const upstream = request(target, { method: req.method, headers, timeout: upload?65000:15000 }, (reply) => {
+      const response={'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
+      if(download && reply.statusCode===200){
+        const type=reply.headers['content-type'];
+        response['Content-Type']=/^image\/(png|jpeg|gif|webp)$/.test(type)?type:'application/octet-stream';
+        response['Content-Disposition']=reply.headers['content-disposition'] || 'attachment';
+        response['Content-Security-Policy']="default-src 'none'; sandbox";
+        if(reply.headers['content-length'])response['Content-Length']=reply.headers['content-length'];
+      }
+      res.writeHead(reply.statusCode,response);
+      reply.on('error',()=>res.destroy());
       reply.pipe(res);
     });
     upstream.on('timeout', () => upstream.destroy());
@@ -74,6 +98,7 @@ const server = http.createServer(async (req, res) => {
       res.end(JSON.stringify({ message: '无法连接 RelayIM 网关' }));
     });
     res.on('close', () => upstream.destroy());
+    req.on('aborted',()=>upstream.destroy());req.on('error',()=>upstream.destroy());
     req.pipe(upstream);
     return;
   }
@@ -85,7 +110,7 @@ const server = http.createServer(async (req, res) => {
   }
   try {
     const body = await readFile(new URL(asset[0], import.meta.url));
-    res.writeHead(200, { 'Content-Type': asset[1] + '; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.writeHead(200, { 'Content-Type': asset[1].startsWith('image/') ? asset[1] : asset[1] + '; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(req.method === 'HEAD' ? undefined : body);
   } catch {
     res.writeHead(500).end();

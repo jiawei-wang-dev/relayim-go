@@ -428,3 +428,5 @@ func historyIDs(rows []HistoryMessage) []int64 {
 	}
 	return result
 }
+
+func (*fakeRepository) Project(context.Context, int64, []generated.Message) error { return nil }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jiawei-wang-dev/relayim-go/common/auth"
+	"github.com/jiawei-wang-dev/relayim-go/common/chatmsg"
 	"github.com/jiawei-wang-dev/relayim-go/common/event"
 	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
 	"github.com/jiawei-wang-dev/relayim-go/service/message"
@@ -64,6 +65,9 @@ func (s *Server) ReserveMessageIdentity(ctx context.Context, request *pb.Reserve
 		return nil, status.Error(codes.PermissionDenied, "sender identity mismatch")
 	}
 	canonical, stored, err := s.identities.Store.ReserveIdentity(ctx, proposed, request.ProposedEvent)
+	if errors.Is(err, chatmsg.ErrInvalid) {
+		return nil, status.Error(codes.InvalidArgument, "invalid message details")
+	}
 	if errors.Is(err, message.ErrInvalidReplyTarget) {
 		return nil, status.Error(codes.FailedPrecondition, "invalid reply target")
 	}

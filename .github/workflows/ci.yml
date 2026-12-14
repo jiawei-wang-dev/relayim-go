@@ -55,6 +55,10 @@ jobs:
         env:
           RELAYIM_PLAYWRIGHT_MODULE: ${{ runner.temp }}/relayim-browser/node_modules/playwright/index.mjs
 
+      - run: node scripts/browser-chat-demo.mjs
+        env:
+          RELAYIM_PLAYWRIGHT_MODULE: ${{ runner.temp }}/relayim-browser/node_modules/playwright/index.mjs
+
   mysql:
     runs-on: ubuntu-24.04
     services:

@@ -108,13 +108,21 @@ handshake has not yet reached local readiness, the consumer leaves the entry
 Pending; it ACKs only after delivery or after route ownership genuinely moves
 or expires.
 
-XACK and XDEL now execute in one single-key Lua script for this node's sole
+For normal completion, XACK and XDEL execute in one single-key Lua script for this node's sole
 delivery group. This removes the process/network-failure window between
 clearing Pending and deleting the retained entry. A failed invocation can be
 retried; duplicate invocation is idempotent. This is still only enqueue-stage
 confirmation, never client DeliverAck or ReadAck. Do not add another consuming
 group to the same stream without revisiting deletion ownership, and do not
 blindly trim Pending entries to implement node garbage collection.
+
+Invalid entries and exhausted delivery retries use a separate two-key script
+on standalone Redis. It checks the exact pending ID and consumer name before
+appending a failure summary to the node's dead-letter stream, then runs XACK
+and XDEL. A replay after completion or a late handler after XAUTOCLAIM by a
+different consumer does nothing. A failed XADD leaves the source pending.
+Use distinct consumer names for overlapping workers. This guard applies per
+stream entry and requires no extra query on successful deliveries.
 
 New IM messages use `event.MessageTime`: UTC rounded to milliseconds before
 identity reservation, Kafka publish and SendAck. Store explicitly writes the

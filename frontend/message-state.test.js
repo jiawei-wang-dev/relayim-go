@@ -81,7 +81,7 @@ test('IndexedDB adapter resolves only after transaction completion and reports a
   const transactions = [];
   const db = { transaction: () => {
     const writes = [];
-    const tx = { writes, objectStore: (name) => ({ put: (value) => writes.push([name, value]) }), abort() { this.onabort(); } };
+    const tx = { writes, objectStore: (name) => ({ get:()=>({set onsuccess(done){done();}}), put: (value) => writes.push([name, value]) }), abort() { this.onabort(); } };
     transactions.push(tx);
     return tx;
   } };

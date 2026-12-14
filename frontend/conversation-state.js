@@ -4,7 +4,7 @@ const transient = new Set(['PUBLISH_FAILED', 'PUBLISHER_UNAVAILABLE', 'VALIDATIO
 const reasons = {
   NOT_FRIEND: '对方还不是好友，请先添加好友', BLOCKED_BY_RECEIVER: '对方已屏蔽消息', FRIEND_DELETED: '好友关系已删除',
   NOT_GROUP_MEMBER: '你已不在该群聊中', INVALID_SESSION: '会话已失效', CLIENT_MESSAGE_ID_CONFLICT: '消息身份冲突，不能自动重发',
-  UNSUPPORTED_MESSAGE_TYPE: '当前只支持文本消息', INVALID_MESSAGE: '消息内容或参数无效',
+  UNSUPPORTED_MESSAGE_TYPE: '当前服务不支持这种消息', INVALID_MESSAGE_DETAIL:'附件、评论或被提醒的成员已失效，请重新发送', INVALID_MESSAGE: '消息内容或参数无效',
   INVALID_REPLY_TARGET: '引用消息不存在或不属于此会话，可取消引用后重新发送',
 };
 export function sendFailure(code) {

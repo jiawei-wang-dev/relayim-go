@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jiawei-wang-dev/relayim-go/common/chatmsg"
 	"github.com/jiawei-wang-dev/relayim-go/common/event"
 	"github.com/jiawei-wang-dev/relayim-go/service/model/generated"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
@@ -41,6 +42,7 @@ type Repository interface {
 	MessagesAfter(context.Context, int64, int64, int) ([]generated.Message, error)
 	HistoryIDs(context.Context, int64, time.Time, int64, int) ([]int64, error)
 	ReadWindowIDs(context.Context, int64, int64, ReadPosition, int) ([]int64, error)
+	Project(context.Context, int64, []generated.Message) error
 	MessagesByID(context.Context, int64, []int64) ([]generated.Message, error)
 	DeliveryReceipts(context.Context, int64, []int64) (map[int64]DeliveryReceipt, error)
 	ReadCursor(context.Context, int64, int64) (ReadPosition, bool, error)
@@ -292,6 +294,7 @@ func (r *SQLRepository) summaryRows(ctx context.Context, userID int64, limit int
 		SessionID                  int64        `db:"session_id"`
 		LastMessageID              int64        `db:"last_message_id"`
 		Content                    string       `db:"content"`
+		Kind                       int64        `db:"message_type"`
 		CreatedTime                time.Time    `db:"created_time"`
 		Unread                     int64        `db:"unread"`
 		LastReadMessageID          int64        `db:"last_read_message_id"`
@@ -302,7 +305,7 @@ func (r *SQLRepository) summaryRows(ctx context.Context, userID int64, limit int
 	// position. Read ordering is History's (created_time,message_id), never
 	// offline_sequence. A user's own outgoing messages do not count as unread.
 	query := `
-SELECT us.session_id,m.message_id AS last_message_id,m.content,m.created_time,
+SELECT us.session_id,m.message_id AS last_message_id,COALESCE(cr.content,m.content) AS content,COALESCE(cr.message_type,m.type) AS message_type,m.created_time,
  (SELECT COUNT(*) FROM message u WHERE u.session_id=us.session_id AND u.offline_sequence>us.last_ack_offline_sequence) AS unread,
  us.last_read_message_id,us.last_read_message_created_time,
  (SELECT COUNT(*) FROM message u WHERE u.session_id=us.session_id AND u.sender_id<>us.user_id
@@ -310,6 +313,7 @@ SELECT us.session_id,m.message_id AS last_message_id,m.content,m.created_time,
    OR (u.created_time=us.last_read_message_created_time AND u.message_id>us.last_read_message_id))) AS unread_message_count
 FROM user_session us JOIN session s ON s.session_id=us.session_id AND s.status=0
 JOIN message m ON m.message_id=(SELECT x.message_id FROM message x WHERE x.session_id=us.session_id ORDER BY x.created_time DESC,x.message_id DESC LIMIT 1)
+LEFT JOIN chat_revision cr ON cr.message_id=m.message_id
 WHERE us.user_id=? AND us.status=0`
 	args := []any{userID}
 	if after != nil {
@@ -327,7 +331,7 @@ WHERE us.user_id=? AND us.status=0`
 	}
 	result := make([]Summary, 0, len(rows))
 	for _, row := range rows {
-		value := Summary{SessionID: row.SessionID, LastMessageID: row.LastMessageID, Content: row.Content, CreatedTime: row.CreatedTime.UTC(), Unread: row.Unread, LastReadMessageID: row.LastReadMessageID, UnreadMessageCount: row.UnreadMessageCount}
+		value := Summary{SessionID: row.SessionID, LastMessageID: row.LastMessageID, Content: chatmsg.Preview(row.Kind, row.Content), CreatedTime: row.CreatedTime.UTC(), Unread: row.Unread, LastReadMessageID: row.LastReadMessageID, UnreadMessageCount: row.UnreadMessageCount}
 		if row.LastReadMessageCreatedTime.Valid {
 			created := row.LastReadMessageCreatedTime.Time.UTC()
 			value.LastReadMessageCreatedTime = &created
@@ -384,4 +388,39 @@ func (r *SQLRepository) MarkAllNotifications(ctx context.Context, userID int64) 
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+// Project is applied after combining Redis and SQL rows. The cache stores the
+// immutable event, so an unavailable projection must fail closed, even on hits.
+func (r *SQLRepository) Project(ctx context.Context, sessionID int64, rows []generated.Message) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	args := make([]any, 1, len(rows)+1)
+	args[0] = sessionID
+	for _, row := range rows {
+		args = append(args, row.MessageId)
+	}
+	var changes []struct {
+		ID      int64  `db:"message_id"`
+		Type    int64  `db:"message_type"`
+		Content string `db:"content"`
+	}
+	if err := r.conn.QueryRowsCtx(ctx, &changes, `SELECT message_id,message_type,content FROM chat_revision WHERE session_id=? AND message_id IN (`+strings.Repeat("?,", len(rows)-1)+"?)", args...); err != nil {
+		return err
+	}
+	if len(changes) == 0 {
+		return nil
+	}
+	// Apply to every copy, including overlaps between cold and cached rows.
+	positions := make(map[int64]int, len(changes))
+	for i, patch := range changes {
+		positions[patch.ID] = i
+	}
+	for i, row := range rows {
+		if j, ok := positions[row.MessageId]; ok {
+			rows[i].Type, rows[i].Content = changes[j].Type, changes[j].Content
+		}
+	}
+	return nil
 }

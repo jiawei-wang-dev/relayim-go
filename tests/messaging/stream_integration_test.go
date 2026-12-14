@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -131,7 +132,7 @@ func TestPhase6ClaimScansPastFreshPendingPrefix(t *testing.T) {
 	}
 	client := redis.NewClient(&redis.Options{Addr: os.Getenv("RELAYIM_REDIS_ADDR"), Password: os.Getenv("RELAYIM_REDIS_PASSWORD")})
 	defer client.Close()
-	namespace := os.Getenv("RELAYIM_REDIS_NAMESPACE") + "-empty-page"
+	namespace := os.Getenv("RELAYIM_REDIS_NAMESPACE") + "-empty-page-" + strconv.FormatInt(time.Now().UnixNano(), 10)
 	consumer, err := realtime.NewDeliveryConsumer(client, realtime.NewChannelManager(), realtime.DeliveryConsumerConfig{Namespace: namespace, NodeID: "empty-page", ConsumerName: "recover", ReadBlock: 50 * time.Millisecond, ClaimIdle: 500 * time.Millisecond, BatchSize: 1, MaxDeliveries: 3})
 	if err != nil {
 		t.Fatal(err)
@@ -141,6 +142,7 @@ func TestPhase6ClaimScansPastFreshPendingPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	stream := consumer.StreamName()
+	defer client.Del(context.Background(), stream)
 	ids := make([]string, 21)
 	for i := range ids {
 		payload, err := event.EncodeMessage(event.NewMessage("scan-event", "", "", time.Now(), event.MessagePayload{MessageID: int64(99000 + i), ClientMessageID: "scan", SessionID: 99100, SenderID: 3, ReceiverID: 2, MessageType: 1, Content: "scan", CreatedTime: time.Now()}))

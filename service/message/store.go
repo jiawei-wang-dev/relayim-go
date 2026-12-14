@@ -10,6 +10,7 @@ import (
 	mysql "github.com/go-sql-driver/mysql"
 	"github.com/jiawei-wang-dev/relayim-go/common/event"
 	"github.com/jiawei-wang-dev/relayim-go/common/txctx"
+	"github.com/jiawei-wang-dev/relayim-go/service/chatdata"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 )
 
@@ -63,7 +64,10 @@ INSERT INTO message
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))`,
 			message.MessageID, message.SenderID, receiverID, message.SessionID, clientID, message.MessageType,
 			message.Content, replyID, message.SessionType, event.MessageTime(message.CreatedTime))
-		return err
+		if err != nil {
+			return err
+		}
+		return chatdata.IndexMessage(ctx, tx, message)
 	})
 	if err == nil {
 		return true, nil

@@ -21,10 +21,12 @@ var (
 
 func TestHTTPRoutesPreserveBaselineAndAddACK(t *testing.T) {
 	routes := parseRoutes(t, repositoryPath(t, "api", "relayim.api"))
-	if len(routes) != 41 {
-		t.Fatalf("HTTP route count changed: got %d want 41", len(routes))
+	if len(routes) != 49 {
+		t.Fatalf("HTTP route count changed: got %d want 49", len(routes))
 	}
 	expected := []string{
+		"POST /api/user/chat/upload", "GET /api/user/chat/file", "POST /api/user/chat/revise", "POST /api/user/chat/favorite",
+		"POST /api/user/chat/announcement", "GET /api/user/chat/state", "GET /api/user/chat/library", "GET /api/user/chat/thread",
 		"GET /api/user/sendCaptcha", "POST /api/user/loginPassword", "POST /api/user/loginCode",
 		"POST /api/user/register", "POST /api/user/logout", "GET /api/user/getUserInfo",
 		"POST /api/user/updatePassword", "GET /api/user/refresh/uri", "GET /api/user/uploadUrl",

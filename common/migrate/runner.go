@@ -142,8 +142,10 @@ CREATE TABLE IF NOT EXISTS relayim_schema_migrations (
 		if err != nil {
 			return fmt.Errorf("parse migration %06d_%s: %w", migration.Version, migration.Name, err)
 		}
-		if (migration.Version == 8 && migration.Name == "offline_sequence") || (migration.Version == 9 && migration.Name == "identity_retention") {
-			if err := applyOfflineSequence(ctx, conn, migration, statements); err != nil {
+		if (migration.Version == 8 && migration.Name == "offline_sequence") ||
+			(migration.Version == 9 && migration.Name == "identity_retention") ||
+			(migration.Version == 11 && migration.Name == "chat_integrity") {
+			if err := applyCheckpointed(ctx, conn, migration, statements); err != nil {
 				return err
 			}
 		} else {

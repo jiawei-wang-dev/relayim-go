@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jiawei-wang-dev/relayim-go/common/chatmsg"
 	"github.com/jiawei-wang-dev/relayim-go/common/restserver"
 	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen"
 	"github.com/jiawei-wang-dev/relayim-go/service/offline"
@@ -48,8 +49,8 @@ func TestGeneratedRoutesUseRuntimeLogicAdapter(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	routes := httpgen.Routes(httpgen.ScopeGateway, adapter)
-	if len(routes) != 41 {
-		t.Fatalf("gateway generated route count = %d, want 41", len(routes))
+	if len(routes) != 49 {
+		t.Fatalf("gateway generated route count = %d, want 49", len(routes))
 	}
 	var target http.Handler
 	for _, route := range routes {
@@ -202,10 +203,10 @@ func TestGeneratedRouteScopesHaveCanonicalOwnership(t *testing.T) {
 		scope httpgen.Scope
 		want  int
 	}{
-		{httpgen.ScopeUser, 30},
+		{httpgen.ScopeUser, 38},
 		{httpgen.ScopeOffline, 11},
 
-		{httpgen.ScopeGateway, 41},
+		{httpgen.ScopeGateway, 49},
 	} {
 		if got := len(httpgen.Routes(test.scope, adapter)); got != test.want {
 			t.Fatalf("%s route count = %d, want %d", test.scope, got, test.want)
@@ -298,7 +299,7 @@ func TestOfflineContractPayloadShapesMatchRuntime(t *testing.T) {
 	}
 }
 
-func TestAll41RoutesReachGeneratedHandlerLogicRuntimeOverHTTP(t *testing.T) {
+func TestAll49RoutesReachGeneratedHandlerLogicRuntimeOverHTTP(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -325,6 +326,18 @@ func TestAll41RoutesReachGeneratedHandlerLogicRuntimeOverHTTP(t *testing.T) {
 		defer cancel()
 		if shutdownErr := runtime.Shutdown(ctx); shutdownErr != nil {
 			t.Errorf("shutdown live contract runtime: %v", shutdownErr)
+			return
+		}
+		// Shutdown waits for go-zero listeners. The serving goroutine also
+		// waits on their process-wide WaitGroup before it can return. Join
+		// it here so the next test can safely register another server.
+		select {
+		case serveErr := <-serveErrors:
+			if serveErr != nil {
+				t.Errorf("live contract server exited: %v", serveErr)
+			}
+		case <-ctx.Done():
+			t.Errorf("wait for live contract server: %v", ctx.Err())
 		}
 	})
 
@@ -361,8 +374,8 @@ func TestAll41RoutesReachGeneratedHandlerLogicRuntimeOverHTTP(t *testing.T) {
 			t.Fatalf("%s %s did not reach generated Handler -> Logic -> runtime", route.Method, route.Path)
 		}
 	}
-	if len(seen) != 41 {
-		t.Fatalf("unique live runtime calls=%d, want 41", len(seen))
+	if len(seen) != 49 {
+		t.Fatalf("unique live runtime calls=%d, want 49", len(seen))
 	}
 	trailingRequest, err := http.NewRequest(http.MethodPost, baseURL+"/api/group/", bytes.NewReader(contractBody("/api/group")))
 	if err != nil {
@@ -418,6 +431,17 @@ func contractQuery() string {
 }
 
 func contractBody(path string) []byte {
+	switch path {
+	case "/api/user/chat/favorite":
+		return []byte(`{"sessionId":"726913028331520001","messageId":"726913028331520002","saved":false}`)
+	case "/api/user/chat/announcement":
+		return []byte(`{"sessionId":"726913028331520001","revision":0,"text":""}`)
+	case "/api/user/chat/revise":
+		return []byte(`{"sessionId":"726913028331520001","messageId":"726913028331520002","action":"recall","revision":0}`)
+	}
+	if strings.HasPrefix(path, "/api/user/chat/") {
+		return nil
+	}
 	values := map[string]any{
 		"account": "a@example.test", "password": "Password123!", "confirmPassword": "Password123!",
 		"code": "123416", "nickname": "relay", "refreshToken": "refresh", "userId": int64(1),
@@ -436,4 +460,40 @@ func contractBody(path string) []byte {
 		panic(fmt.Sprintf("marshal contract fixture: %v", err))
 	}
 	return body
+}
+
+func TestChatControlSizeLimitBeforeGeneratedParser(t *testing.T) {
+	for _, scope := range []httpgen.Scope{httpgen.ScopeGateway, httpgen.ScopeUser} {
+		t.Run(string(scope), func(t *testing.T) {
+			const path = "/api/user/chat/favorite"
+			var reached bool
+			adapter := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reached = true
+				w.WriteHeader(http.StatusNoContent)
+			})
+			for _, route := range httpgen.Routes(scope, adapter) {
+				if route.Path != path {
+					continue
+				}
+				body := string(contractBody(path))
+				for _, padding := range []int{0, chatmsg.MaxCommand} {
+					reached = false
+					r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body+strings.Repeat(" ", padding)))
+					r.ContentLength = -1
+					r.TransferEncoding = []string{"chunked"}
+					r.Header.Set("Content-Type", "application/json")
+					w := httptest.NewRecorder()
+					route.Handler(w, r)
+					if padding == 0 && (!reached || w.Code != http.StatusNoContent) {
+						t.Fatalf("valid request lost, status %d", w.Code)
+					}
+					if padding > 0 && (reached || w.Code != http.StatusRequestEntityTooLarge) {
+						t.Fatalf("oversized request accepted, status %d", w.Code)
+					}
+				}
+				return
+			}
+			t.Fatal("chat control route missing")
+		})
+	}
 }

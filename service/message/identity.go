@@ -1,14 +1,17 @@
 package message
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"time"
 
+	"github.com/jiawei-wang-dev/relayim-go/common/chatmsg"
 	"github.com/jiawei-wang-dev/relayim-go/common/event"
 	"github.com/jiawei-wang-dev/relayim-go/common/txctx"
+	"github.com/jiawei-wang-dev/relayim-go/service/chatdata"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 )
 
@@ -69,6 +72,13 @@ FROM message WHERE sender_id=? AND client_message_id=? FOR UPDATE`, p.SenderID, 
 		}
 		if !errors.Is(err, sqlx.ErrNotFound) && !errors.Is(err, sql.ErrNoRows) {
 			return err
+		}
+		// Existing identities must remain retryable even if a mention recipient has left
+		// or the parent has since been recalled. Only validate a new reservation.
+		if (p.MessageType == chatmsg.Rich || p.MessageType == chatmsg.Comment) && bytes.Equal(reserved.Payload, payload) {
+			if err := chatdata.ValidatePublish(ctx, tx, p); err != nil {
+				return err
+			}
 		}
 		canonical = reserved.Payload
 		return nil

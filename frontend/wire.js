@@ -8,7 +8,11 @@ export function apiData(text, { ok, status }) {
   let result;
   try { result = parseWire(text); }
   catch { throw new Error(ok ? '服务端返回了无效响应' : '请求失败（HTTP ' + status + '）'); }
-  if (!ok || result?.code !== 0) throw new Error(result?.message || '请求失败');
+  if (!ok || result?.code !== 0) {
+    const error=new Error(result?.message || '请求失败');
+    error.status=status;
+    throw error;
+  }
   return result.data;
 }
 

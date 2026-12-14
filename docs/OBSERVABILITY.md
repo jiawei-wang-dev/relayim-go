@@ -23,8 +23,8 @@ Use `make compose-reset` only when intentionally removing local Compose volumes.
 
 ## Scrape architecture
 
-Prometheus scrapes eight application targets every 10 seconds: Gateway, User
-API, User RPC, two Realtime nodes, Message worker, Offline, and RedPacket. REST,
+Prometheus scrapes seven application targets every 10 seconds: Gateway, User
+API, User RPC, two Realtime nodes, Message Worker and Offline. REST,
 worker, and Realtime metrics share the service HTTP listener. User RPC has a
 dedicated HTTP listener on container port `9091`. Prometheus also scrapes
 `kafka_exporter` and `redis_exporter`.
@@ -32,12 +32,12 @@ dedicated HTTP listener on container port `9091`. Prometheus also scrapes
 Application target labels include the bounded `service` and `node` dimensions.
 Do not add identity, content, raw URL, or arbitrary error labels. The forbidden
 dimensions include user/session/message/client-message/connection/trace IDs,
-RedPacket/claim IDs, tokens, payloads, and error strings.
+tokens, payloads, and error strings.
 
 ## Metric ownership
 
 RelayIM processes own request, connection, messaging, Offline, Outbox,
-dead-letter, RedPacket, Canal, and Redis Stream group metrics. Stream pending is
+dead-letter, Canal, and Redis Stream group metrics. Stream pending is
 read with actual `XPENDING` summaries. Durable queue gauges are read from MySQL.
 Collector queries run asynchronously with five-second timeouts and never decide
 readiness.
@@ -66,9 +66,9 @@ RelayIM does not synthesize missing exporter values. Grafana panels display
 | `relayim_message_route_total` | Route consumer results after target resolution and Stream append. |
 | `relayim_message_delivery_total` | Target-node outcomes: success, offline, failed, or left Pending. |
 | `relayim_message_delivery_duration_seconds` | Time from reading a Redis Stream entry until successful placement in the matching connection's send queue. It is not client receipt or end-to-end latency. |
-| `relayim_kafka_consumer_total` | Store/Route/notification/settlement consumer success and retry outcomes. |
+| `relayim_kafka_consumer_total` | Store/Route/notification consumer success and retry outcomes. |
 | `kafka_consumergroup_lag` | Broker high watermark minus committed group offset, read by `kafka_exporter`. |
-| `relayim_redis_stream_pending` | Actual `XPENDING` summary for Realtime delivery and RedPacket claim groups. |
+| `relayim_redis_stream_pending` | Actual `XPENDING` summary for Realtime delivery groups. |
 | `relayim_redis_stream_claim_total` | XAUTOCLAIM/Pending recovery success, empty, and failure outcomes. |
 | `relayim_offline_pull_total` | Offline Pull results. |
 | `relayim_offline_pull_messages` | Total messages returned per successful Pull; no hot/cold source label is fabricated. |
@@ -78,18 +78,13 @@ RelayIM does not synthesize missing exporter values. Grafana panels display
 | `relayim_outbox_publish_total` | Outbox publication attempt outcomes. |
 | `relayim_dead_letter_events` | Current durable MySQL dead-letter rows by allowlisted event type. |
 | `relayim_dead_letter_total` | New dead letters recorded during this process run by bounded reason. |
-| `relayim_redpacket_create_total` | RedPacket send/create results. |
-| `relayim_redpacket_claim_total` | Claim success, duplicate, empty, expired, and failed results. |
-| `relayim_redpacket_settlement_total` | Idempotent MySQL settlement outcomes. |
-| `relayim_redpacket_refund_total` | Expiration refund outcomes; MySQL uniqueness remains the single-refund barrier. |
-| `relayim_redpacket_replay_total` | Durable claim-failure replay results, separate from normal claim relay. |
 | `relayim_canal_events_total` | Allowlisted message-table projection results. |
 | `relayim_canal_last_event_timestamp_seconds` | Timestamp of the last successfully projected message. Dashboard age is `time() - timestamp`; no synthetic binlog delay is claimed. |
 
 ## Health and diagnosis
 
 `make observability-health` checks Prometheus readiness, Grafana database health,
-all eight application scrape targets, and both exporters. For a raw target view:
+all seven application scrape targets, and both exporters. For a raw target view:
 
 ```sh
 curl -fsS 'http://localhost:9090/api/v1/targets?state=active' | jq '.data.activeTargets[] | {job: .labels.job, service: .labels.service, health: .health, error: .lastError}'
@@ -115,9 +110,9 @@ Credentials and payloads must never be added to those fields.
 
 Run `make observability-smoke` to create two disposable local users, open one
 connection on each Realtime node, send one message, and verify that connection,
-publish, store, route, and delivery metrics change through Prometheus. The full
-`make e2e` workflow additionally changes Offline Pull/ACK, RedPacket
-claim/settlement/refund/replay, Outbox, and Canal metrics.
+publish, store, route, and delivery metrics change through Prometheus. The separate
+`make e2e` workflow also exercises Offline Pull/ACK and service recovery.
+See [local results](RELEASE_FREEZE.md) for the scope of the last run.
 
 The checked-in dashboard JSON is authoritative. To export Grafana's provisioned
 representation for diagnosis without changing it:

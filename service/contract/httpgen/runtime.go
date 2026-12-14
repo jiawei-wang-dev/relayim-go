@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/jiawei-wang-dev/relayim-go/common/chatmsg"
 	"github.com/jiawei-wang-dev/relayim-go/common/wireid"
 	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/config"
 	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/handler"
@@ -60,7 +61,13 @@ func Routes(scope Scope, runtime http.Handler) []rest.Route {
 }
 
 func Register(server *rest.Server, scope Scope, runtime http.Handler) {
-	server.AddRoutes(Routes(scope, runtime))
+	for _, route := range Routes(scope, runtime) {
+		if route.Path == "/api/user/chat/upload" {
+			server.AddRoute(route, rest.WithMaxBytes(chatmsg.MaxUpload), rest.WithTimeout(chatmsg.UploadTimeout))
+		} else {
+			server.AddRoute(route)
+		}
+	}
 	server.AddRoutes([]rest.Route{
 		{Method: http.MethodGet, Path: "/healthz", Handler: runtime.ServeHTTP},
 		{Method: http.MethodGet, Path: "/readyz", Handler: runtime.ServeHTTP},

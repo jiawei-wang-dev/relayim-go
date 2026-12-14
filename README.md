@@ -7,56 +7,67 @@
 </p>
 
 <p align="center">
-  <a href="./README.md">中文</a> ·
+  <a href="./README_SHOWCASE.md"><strong>图文介绍</strong></a> ·
   <a href="./README_EN.md">English</a> ·
-  <a href="./docs/ARCHITECTURE.md">Architecture</a> ·
-  <a href="#快速启动">Quick Start</a> ·
+  <a href="#快速启动">快速启动</a> ·
   <a href="#运行截图">运行截图</a> ·
-  <a href="#可观测性">Observability</a>
+  <a href="#核心消息链路">消息链路</a> ·
+  <a href="#测试与可靠性验证">测试</a>
 </p>
 
-RelayIM-Go 是一个基于 Go 与 go-zero 构建的分布式即时通信后端，围绕多节点 WebSocket、可靠消息投递、离线恢复、幂等一致性和故障恢复构建完整 IM 核心链路。
+RelayIM-Go 是一个基于 Go 和 go-zero 的即时通信系统，包含分布式消息服务与适配桌面、手机的 Web 客户端。用户可以跨节点私聊和群聊，发送照片与文件，在消息下评论，或从收藏和搜索结果回到原文。
 
-Kafka 与 Redis Stream 解耦消息持久化和在线投递，MySQL 保存业务事实，Prometheus / Grafana 提供运行状态观测。
+收件人断线时，消息会继续写入 MySQL。重新登录后，客户端先补收并保存，再按实际阅读位置上报已读。发送、投递、阅读和离线同步有各自的确认条件。
 
-当前版本仅交付即时通信功能。红包服务、接口及运行入口已移除；已应用迁移和历史数据不做清理。已有旧部署见[封版与退役说明](docs/RELEASE_FREEZE.md)。
+![RelayIM 群聊中的照片讨论、共享行程和群成员列表](docs/assets/showcase/desktop/inbox.png)
+
+*本地演示 · [直接体验](#快速启动) · [真实双端收发](docs/desktop-gallery.md#真实双端) · [桌面图集](docs/desktop-gallery.md) · [手机图集](docs/mobile-gallery.md)*
 
 ## 架构预览
 
-<p align="center">
-  <img src="./docs/assets/relayim-architecture.svg" alt="RelayIM-Go simplified architecture" width="92%">
-</p>
+![从 Realtime A 接入消息，经 Kafka 分别交给 Offline 和 Message Worker，在线消息通过 Redis Stream 送到 Realtime B](docs/assets/relayim-message-path.svg)
 
-消息进入 Kafka 后由 Store / Route 两个独立 Consumer Group 分别完成持久化与在线投递，跨节点投递通过目标节点 Redis Stream 完成。
-
-[查看完整架构设计 →](docs/ARCHITECTURE.md)
+[完整服务架构](docs/ARCHITECTURE.md) · [回执协议](docs/MESSAGING.md#message-ack-semantics) · [附件和评论](docs/CHAT_TOOLS.md)
 
 ## 核心能力
 
-<table>
-<tr>
-<td width="50%" valign="top"><strong>Multi-node Realtime</strong><br>etcd discovery · Redis route lease<br>Dual Realtime nodes · connection ownership</td>
-<td width="50%" valign="top"><strong>Reliable Delivery</strong><br>Kafka Store / Route groups<br>Redis Stream · Pending · XAUTOCLAIM</td>
-</tr>
-<tr>
-<td width="50%" valign="top"><strong>Offline Recovery</strong><br>Independent ACK cursor · stable pagination<br>Redis hot cache · MySQL history</td>
-<td width="50%" valign="top"><strong>Async Consistency</strong><br>Transactional Outbox · Redis Lua<br>Idempotent settlement · durable replay</td>
-</tr>
-</table>
+| 能力 | 实现 |
+| --- | --- |
+| 跨节点通信 | Realtime 维护 WebSocket 与在线租约。Message Worker 查询目标节点，把工作交给该节点的 Redis Stream。 |
+| 断线恢复 | 以会话入库序列补拉，按消息编号合并。离线同步进度与已读位置独立。 |
+| 发送幂等 | 按发送人和客户端重试键预留消息身份。Redis 去重有时限，MySQL 唯一键保护持久化结果。 |
+| 消息协作 | 引用、单层评论、收藏、编辑、撤回、群成员提醒和公告。文件经鉴权接口写入与读取私有 MinIO。 |
 
 ## 快速启动
 
-要求本机安装 Go 1.24.10、Docker Compose v2、`curl`、`jq` 和 `openssl`。
+### 只体验聊天
 
-```bash
-cp .env.example .env
-# 填写所有 CHANGE_ME 配置；本地注册演示可将 RELAYIM_ENVIRONMENT 设为 test
+安装 Node.js 22 或更新版本，在仓库根目录运行以下命令。无需 npm 安装或配置后端。
+
+```sh
+RELAYIM_FRONTEND_PORT=3100 node frontend/server.mjs
+```
+
+打开 [本机演示](http://localhost:3100/#demo)，点照片下的评论数，再用「双端演示」模拟断线和补收。演示内容保存在页面内存，刷新后重置。这里指定 3100，避免与 Grafana 默认的 3000 端口冲突。
+
+### 连接真实服务
+
+需要 Go 1.24.10、Docker Compose v2、Make、`curl`、`jq` 和 `openssl`。已有环境升级前先备份并阅读[迁移说明](migrations/README.md)。以下流程用于新建本机环境。
+
+```sh
+test -f .env || cp .env.example .env
+```
+
+编辑 `.env`，替换全部 `CHANGE_ME` 占位值。本机测试注册可设置 `RELAYIM_ENVIRONMENT=test`，验证码由测试发送器写入默认的 `.runtime/verification.delivery`。其他环境需配置实际验证服务。不要分享环境文件和测试验证码。
+
+```sh
 make bootstrap
 make compose-up
 make health
 make observability-health
-make e2e
 ```
+
+确认端口与 `.env` 一致。停止前面的免登录进程，再按[双端命令](README_SHOWCASE.md#连接真实服务)分别启动两个开发代理。用不同账号登录并互加好友，即可在两端验证图片上传、离线取回、评论和回执。更多参数见 [Web 使用说明](frontend/README.md)。
 
 | 服务 | 默认地址 |
 |---|---|
@@ -69,7 +80,7 @@ make e2e
 <details>
 <summary>配置与停止方式</summary>
 
-默认地址来自 `.env.example` 与 Compose 端口映射。`make compose-down` 会停止服务并保留本地数据卷；`make compose-reset` 会删除当前 RelayIM Compose 项目的本地 Volume，只应在明确需要重建数据时使用。
+默认地址来自 `.env.example` 与 Compose 端口映射。`make compose-down` 会停止服务并保留本地数据卷。`make compose-reset` 会删除当前 RelayIM Compose 项目的本地 Volume，只应在明确需要重建数据时使用。
 
 完整环境变量说明见 [Configuration](docs/CONFIGURATION.md)，运行与恢复流程见 [Operations](docs/OPERATIONS.md)。
 
@@ -77,23 +88,25 @@ make e2e
 
 ## 运行截图
 
-以下截图来自本地运行的 RelayIM Web。登录后使用真实后端收发消息，截图中的联系人和聊天内容均为测试数据。启动网页客户端见 [前端使用说明](frontend/README.md)。
+[桌面端 22 张](docs/desktop-gallery.md) · [手机端 24 张](docs/mobile-gallery.md) · [应用功能与权限](docs/CHAT_TOOLS.md)
+
+登录页和演示通讯录来自本机 Web 客户端。私聊、群聊来自两个测试账号经本机独立 Realtime 节点的真实通信，图片和对话均为测试素材。
 
 ### 登录
 
-<img src="./docs/assets/relayim-ui-sign-in.png" width="900" alt="RelayIM 独立登录页，左侧为消息往返插画，右侧为登录表单和免登录演示入口">
+<img src="./docs/assets/relayim-ui-sign-in.png" width="900" alt="RelayIM 独立登录页，左侧为海岸摄影与对话，右侧为登录表单和免登录演示入口">
 
-### 联系人与群聊入口
+### 通讯录 · 本地演示
 
-<img src="./docs/assets/relayim-ui-contacts.png" width="900" alt="RelayIM 通讯录，包含好友列表、好友申请和创建群聊入口">
+<img src="./docs/assets/relayim-ui-contacts.png" width="900" alt="RelayIM 演示通讯录，包含好友搜索和发消息入口">
 
 ### 单聊
 
-<img src="./docs/assets/relayim-ui-direct.png" width="900" alt="RelayIM 单聊，展示双方消息、发送状态和会话管理入口">
+<img src="./docs/assets/relayim-ui-direct.png" width="900" alt="RelayIM 私聊，展示照片评论、引用回复、已读和行程文件">
 
 ### 群聊
 
-<img src="./docs/assets/relayim-ui-group.png" width="900" alt="RelayIM 群聊，展示群消息、发言人、成员人数和群成员入口">
+<img src="./docs/assets/relayim-ui-group.png" width="900" alt="RelayIM 群聊，展示成员提醒和置顶公告">
 
 ## 总体架构
 
@@ -151,11 +164,12 @@ flowchart LR
 | 组件 | 职责 |
 |---|---|
 | Gateway | 校验会话、注入可信身份，并通过 etcd 发现将 HTTP 请求代理到业务服务。 |
-| User API / RPC | 负责认证、资料、好友、群组、会话与消息权限校验。 |
+| User API / RPC | 负责账号与社交关系、消息权限、发送身份预留、附件和消息变更。 |
 | Realtime | 管理 WebSocket 生命周期，完成消息校验与 Kafka 发布，并消费本节点 Redis Stream，将消息放入在线连接的发送队列。 |
 | Message Worker | 消费独立 Route Group，解析在线路由并写入目标节点 Redis Stream。 |
 | Offline | 消费 Store Group 写入消息与通知，提供 Pull、ACK、历史查询和 Canal 热缓存投影。 |
-| MySQL | 保存持久化业务事实，是业务数据的事实来源。 |
+| MySQL | 保存消息、发送身份、版本、会话成员和各自的游标。 |
+| MinIO | 保存私有头像与聊天附件，下载前由用户服务校验附件权限与摘要。 |
 | Redis | 承载在线路由、热缓存和可靠 Stream 工作队列。 |
 | Kafka | 解耦消息接入、持久化和在线投递链路。 |
 | etcd | 提供服务注册与发现。 |
@@ -164,10 +178,10 @@ flowchart LR
 
 ## 核心亮点详解
 
-- **多节点实时通信：** 使用 etcd 服务发现、Redis 路由租约和双 Realtime 节点管理 WebSocket 连接。每条连接保持单 reader、单 writer，并通过有界队列、心跳和 `connectionId` 条件删除处理慢客户端与连接替换。
-- **可靠消息链路：** 消息进入 Kafka 后，由 Store 和 Route 两个独立 Consumer Group 分别完成持久化与在线路由。目标节点使用 Redis Stream Pending、ACK 和 XAUTOCLAIM 恢复未完成投递。
-- **离线同步与冷热归并：** 为每个用户、每个会话维护独立 ACK 游标，使用复合游标归并 Redis 热数据与 MySQL 完整历史，减少分页重复和遗漏。
-- **可观测性与工程验证：** Prometheus 采集 9 个 Target，Grafana 自动加载两张 RelayIM Dashboard；核心链路经过 Unit Test、Contract Test、Race、Compose、E2E 和故障恢复验证。
+- 单连接维护一个读协程、一个写协程与有界队列，通过心跳和 `connectionId` 条件删除处理慢客户端与连接替换。
+- 两个 Kafka 消费组各自提交进度。目标节点借助 Redis Stream 的 Pending 列表和 `XAUTOCLAIM` 恢复未完成任务。
+- 历史记录按 `(created_time, message_id)` 合并 Redis 与 MySQL，离线补收按 `offline_sequence` 分页。客户端只在 IndexedDB 事务提交后确认同步。
+- 本机双节点测试覆盖发送重试、读取位置、附件恢复与撤回。详见[冻结记录](docs/RELEASE_FREEZE.md)。
 
 ## 核心消息链路
 
@@ -185,7 +199,7 @@ sequenceDiagram
     participant Receiver as 接收端
 
     Sender->>RTA: 发送消息
-    RTA->>RPC: 鉴权与业务校验
+    RTA->>RPC: 校验会话并预留发送身份
     RPC-->>RTA: 校验通过
     RTA->>Kafka: 发布标准消息事件
     Kafka-->>RTA: 发布成功
@@ -200,93 +214,91 @@ sequenceDiagram
         Route->>Stream: 写入目标节点 Stream
         Stream->>RTB: 消费 Pending 消息
         RTB->>RTB: 放入 writePump 发送队列
-        RTB->>Stream: 成功入队后 ACK
+        RTB->>Stream: 正常投递入队后 XACK
         RTB-->>Receiver: 异步发送消息
     end
 ```
 
 1. Store 与 Route 使用不同 Consumer Group，使持久化和在线投递独立执行。
-2. Redis Stream 提供 Pending、ACK 和 XAUTOCLAIM，用于跨节点失败恢复；消息在成功放入目标连接的发送队列后 ACK，不代表接收客户端已完成业务确认。
+2. Redis Stream 通过 Pending、ACK 和 XAUTOCLAIM 恢复未完成的投递任务。正常在线路径在目标连接入队后 XACK，收到消息则由接收客户端另行确认。
 3. 系统采用 At-least-once processing，通过 `messageId`、`clientMessageId` 和数据库唯一约束实现幂等业务效果。
 
 ## Message ACK Semantics
 
 | 确认边界 | 语义 |
 |---|---|
-| SendAck（现有 `type: "ack"`） | Kafka Publish 成功，服务端可靠接受发送 |
-| Redis Stream XACK | 目标节点已成功放入对应 Connection 发送队列 |
+| SendAck（现有 `type: "ack"`） | 服务端接受发送。首次发送成功时，Kafka 已确认发布 |
+| Redis Stream XACK | 目标节点结束该队列任务。正常路径在连接入队后确认，连接失效等终止分支也会确认并清理 |
 | DeliverAck | 单聊接收客户端主动确认收到消息 |
 | ReadAck | 单聊或群聊用户主动确认已读到经验证的会话位置 |
 | Offline ACK | 客户端已同步/持久化到的位置 |
 
-这些状态彼此独立：SendAck 不代表送达，Stream XACK 不代表客户端收到，
-DeliverAck 不代表已读，Offline ACK 也不代表已读。ReadAck 使用每个
-`(userId, sessionId)` 独立的 `(createdTime, messageId)` 复合游标并在数据库
-行锁内单调推进；它不会读写现有 `last_ack_message_id`。单聊 ACK 持久化后
-通过 Redis Route → 节点 Stream → Realtime 通知另一方；发送方离线不会
-回滚已保存的 receipt/read cursor。群聊 ReadAck 只维护当前成员 cursor，
-不进行成员 fan-out。
+这些确认分别记录服务端接收、节点处理、客户端送达、用户阅读和本地同步。每个 `(userId, sessionId)` 使用独立的 `(createdTime, messageId)` 已读游标，服务端在数据库行锁内单调推进。离线同步进度按 `last_ack_offline_sequence` 单独推进，`last_ack_message_id` 记录对应消息。
 
-Realtime 的 `deliver_ack_ack` / `read_ack_ack` 只表示 ACK 事件已进入 Kafka；
+单聊回执持久化后，经 Redis 路由、目标节点 Stream 和 Realtime 通知另一方。发送方断线时，服务端仍保留已经保存的回执和阅读位置。群聊只维护当前成员的阅读位置。
+
+Realtime 的 `deliver_ack_ack` / `read_ack_ack` 只表示 ACK 事件已进入 Kafka。
 Store Group 完成持久化验证后，会向当前请求连接异步发送对应的
 `deliver_ack_result` / `read_ack_result`。群聊 DeliverAck 等业务拒绝会返回
-明确错误码，而不是静默忽略。
+明确错误码。
 
-当前仅支持单用户单当前连接、单聊 DeliverAck，以及单聊/群聊 ReadAck；
-不支持多设备 ACK、群聊逐成员 DeliverAck、群聊已读人数/成员列表聚合。
-系统仍是 At-least-once + 幂等，不宣称 Exactly Once。协议、时序和持久化
-细节见 [Messaging 文档](docs/MESSAGING.md#message-ack-semantics)。
+每个账号同时保留一条有效连接。群聊不提供逐成员送达回执、已读人数或已读成员列表。系统采用至少一次处理与幂等合并。协议、时序和持久化细节见 [Messaging 文档](docs/MESSAGING.md#message-ack-semantics)。
 
 ## 三个核心技术难点
 
 ### 多节点消息可靠投递
 
-**问题：** Kafka Consumer Group 只会把一条记录交给一个消费者，但目标用户的 WebSocket 可能连接在另一台 Realtime 节点。
+收件人的 WebSocket 可能位于任一节点。Route 组查询 Redis 在线租约，把消息写入目标节点专属 Stream。目标节点验证连接编号后入队。若消费者暂停，其他消费者可在超时后接管。对准备进入死信队列的任务，Lua 脚本核对当前持有人，防止旧进程清理新进程已经接管的工作。
 
-**方案：** Route Group 先读取 Redis 在线租约，再把消息写入目标节点专属 Stream；目标节点通过 Consumer Group、Pending、ACK 和 XAUTOCLAIM 管理投递。
+[路由去重](service/message/router.go) · [投递处理](service/realtime/delivery_stream.go) · [消费者交接测试](service/realtime/delivery_stream_test.go)
 
-**结果：** 路由与进程内连接解耦，成功进入有界发送队列后才 ACK；节点故障时未完成工作仍可被重领，重复由 `messageId` 吸收。
+### 离线同步与历史排序
 
-### 离线游标与冷热归并
+历史和已读位置按创建时间与消息编号排序。离线同步依据单独的入库序列。即使较小的消息编号更晚入库，客户端也能补到这条消息。Pull 不推进位置，服务端收到 Offline ACK 后把 `lastAckMessageId` 解析为对应的 `offline_sequence`。单调前进的是 `last_ack_offline_sequence`，消息编号本身可能减小。
 
-**问题：** Pull 即删除会在响应丢失时造成消息缺口，单一时间游标也无法稳定处理同毫秒消息和冷热数据重叠。
+[同步语义](docs/OFFLINE.md) · [游标实现](service/offline/model.go)
 
-**方案：** 每个用户会话保存单调递增的 `lastAckMessageId`，Pull 不推进游标；历史查询使用 `(createdTime, messageId)` 复合游标，并按 `messageId` 归并 Redis 与 MySQL。
+### 发送重试与附件一致性
 
-**结果：** 重复 Pull 和 ACK 可安全重试，Redis 只承担近期加速，MySQL 始终提供完整历史与缓存失败回退。
+如果对端先收到消息、发送端却丢失了 SendAck，重发会复用原来的 `clientMessageId`。User RPC 按发送人和重试键找回标准事件。附件先以相同身份上传，消息落库时再绑定下载关系。在线路由先完成时，客户端短暂退避后重试取件。撤回会阻止后续下载，无法删除对方已保存的副本。
+
+[身份预留](service/message/identity.go) · [附件服务](service/user/chat/files.go) · [双端测试](scripts/browser-chat.mjs)
 
 ## 可观测性
 
-RelayIM-Go 使用 Prometheus + Grafana 提供基础运行观测，当前 Compose 环境包含 **9/9 Prometheus Targets** 和 **2 张自动加载 Dashboard**。
+默认 Compose 配置包含 9 个 Prometheus 抓取目标和 2 张 Grafana 看板。各目标当前是否在线，由 `make observability-health` 在启动后检查。
 
-主要覆盖：
+可以查看以下指标。
 
 - HTTP / RPC 请求量、错误率与延迟
 - WebSocket 在线连接
-- 消息 `received → publish → store → route → delivery` 链路
+- 消息接入与发布、独立的 Store 和 Route 消费以及目标节点投递
 - Kafka Consumer Lag
 - Redis Stream Pending / Claim
 - Offline Pull / ACK
 - Outbox / DLQ
 
-Dashboard：
+Grafana 提供两张看板。
 
 - `RelayIM / System Overview`
 - `RelayIM / Messaging and Reliability`
 
 详细指标、PromQL、Dashboard 和 observability smoke 验证方式见 [可观测性文档](docs/OBSERVABILITY.md)。
 
-## 五分钟 Demo
+## 双端演示流程
 
-1. 复制 `.env.example`，替换所有 `CHANGE_ME`，启动完整 Compose，并运行 `make health`。
+1. 按[快速启动](#连接真实服务)准备本机测试环境，启动 Compose 和两个 Web 客户端。
 2. 运行 `make observability-health`，在 Prometheus Targets 页面确认 9 个 Target 为 UP。
-3. 通过 Gateway 创建两个用户，发送好友申请并接受，取得双方 token 与单聊 `sessionId`。
-4. 用户 A 连接 Realtime A，用户 B 连接 Realtime B；由 A 发送一条带 `clientMessageId` 的消息，确认 B 跨节点收到且 A 得到成功 ACK。
-5. 断开用户 B，再由 A 发送消息；B 重新上线后调用 `/api/offline/messages`，本地保存成功后调用 `/api/offline/messages/ack` 推进游标。
-6. 打开 Grafana，依次查看 WebSocket、消息 Store/Route、Kafka Lag、Redis Pending、Offline Pull/ACK和 Outbox 指标。
-8. 需要一次性自动验证完整流程时运行 `make e2e`；它使用独立 Compose 项目和端口，完成后自动清理。
+3. 分别打开 3100、3101 端口，用两个不同的测试账号登录，互加好友后打开私聊。
+4. 用户 A 连接 Realtime A，用户 B 连接 Realtime B。由 A 发送一条带 `clientMessageId` 的消息，确认 B 跨节点收到且 A 得到成功 ACK。
+5. 关闭 B 的页面，让 A 发一条消息。B 重新登录后，客户端调用 `/api/offline/messages`，本地保存成功后再调用 `/api/offline/messages/ack`。
+6. 打开 Grafana，依次查看 WebSocket、消息 Store/Route、Kafka Lag、Redis Pending、Offline Pull/ACK 和 Outbox 指标。
+7. 登录 Web 客户端，在私聊发送附件，离线方重新登录后下载核对。收藏原文并写一条评论，再由原作者编辑或撤回。在群聊试试 @ 成员与发布公告。
+8. 需要一次性自动验证完整流程时运行 `make e2e`。它使用独立 Compose 项目和端口，完成后自动清理。
 
 ## 测试与可靠性验证
+
+[本机验收](docs/RELEASE_FREEZE.md)记录了 Go、前端、真实依赖及跨节点浏览器结果。本次未执行完整 Compose 故障演练与远端 CI。以下命令用于复现，条件集成测试需要相应环境。
 
 <p align="center">
   <code>Unit</code> · <code>Contract</code> · <code>Race</code> · <code>E2E</code> · <code>Fault Recovery</code>
@@ -296,21 +308,20 @@ Dashboard：
 GOTOOLCHAIN=local go test ./...
 GOTOOLCHAIN=local go vet ./...
 GOTOOLCHAIN=local go test -race ./...
-make e2e
-make observability-smoke
+node --test frontend/*.test.js
 ```
 
 | 验证项 | 覆盖内容 |
 |---|---|
 | Unit Test | 事务、幂等、权限、游标和状态机 |
 | Race Test | WebSocket 连接管理与并发路径 |
-| Contract Test | 45 个 HTTP 路由和 7 个 RPC |
-| E2E | 真实浏览器社交/阅读/草稿/失败管理、双节点消息、离线、通知、冻结模块兼容回归和故障恢复 |
+| Contract Test | 49 条 HTTP 路由和 7 个用户 RPC，见[契约断言](tests/contracts/contracts_test.go) |
+| E2E | 浏览器社交与聊天、双节点消息、附件、离线、通知、权限和故障恢复 |
 | Observability Smoke | 9 个 Target、Dashboard、PromQL 和真实消息指标 |
 
 `make e2e` 会初始化空数据库、Kafka Topic 和 MinIO Bucket，注入 Kafka、Redis、MySQL、Canal 与服务重启场景，并检查幂等效果、恢复路径、指标和日志脱敏。
 
-完整 E2E 还需要 Node.js 22+、Playwright 1.56.1 和 Chromium（仅测试依赖，静态前端运行无需 npm 安装）：
+完整服务在测试模式下运行时，可用 `make observability-smoke` 创建测试用户并验证指标变化。另行启动的 E2E 还需要 Node.js 22+、Playwright 1.56.1 和 Chromium。静态前端本身无需安装 npm 依赖。
 
 ```bash
 npm install --prefix /tmp/relayim-browser playwright@1.56.1 --no-audit --no-fund
@@ -320,32 +331,32 @@ node --test frontend/*.test.js
 make e2e
 ```
 
-若已有开发栈占用测试端口，使用 `RELAYIM_E2E_PORT_OFFSET=10000 make e2e`，不必停止已有服务。真实联合 E2E 不 mock 业务 HTTP/WebSocket；固定响应的浏览器细粒度回归及客户端使用说明见 [RelayIM Web](frontend/README.md)。红包运行功能已移除；历史迁移未改，不清理旧数据。
+若已有开发栈占用测试端口，使用 `RELAYIM_E2E_PORT_OFFSET=10000 make e2e`。双端测试使用真实服务，浏览器会主动中断上传以验证重试。固定响应的界面测试见 [RelayIM Web](frontend/README.md)。
 
 ### 故障边界
 
 | 故障点 | 可见行为 | 恢复方式 |
 |---|---|---|
-| Kafka 发布 | 客户端收到明确失败，Consumer 不提前提交 | 重试原事件；Outbox 或 Stream 保留工作 |
+| Kafka 发布 | 客户端收到明确失败，Consumer 不提前提交 | 重试原事件。Outbox 或 Stream 保留工作 |
 | Redis 路由或 Stream | Readiness 降级，在线投递不静默成功 | 租约恢复、Pending 重领或 Offline 同步 |
 | MySQL 写入 | Consumer 返回错误且不提交 Offset | 依赖恢复后按唯一键重试 |
 | Canal 投影 | 热缓存可能暂时落后，MySQL 历史仍可读取 | Rollback、退避重连并继续投影 |
 | 服务退出 | 停止接收新工作并执行有界关闭 | Compose 重启后从 Kafka、Stream 或 Outbox 继续 |
 
-这些行为由单元测试和完整 E2E 共同覆盖，详细运维动作见 [Operations](docs/OPERATIONS.md)。
+上表为预期恢复行为。故障演练入口见 [E2E 脚本](scripts/e2e_full.sh)，实际完成范围见[本机验收](docs/RELEASE_FREEZE.md)。
 
 ## 项目规模
 
 | 项目 | 数量 |
 |---|---:|
-| HTTP 路由 | 43 |
-| User RPC 方法 | 6 |
-| 数据库表 | 19 |
+| Gateway HTTP 路由 | 49（User 38，Offline 11） |
+| User RPC 方法 | 7 |
+| 版本化迁移 | 11 |
 | Realtime 节点 | 2 |
 | Prometheus Target | 9 |
 | Grafana Dashboard | 2 |
 
-这些数字由契约测试、Schema 测试、Compose 配置和可观测性冒烟测试固定，不包含性能或容量推测。
+数字来自[路由测试](tests/contracts/generated_runtime_test.go)、[迁移测试](tests/schema/schema_test.go)、[Compose](deploy/compose/docker-compose.yml) 和[监控配置](deploy/observability/prometheus/prometheus.yml)，分别描述接口规模与默认配置。
 
 ## 技术栈
 
@@ -367,6 +378,7 @@ make e2e
 
 | 目录 | 说明 |
 |---|---|
+| `frontend/` | Web 聊天界面、IndexedDB、离线恢复与本机开发代理。 |
 | `api/` | go-zero HTTP API 契约。 |
 | `cmd/` | Gateway、User、Realtime、Worker、Offline 与迁移命令入口。 |
 | `common/` | 认证、事件、事务、ID、日志、指标及基础设施公共组件。 |
@@ -381,6 +393,8 @@ make e2e
 
 | 文档 | 内容 |
 |---|---|
+| [图文介绍](README_SHOWCASE.md) | 真实对话、架构与操作路径 |
+| [本机验收](docs/RELEASE_FREEZE.md) | 测试环境、运行结果和未覆盖范围 |
 | [Architecture](docs/ARCHITECTURE.md) | 服务边界、数据所有权和失败语义 |
 | [Authentication](docs/AUTHENTICATION.md) | Token、Session、可信身份与登录限制 |
 | [API compatibility](docs/API_COMPATIBILITY.md) | HTTP 路由与 RPC 契约 |
@@ -395,4 +409,4 @@ make e2e
 
 ## 设计边界
 
-RelayIM-Go 当前定位为本地可复现、学习和面试演示系统，基础设施采用单实例，Realtime 使用双节点。仓库附带轻量网页客户端，运行方式见 [Frontend](frontend/README.md)。当前边界及验证范围见 [Limitations](docs/LIMITATIONS.md) 与 [Known issues](docs/KNOWN_ISSUES.md)。
+RelayIM-Go 当前定位为本地可复现、学习和面试演示系统，基础设施采用单实例，Realtime 使用双节点。仓库附带轻量网页客户端，运行方式见 [Frontend](frontend/README.md)。当前版本只运行即时通信服务，历史迁移和账本读取继续保留。旧部署升级见[退役说明](docs/RELEASE_FREEZE.md#保留边界)。当前边界及验证范围见 [Limitations](docs/LIMITATIONS.md) 与 [Known issues](docs/KNOWN_ISSUES.md)。

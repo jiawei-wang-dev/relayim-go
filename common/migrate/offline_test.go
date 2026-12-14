@@ -24,7 +24,7 @@ func TestOfflineResetRollsBackIfCheckpointFails(t *testing.T) {
 	mock.ExpectExec("UPDATE user_session").WillReturnResult(sqlmock.NewResult(0, 20))
 	mock.ExpectExec("INSERT INTO relayim_schema_migration_steps").WillReturnError(errors.New("checkpoint unavailable"))
 	mock.ExpectRollback()
-	err = resetOfflineCursor(context.Background(), conn, Migration{Version: 8, Checksum: "hash"}, 4, "UPDATE user_session SET last_ack_message_id=0")
+	err = commitDataStep(context.Background(), conn, Migration{Version: 8, Checksum: "hash"}, 4, "UPDATE user_session SET last_ack_message_id=0")
 	if err == nil {
 		t.Fatal("reset succeeded without its checkpoint")
 	}
@@ -57,7 +57,7 @@ func TestOfflineMigrationResumesAfterEachDDLCheckpointGap(t *testing.T) {
 				expectOfflineSchema(mock, step)
 				mock.ExpectExec("INSERT INTO relayim_schema_migration_steps").WithArgs(int64(8), step, "hash").WillReturnResult(sqlmock.NewResult(0, 1))
 			}
-			if err := applyOfflineSequence(context.Background(), conn, Migration{Version: 8, Checksum: "hash"}, []string{"DDL 1", "DDL 2", "DDL 3", "RESET", "DDL 5"}); err != nil {
+			if err := applyCheckpointed(context.Background(), conn, Migration{Version: 8, Checksum: "hash"}, []string{"DDL 1", "DDL 2", "DDL 3", "RESET", "DDL 5"}); err != nil {
 				t.Fatal(err)
 			}
 			if err := mock.ExpectationsWereMet(); err != nil {

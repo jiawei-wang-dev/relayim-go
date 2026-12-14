@@ -18,7 +18,7 @@ func TestDomainMigrationDefinesRequiredTablesAndIndexes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(migrations) != 9 {
+	if len(migrations) != 11 {
 		t.Fatalf("migration order mismatch: %#v", migrations)
 	}
 	for i, migration := range migrations {
@@ -80,6 +80,12 @@ func TestDomainMigrationDefinesRequiredTablesAndIndexes(t *testing.T) {
 	}
 	for _, required := range []string{"offline_sequence BIGINT NOT NULL AUTO_INCREMENT", "idx_message_session_offline", "message_session_write_lock", "last_ack_offline_sequence", "message_publish_identity"} {
 		assertContains(t, migrations[7].SQL, required)
+	}
+	for _, required := range []string{"chat_attachment", "chat_revision", "chat_state", "chat_mention", "chat_favorite", "uk_chat_changes", "uk_attachment_sender_client"} {
+		assertContains(t, migrations[9].SQL, required)
+	}
+	for _, required := range []string{"uk_attachment_published", "fk_attachment_member", "uk_favorite_active", "uk_mention_active", "deleted_at", "active_link", "ready_at"} {
+		assertContains(t, migrations[10].SQL, required)
 	}
 }
 

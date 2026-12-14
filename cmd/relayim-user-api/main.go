@@ -19,6 +19,7 @@ import (
 	"github.com/jiawei-wang-dev/relayim-go/common/verification"
 	"github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen"
 	userapi "github.com/jiawei-wang-dev/relayim-go/service/user/api"
+	"github.com/jiawei-wang-dev/relayim-go/service/user/chat"
 	userconfig "github.com/jiawei-wang-dev/relayim-go/service/user/config"
 	"github.com/jiawei-wang-dev/relayim-go/service/user/model"
 	userservice "github.com/jiawei-wang-dev/relayim-go/service/user/service"
@@ -121,7 +122,11 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	handler, err := userapi.NewHandlerWithSocial(service, socialService, signer)
+	chatHandler, err := chat.New(mysqlConn, minioClient, config.MinIO.Bucket, logger)
+	if err != nil {
+		return err
+	}
+	handler, err := userapi.NewHandlerWithSocial(service, socialService, signer, chatHandler)
 	if err != nil {
 		return err
 	}

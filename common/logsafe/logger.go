@@ -44,6 +44,11 @@ func (l *Logger) Info(ctx context.Context, message string, fields ...Field) {
 	l.log(ctx, slog.LevelInfo, message, fields...)
 }
 
+// Warn records recoverable failures with the same redaction as Error.
+func (l *Logger) Warn(ctx context.Context, message string, fields ...Field) {
+	l.log(ctx, slog.LevelWarn, message, fields...)
+}
+
 func (l *Logger) Error(ctx context.Context, message string, fields ...Field) {
 	l.log(ctx, slog.LevelError, message, fields...)
 }

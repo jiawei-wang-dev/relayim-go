@@ -44,6 +44,9 @@ func (s *Service) Pull(ctx context.Context, userID, sessionID int64, limit int) 
 		return nil, 0, err
 	}
 	rows, err := s.repository.MessagesAfter(ctx, sessionID, ack.Sequence, limit)
+	if err == nil {
+		err = s.repository.Project(ctx, sessionID, rows)
+	}
 	if s.metrics != nil {
 		result := "success"
 		if err != nil {
@@ -146,6 +149,9 @@ func (s *Service) rowsByIDs(ctx context.Context, sessionID int64, ids []int64) (
 			return nil, errors.New("history page changed during retrieval")
 		}
 		rows = append(rows, row)
+	}
+	if err := s.repository.Project(ctx, sessionID, rows); err != nil {
+		return nil, err
 	}
 	return rows, nil
 }

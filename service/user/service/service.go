@@ -68,6 +68,7 @@ func New(options Options) (*Service, error) {
 }
 
 type LoginResult struct {
+	ChatVersion  int32  `json:"chatVersion,omitempty"`
 	UserID       int64  `json:"userId"`
 	Account      string `json:"account"`
 	Nickname     string `json:"nickname"`
@@ -316,7 +317,7 @@ func accountOf(user *model.User) string {
 	return user.Phone.String
 }
 func loginResult(user *model.User, pair auth.TokenPair, uri string) LoginResult {
-	return LoginResult{UserID: user.UserID, Account: maskAccount(accountOf(user)), Nickname: user.Nickname, Avatar: user.Avatar.String, Gender: user.Gender, Description: user.Description.String, Token: pair.AccessToken, RefreshToken: pair.RefreshToken, WSServerURI: uri}
+	return LoginResult{ChatVersion: 1, UserID: user.UserID, Account: maskAccount(accountOf(user)), Nickname: user.Nickname, Avatar: user.Avatar.String, Gender: user.Gender, Description: user.Description.String, Token: pair.AccessToken, RefreshToken: pair.RefreshToken, WSServerURI: uri}
 }
 func userInfo(user *model.User) UserInfo {
 	return UserInfo{UserID: user.UserID, Nickname: user.Nickname, Avatar: user.Avatar.String, Description: user.Description.String, Account: maskAccount(accountOf(user)), Gender: user.Gender}

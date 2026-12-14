@@ -36,3 +36,23 @@ the following boundaries remain open and are not hidden behind success claims.
 
 AI, Eino, LLM, MCP, RAG, PgVector, moments, and unrelated product features are
 out of scope rather than incomplete advertised features.
+
+## Web conversation features
+
+- Current chat clients and services should be upgraded together. Text remains
+  compatible. Older clients may show the raw body of a new rich message.
+- Editing, recall and announcements converge through foreground HTTP polling.
+  Disconnected clients, old caches, an in-flight event and downloaded copies
+  can retain previous content. Recall prevents later authorized downloads after
+  the change commits. Object deletion, abandoned-upload collection, antivirus
+  scanning and end-to-end encryption are outside this release.
+- Each attachment is bounded to 10 MiB. Upload retries resend the entire file.
+  Pending bytes use browser storage and may run out of quota. Per-process
+  limits do not replace tenant quotas. The timing samples from local tests
+  do not establish service capacity.
+- Comments are one level deep. Mention badges follow the existing read
+  position. A mention added to an already read message does not move it back
+  into the unread window. A group tracks the viewer's own read position.
+- A custom wallpaper is local to a browser origin. Shared browsers may reuse
+  the same wallpaper after account changes. Demo reactions, typing indicators
+  and the simulated peer are local examples. [Details](CHAT_TOOLS.md).

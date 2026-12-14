@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jiawei-wang-dev/relayim-go/common/auth"
+	"github.com/jiawei-wang-dev/relayim-go/common/chatmsg"
 	appcommon "github.com/jiawei-wang-dev/relayim-go/common/common"
 	"github.com/jiawei-wang-dev/relayim-go/common/discovery"
 )
@@ -126,7 +128,19 @@ func (g *Gateway) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 			return
 		}
 	}
-	ctx, cancel := context.WithTimeout(request.Context(), g.timeout)
+	if strings.HasPrefix(request.URL.Path, "/api/user/chat/") {
+		// Only the signed internal identity is needed downstream.
+		request.Header.Del("Authorization")
+		request.Header.Del("Cookie")
+		correlation := rand.Text()
+		request.Header.Set(chatmsg.RequestHeader, correlation)
+		writer.Header().Set(chatmsg.RequestHeader, correlation)
+	}
+	timeout := g.timeout
+	if request.URL.Path == "/api/user/chat/upload" && request.Method == http.MethodPost {
+		timeout = chatmsg.UploadTimeout
+	}
+	ctx, cancel := context.WithTimeout(request.Context(), timeout)
 	defer cancel()
 	request = request.WithContext(ctx)
 	node, err := route.Resolver.Next()

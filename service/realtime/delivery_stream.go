@@ -229,12 +229,29 @@ func (c *DeliveryConsumer) ack(ctx context.Context, id string) error {
 	return nil
 }
 
+// Only the current pending owner may dead-letter an entry. Check ownership
+// in the same script so a reclaim or replay cannot race the DLQ append.
+// Write first: if XADD fails, the original delivery must remain pending.
+var deadLetterDelivery = redis.NewScript(`
+local pending = redis.call('XPENDING', KEYS[1], ARGV[1], ARGV[2], ARGV[2], 1)
+if #pending == 0 or pending[1][2] ~= ARGV[3] then
+    return 0
+end
+redis.call('XADD', KEYS[2], 'MAXLEN', '~', 10000, '*',
+    'streamEntryId', ARGV[2], 'messageId', ARGV[4], 'reason', ARGV[5],
+    'payloadDigest', ARGV[6], 'failedAt', ARGV[7])
+redis.call('XACK', KEYS[1], ARGV[1], ARGV[2])
+return redis.call('XDEL', KEYS[1], ARGV[2])`)
+
 func (c *DeliveryConsumer) deadLetterAndAck(ctx context.Context, message redis.XMessage, messageID int64, reason string) error {
 	digest := sha256.Sum256([]byte(fmt.Sprint(message.Values["event"])))
-	if _, err := c.client.XAdd(ctx, &redis.XAddArgs{Stream: c.dlq, MaxLen: 10000, Approx: true, Values: map[string]any{"streamEntryId": message.ID, "messageId": messageID, "reason": reason, "payloadDigest": hex.EncodeToString(digest[:]), "failedAt": time.Now().UTC().Format(time.RFC3339Nano)}}).Result(); err != nil {
-		return fmt.Errorf("record failed Realtime delivery: %w", err)
+	err := deadLetterDelivery.Run(ctx, c.client, []string{c.stream, c.dlq},
+		DeliveryConsumerGroup, message.ID, c.config.ConsumerName, messageID, reason,
+		hex.EncodeToString(digest[:]), time.Now().UTC().Format(time.RFC3339Nano)).Err()
+	if err != nil {
+		return fmt.Errorf("dead-letter and remove Realtime delivery: %w", err)
 	}
-	return c.ack(ctx, message.ID)
+	return nil
 }
 
 type streamDelivery struct {

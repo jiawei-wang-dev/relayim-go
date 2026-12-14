@@ -1,74 +1,46 @@
-# RelayIM-Go Architecture Baseline
+# RelayIM-Go architecture
 
-## Scope and principles
+The web client uses HTTP for account, history and file operations, and WebSocket for messaging. The development server proxies both to the configured upstreams. The Go Gateway only handles HTTP. Each Realtime node authenticates its own WebSocket connections and delegates database-backed checks to User RPC.
 
-RelayIM-Go rebuilds the established IM backend with the same service boundaries and public semantics while correcting identity, concurrency, durability, and operability defects. This milestone does not include AI, moments, new contact products, a new front end, RAG, MCP, PgVector, or Kubernetes.
-
-Design priorities:
-
-1. MySQL is the durable business source of truth.
-2. Kafka delivery is treated as at-least-once; business writes are idempotent.
-3. Redis holds leased routing state, hot data, and explicit work queues—not unrecoverable truth.
-4. Authenticated server context is authoritative for user identity.
-5. Every background component has a bounded lifecycle, retries, and an observable failure path.
-6. Public compatibility is preferred unless it conflicts with security or correctness.
-
-## Target system context
+## System context
 
 ```mermaid
 flowchart LR
-    C["Client"] --> G["RelayIM Gateway"]
-    C --> RT1["Realtime node A"]
-    C --> RT2["Realtime node B"]
-
+    C["Web client"] -->|HTTP| G["Gateway"]
+    C <-->|WebSocket| RT["Realtime A / B"]
     G --> UA["User API"]
-    G --> OA["Offline API"]
-    G --> RP["RedPacket API"]
-
-    RT1 --> UR["User RPC"]
-    RT2 --> UR
-    UA --> URDB[("MySQL")]
-    UR --> URDB
-    OA --> URDB
-    RP --> URDB
-
-    UA --> K[("Kafka")]
-    RT1 --> K
-    RT2 --> K
-    RP --> K
-    K --> MS["MessageStoreConsumer"]
-    K --> MR["MessageRouteConsumer"]
-    K --> NS["NotificationStoreConsumer"]
-    MS --> URDB
-    NS --> URDB
-
-    MR --> R[("Redis")]
-    R --> RT1
-    R --> RT2
-    URDB --> CANAL["CanalRunner"]
-    CANAL --> R
-
-    UA --> MINIO[("MinIO")]
+    G --> OA["Offline"]
+    RT --> UR["User RPC"]
+    RT -->|publish| K[("Kafka")]
+    K -->|Store| OA
+    K -->|Route| MW["Message Worker"]
+    MW -->|group membership| UR
+    MW -->|lease lookup and XADD| R[("Redis")]
+    R -->|node Stream| RT
+    RT -->|renew lease| R
+    G -->|session| R
+    UA -->|account and chat state| DB[("MySQL")]
+    UA --> M[("MinIO")]
+    UR --> DB
+    OA -->|store and read| DB
+    OA -->|notification outbox| K
+    DB --> CA["Canal"]
+    CA -->|hot projection via Offline| R
     G -. discovery .-> E[("etcd")]
-    UA -. register .-> E
-    OA -. register .-> E
-    RP -. register .-> E
-    RT1 -. lease .-> E
-    RT2 -. lease .-> E
 ```
 
-This diagram shows the complete service dependencies. The README uses a simplified business architecture so readers can understand the core path quickly.
+The diagram highlights application data flow. The [deployment file](../deploy/compose/docker-compose.yml) specifies the full local dependency graph. A single process runs each infrastructure service. Only the Realtime service has two nodes.
 
 ## Service responsibilities
 
-| Service | Responsibility | Must not do |
-|---|---|---|
-| Gateway | CORS, token/session validation, trusted identity injection, discovery, load balancing, reverse proxy, unified upstream errors | Own business data or trust client identity headers |
-| User API | Account/profile/token flows; friends, groups, sessions; balance reads; MinIO presign | Host WS connections or perform cross-service message routing |
-| User RPC | Batched user/member lookup and message permission validation | Expose unauthenticated public HTTP behavior |
-| Realtime | Authenticated WS lifecycle, message parsing, server IDs/timestamps, User RPC validation, canonical publish, per-node delivery | Persist messages directly or write concurrently to a socket |
-| Offline | Message/notification persistence, Canal hot-cache update, history/offline/ACK APIs | Treat unread counts as cursors or delete unacknowledged summaries |
-| RedPacket | Send/receive/query/expiration orchestration, money transactions, Outbox/Stream relays | Rely on best-effort Redis/Kafka actions after money commits |
+| Service | Responsibility | Boundary |
+| --- | --- | --- |
+| Gateway | CORS, method and path checks, sessions, trusted identity, discovery and HTTP proxying | Accept identity only after authentication |
+| User API | Accounts, relationships, sessions, avatar presigning, chat files, bookmarks, revisions and announcements | Validate membership and author or group role before changes |
+| User RPC | Profiles and member lookup, send permissions, immutable sending identity | Authenticate internal callers and signed end users where required |
+| Realtime | WebSocket lifecycle, validation, Kafka publish, target-node stream processing and connection queues | Keep SQL outside this process |
+| Message Worker | Consume Route events, resolve recipients and append to their node streams | Leave durable message insertion to the Store group |
+| Offline | Consume Store events, persist notifications and receipts, serve history and sync, run Canal projection and notification outbox | Keep sync progress independent of reading |
 
 ## Layering
 
@@ -87,7 +59,7 @@ API/Proto definition
 - Cross-model transactions obtain one `sqlx.Session` through `txctx`.
 - Stable events live under `common/event`; Redis keys live behind centralized builders.
 
-## Phase-4 social boundary
+## Social boundary
 
 Contact and Group HTTP traffic is owned by User API; User RPC is a separate
 go-zero zrpc process over the same MySQL truth. Friend acceptance is one local
@@ -99,7 +71,7 @@ per-row queries. See `SOCIAL_MODEL.md` and `USER_RPC.md`.
 
 ## Authentication and identity
 
-1. Login verifies bcrypt/Argon2 password or a replaceable verification-code adapter.
+1. Login verifies a password or uses the configured verification-code adapter.
 2. The server issues a signed Access Token and high-entropy Refresh Token.
 3. Redis maintains access-token, refresh-token, and both user indexes atomically.
 4. Gateway verifies signature/claims and the Redis session, removes any incoming trusted-header spoof, then injects the authenticated user ID.
@@ -120,33 +92,38 @@ Each connection owns:
 
 Online routing uses `ws:user:<userId>` with `nodeId`, `connectionId`, and expiry. Heartbeats renew the lease.
 
-Phase 5 implemented the authenticated connection/lease lifecycle. Phase 6 now
-implements the diagram's canonical Kafka publish, independent Store/Route
-groups, and per-node Stream delivery; no local-only shared Kafka group remains.
+The [message path](MESSAGING.md) has two independent Kafka consumers. The diagram below follows an online direct message. The Store path can finish before or after online delivery.
 
 ```mermaid
 sequenceDiagram
-    participant Client
-    participant RT as Realtime
-    participant UserRPC
-    participant Kafka
-    participant Router as MessageRouteConsumer
-    participant Redis
-    participant Target as Target Realtime
-
-    Client->>RT: WS message + clientMessageId
-    RT->>UserRPC: validate authenticated sender/session
-    UserRPC-->>RT: allowed
-    RT->>Kafka: canonical event, key=sessionId
-    Kafka-->>Router: route consumer group
-    Router->>Redis: resolve users and XADD realtime:deliver:nodeId
-    Redis-->>Target: consumer-group delivery
-    Target->>Target: enqueue bounded writePump
-    Target->>Redis: XACK after enqueue
-    Target-->>Client: server messageId/createdTime
+    participant A as Sender
+    participant RT as Realtime A
+    participant U as User RPC
+    participant K as Kafka
+    participant S as Offline
+    participant W as Message Worker
+    participant R as Redis
+    participant B as Realtime B
+    participant C as Recipient
+    A->>RT: Send message with clientMessageId
+    RT->>U: Validate and reserve the canonical event
+    U-->>RT: Canonical identity and content
+    RT->>K: Publish keyed by sessionId
+    K-->>RT: Broker acknowledgement
+    RT-->>A: SendAck
+    par Store
+        K->>S: Consume and persist in MySQL
+    and Route
+        K->>W: Consume and resolve online recipients
+        W->>R: Append to target node stream
+        R->>B: Read stream entry
+        B->>B: Check connection and enqueue
+        B->>R: XACK after successful enqueue
+        B-->>C: Asynchronous socket write
+    end
 ```
 
-The persistence consumer is a different Kafka group, so it receives the same canonical event independently. Pending Stream entries are reclaimed after node failure; all deliveries remain message-ID idempotent.
+An expired lease can skip online delivery. A stale or replaced connection can end the queue task without a socket write. A client reconnects through the [sync API](OFFLINE.md). Repeated delivery is possible. Unique keys and client-side deduplication preserve idempotent effects.
 
 ## Message persistence, hot cache, and offline ACK
 
@@ -155,38 +132,25 @@ The persistence consumer is a different Kafka group, so it receives the same can
 - Canal observes committed message inserts and refreshes the seven-day Redis hot set.
 - Redis accelerates recent history; MySQL supplies complete history.
 - History pagination uses `(created_time,message_id)`.
-- `last_ack_message_id` is monotonic per user/session. Pull does not advance it; explicit ACK does.
+- `last_ack_offline_sequence` advances on explicit Offline ACK. Pull leaves it unchanged. A later sequence can have a smaller `last_ack_message_id`.
 - Unread counts remain presentation metadata only.
 - Offline summaries are rebuilt from MySQL and never deleted by reads; only the
   explicit monotonic ACK advances durable state, so a lost response is safe.
 
-Phase 7 gives Offline final ownership of the Message Store group and starts its
+Offline owns the Message Store group. It runs its
 notification Store group, notification Outbox publisher, Canal runner, and
 HTTP server under one lifecycle. Gateway discovers it at
 `/relayim/services/offline-api`. Redis ZSET/HASH keys are a seven-day projection
 only; MySQL serves cache-failure and cold-history fallback. See `OFFLINE.md` and
 `CANAL.md`.
 
-## RedPacket durability
+## Attachment and message changes
 
-### Send
+The sender uploads bytes through User API, which reserves the file identity in MySQL and writes to private MinIO storage. The Store transaction binds the file to a message. The download endpoint checks membership, the binding, recall status and checksum. If routing arrives first, the client retries the initial fetch within a bounded interval.
 
-One MySQL transaction debits balance, creates the packet, appends the balance ledger, and writes an Outbox event. An idempotent publisher initializes Redis and emits the canonical chat event; it marks Outbox completion only after all required actions succeed.
+The original message and send intent remain immutable. Latest revisions, bookmarks, mentions and announcements are stored separately. Offline applies the latest projection after combining cache and database results. See [chat tools](CHAT_TOOLS.md).
 
-### Receive
-
-One Lua script verifies duplicate state, removes one amount, records the claimant, and appends a claim event to `redpacket:receive:stream`. A relay publishes to Kafka and ACKs the Stream only after success. The Kafka consumer settles claim record, recipient balance, ledger, and conditional packet state in one MySQL transaction.
-
-### Expiration
-
-Due IDs move atomically from the expiry ZSet to a processing ZSet. Settlement conditionally expires the packet and refunds remaining value in one transaction. Completion removes processing state; a reaper returns timed-out work for retry. Completion and expiration state transitions cannot overwrite each other.
-
-The scheduler lock uses a unique owner token with compare-and-renew/delete;
-business uniqueness and conditional MySQL transitions remain authoritative if
-the lock expires. The current deployment supports a single Redis primary, not
-Redis Cluster: claim Lua touches packet-local keys and the shared receive
-Stream, which cannot share one cluster hash slot without redesigning Stream
-partitioning.
+Previously applied migrations and historical ledger records remain intact. For deployments that predate retirement of the payment module, see [retirement notes](RELEASE_FREEZE.md#保留边界).
 
 ## Data ownership
 
@@ -195,9 +159,9 @@ partitioning.
 | Users/friends/sessions/groups/balances | MySQL | Redis validation cache; User RPC |
 | Messages/notifications/ACK cursor | MySQL | Kafka; Redis seven-day hot data/pending summaries |
 | Online connection | Realtime connection process | Leased Redis routing record |
-| Red packet money/status/claims | MySQL | Redis pool/records/work Streams; Kafka |
+| Chat revisions and saved messages | MySQL | Foreground client refresh and local version merge |
 | Service membership | etcd lease | Gateway resolver snapshot |
-| Uploaded objects | MinIO | Presigned URL metadata |
+| Uploaded objects | MinIO | Avatar presigning or authenticated chat file access |
 
 ## Failure semantics
 
@@ -209,12 +173,12 @@ partitioning.
 - Readiness fails when required dependencies or background components are unavailable.
 - Shutdown order: stop accepting requests/connections, stop consumers/runners, flush/close producers, then close dependencies.
 
-## Phase-9 local deployment topology
+## Local deployment topology
 
 The checked-in Compose stack starts MySQL, Redis, Kafka, etcd, MinIO, and Canal;
 then runs least-privilege MySQL initialization, versioned migrations, exact
 Kafka topic creation, and private MinIO bucket initialization before starting
-User RPC, User API, Offline, RedPacket, Message Worker, two Realtime nodes, and
+User RPC, User API, Offline, Message Worker, two Realtime nodes, and
 Gateway. Runtime images share one multi-stage Dockerfile, contain only the
 selected static binary plus CA/time-zone/health tooling, and run as the
 unprivileged `relayim` user.
@@ -225,10 +189,10 @@ containers while retaining host-driven integration tests. Canal authenticates
 as `relayim_canal` with only SELECT and replication privileges; applications
 continue to use the schema-scoped `relayim` account.
 
-Prometheus scrapes all eight application processes plus Kafka and Redis
+Prometheus scrapes all seven application targets plus Kafka and Redis
 exporters. Application metrics cover requests, connection lifecycle, message
 processing, actual Redis Stream pending summaries, durable MySQL Outbox/DLQ
-counts, Offline, RedPacket, and Canal. Grafana provisions a Prometheus
+counts, Offline and Canal. Grafana provisions a Prometheus
 datasource and the `System Overview` and `Messaging and Reliability`
 dashboards from version-controlled files. Kafka consumer lag comes only from
 broker/group offsets observed by `kafka_exporter`; no application placeholder
@@ -240,21 +204,4 @@ node, Kafka replication factor is one, TLS termination is external, and
 resource sizing, alerting, SLOs, and long-term metric retention remain an
 operations concern.
 
-## Planned repository shape
-
-```text
-common/
-  common/ event/ etcd/ kafka/ middleware/ model/constants/ txctx/ utils/
-service/
-  gateway/
-  user/api/ user/rpc/ user/model/
-  realtime/
-  offline/api/ offline/model/
-  redpacket/api/ redpacket/model/
-deploy/
-  compose/ canal/ mysql/ kafka/
-migrations/
-docs/
-scripts/
-tests/
-```
+[Repository layout](../README_EN.md#repository-layout) · [Operational metrics](OBSERVABILITY.md) · [Local validation](RELEASE_FREEZE.md)

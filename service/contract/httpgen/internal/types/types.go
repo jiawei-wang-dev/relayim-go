@@ -25,6 +25,46 @@ type BooleanResponse struct {
 	Success bool `json:"success"`
 }
 
+type ChatAnnouncementRequest struct {
+	SessionId string `json:"sessionId"`
+	Revision  uint32 `json:"revision"`
+	Text      string `json:"text"`
+}
+
+type ChatFavoriteRequest struct {
+	SessionId string `json:"sessionId"`
+	MessageId string `json:"messageId"`
+	Saved     bool   `json:"saved"`
+}
+
+type ChatFile struct {
+	Id     string `json:"id"`
+	Name   string `json:"name"`
+	Size   int64  `json:"size"`
+	Mime   string `json:"mime"`
+	Sha256 string `json:"sha256"`
+}
+
+type ChatQuery struct {
+	Ids       string `form:"ids,optional"`
+	SessionId string `form:"sessionId,optional"`
+	MessageId string `form:"messageId,optional"`
+	After     string `form:"after,optional"`
+	Board     string `form:"board,optional"`
+	Before    string `form:"before,optional"`
+	Kind      string `form:"kind,optional"`
+	FileId    string `form:"fileId,optional"`
+}
+
+type ChatReviseRequest struct {
+	SessionId string   `json:"sessionId"`
+	MessageId string   `json:"messageId"`
+	Action    string   `json:"action"`
+	Revision  uint32   `json:"revision"`
+	Text      string   `json:"text,optional"`
+	Mentions  []string `json:"mentions,optional"`
+}
+
 type CountResponse struct {
 	Count int64 `json:"count"`
 }
@@ -143,6 +183,7 @@ type LoginPasswordRequest struct {
 }
 
 type LoginResponse struct {
+	ChatVersion  int32  `json:"chatVersion,omitempty"`
 	UserId       int64  `json:"userId"`
 	Account      string `json:"account"`
 	Nickname     string `json:"nickname"`

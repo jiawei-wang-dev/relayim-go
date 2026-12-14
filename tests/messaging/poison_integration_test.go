@@ -19,7 +19,8 @@ func TestPhase6PoisonDataDoesNotBlockFollowingStoreMessage(t *testing.T) {
 		t.Skip("phase-6 integration environment is not set")
 	}
 	now := time.Now().UTC()
-	payload := event.MessagePayload{MessageID: 99000101, ClientMessageID: "poison-boundary", SessionID: requiredInt64(t, "RELAYIM_TEST_SINGLE_SESSION"), SenderID: requiredInt64(t, "RELAYIM_TEST_USER_A"), ReceiverID: requiredInt64(t, "RELAYIM_TEST_USER_B"), MessageType: 200, Content: "invalid legacy event", CreatedTime: now}
+	// A fixed ID would let a prior run satisfy the following Store assertion.
+	payload := event.MessagePayload{MessageID: now.UnixNano(), ClientMessageID: "poison-boundary", SessionID: requiredInt64(t, "RELAYIM_TEST_SINGLE_SESSION"), SenderID: requiredInt64(t, "RELAYIM_TEST_USER_A"), ReceiverID: requiredInt64(t, "RELAYIM_TEST_USER_B"), MessageType: 200, Content: "invalid legacy event", CreatedTime: now}
 	poison := event.NewMessage("poison-boundary", "", "", now, payload)
 	bad, err := json.Marshal(poison)
 	if err != nil {
@@ -49,7 +50,7 @@ func TestPhase6PoisonDataDoesNotBlockFollowingStoreMessage(t *testing.T) {
 	digest := sha256.Sum256(bad)
 	for ctx.Err() == nil {
 		var stored, quarantined int
-		err = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM message WHERE message_id=?`, payload.MessageID).Scan(&stored)
+		err = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM message WHERE message_id=? AND session_id=? AND sender_id=?`, payload.MessageID, payload.SessionID, payload.SenderID).Scan(&stored)
 		if err != nil {
 			t.Fatal(err)
 		}

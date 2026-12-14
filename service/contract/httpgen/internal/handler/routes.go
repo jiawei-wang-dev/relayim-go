@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	chat "github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/handler/chat"
 	contact "github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/handler/contact"
 	group "github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/handler/group"
 	notification "github.com/jiawei-wang-dev/relayim-go/service/contract/httpgen/internal/handler/notification"
@@ -18,6 +19,53 @@ import (
 )
 
 func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
+	server.AddRoutes(
+		[]rest.Route{
+			{
+				Method:  http.MethodPost,
+				Path:    "/announcement",
+				Handler: chat.ChatAnnouncementHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPost,
+				Path:    "/favorite",
+				Handler: chat.ChatFavoriteHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/file",
+				Handler: chat.ChatFileHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/library",
+				Handler: chat.ChatLibraryHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPost,
+				Path:    "/revise",
+				Handler: chat.ChatReviseHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/state",
+				Handler: chat.ChatStateHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/thread",
+				Handler: chat.ChatThreadHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPost,
+				Path:    "/upload",
+				Handler: chat.ChatUploadHandler(serverCtx),
+			},
+		},
+		rest.WithPrefix("/api/user/chat"),
+		rest.WithTimeout(10000*time.Millisecond),
+	)
+
 	server.AddRoutes(
 		[]rest.Route{
 			{

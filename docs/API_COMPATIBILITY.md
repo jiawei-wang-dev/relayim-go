@@ -1,75 +1,45 @@
-# RelayIM HTTP API compatibility
+# RelayIM-Go HTTP and RPC contracts
 
-The final contract keeps all 42 non-AI reference routes and adds one reliability
-route, `POST /api/offline/messages/ack`. All 43 routes are implemented by their
-owning User, Offline, or RedPacket service and are exposed only through the
-authenticated Gateway. Generated contract boundaries remain deterministic;
-runtime handlers return explicit errors and never fabricated success.
+[Gateway routes](../api/relayim.api) · [User RPC](../service/user/rpc/user.proto) · [Contract tests](../tests/contracts/contracts_test.go) · [Chat tools](CHAT_TOOLS.md)
 
-| Area | Reference routes | RelayIM result |
-|---|---:|---|
-| `/api/user` | 13 | Same methods and paths |
-| `/api/contact` | 10 | Same methods and paths |
-| `/api/group` | 7 | Same methods and paths |
-| `/api/offline` | 3 | Same 3 plus `/messages/ack` |
-| `/api/offline/notification` | 5 | Same methods and paths |
-| `/api/chat/redPacket` | 4 | Same methods and paths |
-| AI `/from/:name`, `/test` | 2 | Excluded; not generated or routed |
+## Current HTTP routes
 
-The full method/path list remains in `docs/REFERENCE_INVENTORY.md` and is
-asserted by `tests/contracts`.
+The Gateway exposes **49 application routes**, split across the User API (38) and Offline (11). Each row below covers distinct paths. These counts exclude probes, metrics and the separate WebSocket endpoint `/ws/chat`.
 
-## Additive fields
+| Path group | Routes | Owner and behavior |
+| --- | ---: | --- |
+| `/api/user` excluding chat | 13 | User API handles registration, login, access renewal, profile, avatar and historical balance reads |
+| `/api/user/chat` | 8 | User API handles attachments, revisions, bookmarks, announcements, state, lists and threads |
+| `/api/contact` | 10 | User API handles search, friends, requests and blocking |
+| `/api/group` | 7 | User API handles creation, invitations, removals, exits and membership queries |
+| `/api/offline` excluding notification | 6 | Offline handles summaries, session pages, reading windows, Pull, ACK and history |
+| `/api/offline/notification` | 5 | Offline handles unread lists and counts, single, batch and all-read actions |
 
-| Contract | Field | Requirement/default | Compatibility and implementation phase |
-|---|---|---|---|
-| Message/red-packet submission | `clientMessageId` | Optional for legacy clients; non-empty when supplied | New message clients use it as a stable retry identity; legacy WS connections derive a connection-scoped ID |
-| Historical request | `beforeCreatedTime` + `beforeMessageId` | Optional pair | Preferred stable cursor; old `time` remains deprecated; phase 7 implements reads |
-| Offline request | `lastAckMessageId` | Optional, defaults to stored cursor | Phase 7 implements synchronization |
-| Offline request | `unreadOfflineCount` | Optional and deprecated | UI compatibility only; never an authoritative cursor |
-| Offline response | `messageId`, optional `clientMessageId` | Server identity authoritative | Supports client deduplication in phases 6–7 |
-| Offline ACK | `sessionId`, `lastAckMessageId` | Both required | Additive endpoint; phase 7 implements ownership and update |
+The [runtime tests](../tests/contracts/generated_runtime_test.go) compare generated route scopes with the API definition and send real HTTP requests to the generated handlers and a test adapter. The [integration suite](../tests/messaging/chat_e2e_test.go) exercises the live chat APIs separately.
 
-Phase 7 implements all Offline and Notification routes. Pull derives its cursor
-from stored membership even when deprecated client count/cursor hints are
-present, does not advance ACK, and returns the current `lastAckMessageId`.
-History requires the complete composite cursor. Notification path IDs are
-checked against signed identity; forged path/body user IDs are forbidden.
+The Gateway accepts five public authentication routes. Protected calls use the signed identity from the authenticated Gateway. A client-supplied `userId`, `senderId`, `creatorId`, `inviterId` or `operatorId` cannot confer authority. RedPacket routes are retired and earlier financial records remain readable under the existing permissions.
 
-Legacy `userId`, `senderId`, `creatorId`, `inviterId`, and `operatorId` fields
-remain compatibility hints. From phase 3 onward, Gateway-authenticated identity
-is authoritative and conflicting client identity is overwritten or rejected.
+## Wire compatibility
 
-Phase 3 implements all 13 `/api/user` routes. Refresh returns the additive
-`TokenResponse` pair; avatar presign accepts additive `fileSize`; password
-update accepts `oldPassword`/`newPassword`; balance detail accepts the stable
-composite cursor. No existing method or path was removed.
+- Login responses expose `chatVersion: 1` for clients that support [attachments, comments and message changes](CHAT_TOOLS.md). Earlier backends can omit the field.
+- The authenticated WebSocket owns the sender identity. Use a stable `clientMessageId` across retries. Legacy connections can receive a connection-local identifier, which cannot deduplicate a reconnect. See [message publication](MESSAGING.md#publish-and-idempotency).
+- Send long IDs as decimal strings in the web client. Use `idFormat=string` with the supported history and sync APIs to avoid JavaScript number rounding.
+- Historical pagination uses `beforeCreatedTime` and `beforeMessageId` together. The old `time` field is deprecated. The authenticated membership determines Pull progress, regardless of legacy `unreadOfflineCount` or cursor hints.
+- Persist a page before acknowledging it with `sessionId` and `lastAckMessageId` at `POST /api/offline/messages/ack`. The server resolves the ID to its stored sequence. Reading has an independent cursor. See [Offline](OFFLINE.md).
+- Refresh returns a token pair. Avatar upload requests accept `fileSize`. Avatar presigning and the chat attachment endpoints use different object paths and access checks.
 
-## RPC compatibility
+## User RPC
 
-The Proto wire package remains `user`, existing field numbers are retained, and
-`UserRpc` exposes exactly `GetGroupMemberIds`, `GetUserInfo`,
-`BatchGetUserInfos`, `GetUserSessionRole`, `ValidateSingleMessage`, and
-`ValidateGroupMessage`. The runtime zrpc server implements all six methods;
-the regeneration-only scaffold remains separate and cannot overwrite it.
+The `user.UserRpc` wire service exposes seven methods. The [protobuf contract](../service/user/rpc/user.proto) retains method names and field numbers, and the [runtime implementation](../service/user/rpc/server.go) stays separate from generated scaffolding.
 
-## Phase-4 implementation
+| Purpose | Methods |
+| --- | --- |
+| Profiles and membership | `GetGroupMemberIds`, `GetUserInfo`, `BatchGetUserInfos`, `GetUserSessionRole` |
+| Message authorization | `ValidateSingleMessage`, `ValidateGroupMessage` |
+| Retry identity | `ReserveMessageIdentity` |
 
-All ten Contact and seven Group routes are now served by the User API and routed
-through Gateway authentication. Their methods, paths, and legacy request fields
-remain unchanged. Trusted identity overrides legacy identity hints. The six RPC
-methods are implemented by the runtime `relayim-user-rpc` server; generated
-contract artifacts remain regeneration-safe and are not the runtime server.
+A mismatched direct session is rejected even when the users are friends. Identity reservation verifies the signed sender and checks any referenced message, attachment or mentioned members. See [caller permissions](USER_RPC.md).
 
-`ValidateSingleMessage` adds reject code 91008 for a mismatched single-session
-ID. This is a security correction: a valid friendship cannot authorize sending
-into an unrelated session.
-
-## Final implementation status
-
-Realtime implements authenticated message submission outside the 43 HTTP
-routes. Phase 6 implements canonical message persistence/routing, phase 7 all
-Offline/notification routes and cursor behavior, and phase 8 all four
-RedPacket routes. Client identity fields remain shape-compatible but cannot
-authorize an action. Contract tests assert the exact route and RPC counts,
-field numbers, absence of AI routes, and the additive/deprecated cursor fields.
+```sh
+go test -count=1 -mod=readonly ./tests/contracts
+```

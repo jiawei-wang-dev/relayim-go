@@ -8,54 +8,83 @@
 
 <p align="center">
   <a href="./README.md">中文</a> ·
-  <a href="./README_EN.md">English</a> ·
-  <a href="./docs/ARCHITECTURE.md">Architecture</a> ·
-  <a href="#quick-start">Quick Start</a> ·
-  <a href="#observability">Observability</a>
+  <a href="./README_SHOWCASE.md">Illustrated guide (中文)</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#message-acknowledgements">Acknowledgements</a> ·
+  <a href="#testing-and-reliability-evidence">Tests</a>
 </p>
 
-RelayIM-Go is a distributed instant-messaging backend built with Go and go-zero, centered on multi-node WebSocket access, reliable delivery, offline recovery, idempotent consistency, and failure recovery.
+RelayIM-Go is a Go and go-zero messaging system with a responsive web client. People connected to different WebSocket nodes can exchange photos and files, reply in context and comment on a message. Groups support mentions and pinned announcements.
 
-Kafka and Redis Streams decouple durable storage from online delivery, MySQL preserves business facts, and Prometheus / Grafana expose runtime behavior.
+If the recipient goes offline, the storage consumer still saves the message. The client catches up from its last durable position on reconnect. The sender sees a read receipt only when the recipient has actually viewed the conversation through that position and the server has recorded the update.
 
-This release ships the messaging product only. RedPacket runtime services, APIs, and commands were removed; applied migrations and historical data are preserved. See [retirement notes](docs/RELEASE_FREEZE.md) before upgrading an old deployment.
+![The local group demo with a shared trip plan, photos and a discussion](docs/assets/showcase/desktop/inbox.png)
+
+*In-memory demo · [Try it locally](#quick-start) · [Desktop gallery](docs/desktop-gallery.md) · [Mobile gallery](docs/mobile-gallery.md)*
 
 ## Architecture preview
 
-<p align="center">
-  <img src="./docs/assets/relayim-architecture.svg" alt="RelayIM-Go simplified architecture" width="92%">
-</p>
+![One Kafka event reaches two consumers. Offline persists it in MySQL. Message Worker routes it to Realtime B through Redis Streams.](docs/assets/relayim-architecture.svg)
 
-After a message enters Kafka, independent Store and Route consumer groups handle persistence and online delivery; cross-node delivery uses the target node's Redis Stream.
-
-[Explore the complete architecture →](docs/ARCHITECTURE.md)
+[Service architecture](docs/ARCHITECTURE.md) · [Message protocol](docs/MESSAGING.md) · [Attachments and revisions](docs/CHAT_TOOLS.md)
 
 ## Core capabilities
 
-<table>
-<tr>
-<td width="50%" valign="top"><strong>Multi-node Realtime</strong><br>etcd discovery · Redis route lease<br>Dual Realtime nodes · connection ownership</td>
-<td width="50%" valign="top"><strong>Reliable Delivery</strong><br>Kafka Store / Route groups<br>Redis Stream · Pending · XAUTOCLAIM</td>
-</tr>
-<tr>
-<td width="50%" valign="top"><strong>Offline Recovery</strong><br>Independent ACK cursor · stable pagination<br>Redis hot cache · MySQL history</td>
-<td width="50%" valign="top"><strong>Async Consistency</strong><br>Transactional Outbox · Redis Lua<br>Idempotent settlement · durable replay</td>
-</tr>
-</table>
+| Feature | How it works |
+| --- | --- |
+| Cross-node delivery | Realtime owns the socket and renews its lease. Message Worker routes work to the correct node's Redis Stream. |
+| Offline recovery | The client pages by persistence order, deduplicates by message ID and confirms sync separately from reading. |
+| Retry safety | The server reserves a stable sending identity. Redis limits duplicate work and MySQL enforces durable unique keys. |
+| Chat tools | Quotes, one-level discussions, personal bookmarks, edits, recalls, mentions and group announcements. The authenticated API handles file transfers to private MinIO storage. |
 
 ## Quick start
 
-Install Go 1.24.10, Docker Compose v2, `curl`, `jq`, and `openssl` first.
+### Try the client
 
-```bash
-cp .env.example .env
-# Fill every CHANGE_ME value; use RELAYIM_ENVIRONMENT=test for a local registration demo
+From the repository root, run the following command with Node.js 22 or newer. No npm installation or backend is required.
+
+```sh
+RELAYIM_FRONTEND_PORT=3100 node frontend/server.mjs
+```
+
+Open the [local demo](http://localhost:3100/#demo). Click the comments under the photo or open the paired simulation with **双端演示**. Disconnect the main view with **模拟断线**, reply from the other side and reconnect with **重连并补收**. Refreshing resets the conversation. The example uses port 3100 because Grafana defaults to 3000.
+
+### Connect two accounts
+
+Use Go 1.24.10, Docker Compose v2, Make, `curl`, `jq` and `openssl`. Back up an existing installation and read the [migration notes](migrations/README.md) before upgrading. For a new local stack, create the environment file only if absent.
+
+```sh
+test -f .env || cp .env.example .env
+```
+
+Replace all `CHANGE_ME` values in `.env`. Set `RELAYIM_ENVIRONMENT=test` for local registration with the file-based verification sender. The default Compose delivery file is `.runtime/verification.delivery`. Outside test mode, configure a real provider. Keep local secrets and codes private.
+
+```sh
 make bootstrap
 make compose-up
 make health
 make observability-health
-make e2e
 ```
+
+Stop the standalone demo before starting the following two proxies in separate terminals. These commands assume the default Compose ports, avatar endpoint and allowed upstream Origin.
+
+```sh
+RELAYIM_FRONTEND_PORT=3100 \
+RELAYIM_FRONTEND_WS_ORIGIN=http://localhost:3000 \
+RELAYIM_FRONTEND_AVATAR_CONNECT=http://127.0.0.1:9000 \
+node frontend/server.mjs
+```
+
+```sh
+RELAYIM_FRONTEND_PORT=3101 \
+RELAYIM_FRONTEND_WS_ORIGIN=http://localhost:3000 \
+RELAYIM_FRONTEND_REALTIME=ws://127.0.0.1:8087/ws/chat \
+RELAYIM_FRONTEND_AVATAR_CONNECT=http://127.0.0.1:9000 \
+node frontend/server.mjs
+```
+
+Open [A](http://localhost:3100/) and [B](http://localhost:3101/) with different accounts. Become friends, close B, send a file from A, then sign back in as B to download and comment on it. See the [web setup](frontend/README.md) for overrides.
 
 | Service | Default address |
 |---|---|
@@ -73,6 +102,14 @@ Default addresses come from `.env.example` and the Compose port mappings. `make 
 See [Configuration](docs/CONFIGURATION.md) for environment variables and [Operations](docs/OPERATIONS.md) for startup and recovery procedures.
 
 </details>
+
+## Live client preview
+
+Two local test accounts connected to separate Realtime nodes exchanged this photo, comment, quote and file.
+
+![Direct conversation on the live local stack](docs/assets/relayim-ui-direct.png)
+
+[Group chat](docs/assets/relayim-ui-group.png) · [Files after reconnect](docs/assets/showcase/mobile/offline.png) · [Discussion](docs/assets/showcase/desktop/discussion.png)
 
 ## Architecture
 
@@ -130,11 +167,12 @@ flowchart LR
 | Component | Responsibility |
 |---|---|
 | Gateway | Validates sessions, injects trusted identity, and proxies HTTP traffic through etcd discovery. |
-| User API / RPC | Owns authentication, profiles, friends, groups, sessions, and message authorization. |
+| User API / RPC | Handles authentication, relationships, groups, message authorization, identity reservation, revisions and attachments. |
 | Realtime | Owns the WebSocket lifecycle, validates and publishes inbound messages to Kafka, and consumes the node-specific Redis Stream before enqueueing deliveries to active connections. |
 | Message Worker | Consumes the Route group, resolves online routes, and appends work to target-node Redis Streams. |
 | Offline | Consumes the Store group, persists messages and notifications, serves Pull/ACK/history, and maintains the Canal hot projection. |
-| MySQL | Stores durable business facts and remains the source of truth. |
+| MySQL | Stores messages, versions, membership, identities and cursors. |
+| MinIO | Holds private avatars and chat attachment bytes. |
 | Redis | Provides online routing, hot caches, and reliable Stream work queues. |
 | Kafka | Decouples message ingress, persistence, and online delivery. |
 | etcd | Provides service registration and discovery. |
@@ -146,7 +184,7 @@ See the [architecture documentation](docs/ARCHITECTURE.md) for complete service 
 - **Multi-node realtime:** etcd discovery, Redis route leases, and dual Realtime nodes manage WebSocket connections. Each connection has one reader, one writer, a bounded queue, heartbeat deadlines, and conditional cleanup by `connectionId`.
 - **Reliable message pipeline:** separate Kafka Store and Route consumer groups handle persistence and online delivery. Target nodes use Redis Stream Pending entries, ACK, and XAUTOCLAIM to recover unfinished work.
 - **Offline synchronization:** every user-session pair owns an independent ACK cursor. A composite cursor merges recent Redis data with complete MySQL history without relying on read-and-delete behavior.
-- **Observability and engineering evidence:** Prometheus scrapes 9 targets and Grafana provisions two RelayIM dashboards. Unit, contract, race, Compose, E2E, and recovery tests exercise the critical paths.
+- **Observability and engineering evidence:** Prometheus scrapes 9 targets and Grafana provisions two RelayIM dashboards. See [local validation](docs/RELEASE_FREEZE.md) for tested paths and exclusions.
 
 ## Core message path
 
@@ -164,7 +202,7 @@ sequenceDiagram
     participant Receiver as Receiver
 
     Sender->>RTA: Send message
-    RTA->>RPC: Authentication and business validation
+    RTA->>RPC: Validate sender and reserve identity
     RPC-->>RTA: Allowed
     RTA->>Kafka: Publish canonical event
     Kafka-->>RTA: Publish succeeds
@@ -185,36 +223,50 @@ sequenceDiagram
 ```
 
 1. Store and Route use independent consumer groups, allowing persistence and online delivery to proceed separately.
-2. Redis Streams provide Pending entries, ACK, and XAUTOCLAIM for cross-node pending recovery. An entry is ACKed after successful enqueue to the target connection, not as a client delivery acknowledgement.
+2. Redis Streams provide consumer groups and XAUTOCLAIM for recovery. The node normally acknowledges its stream entry after enqueueing it. The recipient sends a separate delivery receipt.
 3. The system uses at-least-once processing. `messageId`, `clientMessageId`, and database unique constraints produce idempotent business effects.
+
+## Message acknowledgements
+
+| Signal | What it establishes |
+| --- | --- |
+| SendAck | The service accepted the message. First publication requires broker acknowledgement. |
+| Stream XACK | The target node finished handling the queue item. In the normal online path it enqueued the message. A stale connection can also terminate the work. |
+| DeliverAck | A direct-chat recipient client acknowledged receipt. |
+| ReadAck | A member confirmed a validated reading position in a direct or group conversation. |
+| Offline ACK | The client saved the synchronized page locally. |
+
+A group tracks each member's own reading position. It does not broadcast per-member receipts. [Protocol details](docs/MESSAGING.md#message-ack-semantics)
 
 ## Three engineering challenges
 
 ### Reliable multi-node delivery
 
-**Problem:** A Kafka consumer group gives each record to one consumer, while the receiver's WebSocket may live on another Realtime node.
+The receiving socket can be on any node. The Route consumer resolves a Redis lease and appends to that node's stream. The node checks the connection identity before enqueueing. Another consumer can reclaim abandoned work. Before writing a dead letter, Redis verifies the current pending owner so that a late consumer cannot remove its successor's work.
 
-**Approach:** The Route group resolves the Redis lease and appends to a target-node Stream. That node uses a consumer group, Pending entries, ACK, and XAUTOCLAIM.
+[Routing](service/message/router.go) · [Delivery consumer](service/realtime/delivery_stream.go) · [Handoff tests](service/realtime/delivery_stream_test.go)
 
-**Outcome:** Routing no longer depends on local connection memory. Work is ACKed only after bounded-queue enqueue, and `messageId` absorbs delivery retries.
+### Sync order and reading order
 
-### Offline cursor and hot/cold merge
+History and read positions use `(created_time, message_id)`. Offline sync follows `offline_sequence`, which tracks persistence order even when a smaller ID arrives later. Pull leaves the cursor unchanged. On acknowledgement the server resolves `lastAckMessageId` into the matching sequence and advances `last_ack_offline_sequence` monotonically. The numeric message ID can decrease.
 
-**Problem:** Read-and-delete can lose messages after a lost response, and a time-only cursor is unstable for same-millisecond rows and overlapping cache data.
+[Sync contract](docs/OFFLINE.md) · [Storage implementation](service/offline/model.go)
 
-**Approach:** Each user-session row stores a monotonic `lastAckMessageId`; Pull never advances it. `(createdTime, messageId)` pagination merges Redis and MySQL by `messageId`.
+### Retry identity and private files
 
-**Outcome:** Pull and ACK are retryable, Redis remains an acceleration layer, and MySQL supplies complete history and cache-failure fallback.
+When a sender misses SendAck, it retries with the same `clientMessageId`. User RPC restores the canonical event for that sender and key. An upload becomes downloadable only when the Store transaction binds it to a published message. If online routing wins the race, the client briefly backs off before fetching it again. Recall blocks subsequent downloads. Previously downloaded copies remain on the recipient's device.
+
+[Identity reservation](service/message/identity.go) · [File handlers](service/user/chat/files.go) · [Two-browser test](scripts/browser-chat.mjs)
 
 ## Observability
 
-RelayIM-Go uses Prometheus and Grafana for basic runtime observability. The local Compose environment exposes **9/9 Prometheus targets** and provisions **2 Grafana dashboards**.
+Compose configures **9 Prometheus targets** and **2 Grafana dashboards**. Run `make observability-health` against a running stack to check current availability.
 
 Coverage includes:
 
 - HTTP / RPC traffic, errors, and latency
 - Active WebSocket connections
-- Message `received → publish → store → route → delivery`
+- Message acceptance, independent Store and Route consumers, then online delivery from the target node
 - Kafka consumer lag
 - Redis Stream pending / claim state
 - Offline Pull / ACK
@@ -227,17 +279,20 @@ Dashboards:
 
 See [Observability](docs/OBSERVABILITY.md) for metrics, PromQL, dashboards, and observability smoke validation.
 
-## Five-minute interview demonstration
+## Two-account walkthrough
 
-1. Copy `.env.example`, replace all `CHANGE_ME` values, start the full Compose stack, and run `make health`.
+1. Follow [Quick start](#quick-start) to bring up a test stack and two web clients.
 2. Run `make observability-health` and confirm that all 9 Prometheus targets are UP.
 3. Create two users through Gateway, send and accept a friend request, and retain both tokens and the direct-chat `sessionId`.
-4. Connect user A to Realtime A and user B to Realtime B. Send a message with a `clientMessageId`; verify the cross-node delivery and sender ACK.
+4. Connect user A to Realtime A and user B to Realtime B. Send a message with a `clientMessageId`. Verify the cross-node delivery and sender ACK.
 5. Disconnect user B and send another message. Reconnect B, call `/api/offline/messages`, persist the response, and call `/api/offline/messages/ack`.
 6. Open Grafana and inspect WebSocket, Store/Route, Kafka lag, Redis Pending, Offline Pull/ACK, and Outbox panels.
-8. Run `make e2e` when an automated demonstration is preferred; it uses an isolated Compose project and removes it on completion.
+7. Upload a file with B offline. Sign back in as B, verify the bytes, save the message and comment on it. Check that a recall blocks new downloads. Try a mention and a pinned announcement in a group.
+8. Run `make e2e` to automate the exercise. It uses an isolated Compose project and removes it on completion.
 
 ## Testing and reliability evidence
+
+[Local validation](docs/RELEASE_FREEZE.md) separates unit tests, native service integration and browser coverage. The complete Compose failure drill and remote CI were not run for that snapshot. Tests requiring external services can skip when those services are absent.
 
 <p align="center">
   <code>Unit</code> · <code>Contract</code> · <code>Race</code> · <code>E2E</code> · <code>Fault Recovery</code>
@@ -247,44 +302,54 @@ See [Observability](docs/OBSERVABILITY.md) for metrics, PromQL, dashboards, and 
 GOTOOLCHAIN=local go test ./...
 GOTOOLCHAIN=local go vet ./...
 GOTOOLCHAIN=local go test -race ./...
-make e2e
-make observability-smoke
+node --test frontend/*.test.js
 ```
 
 | Verification | Coverage |
 |---|---|
 | Unit Test | Transactions, idempotency, authorization, cursors, and state machines |
 | Race Test | WebSocket connection management and concurrent paths |
-| Contract Test | 43 HTTP routes and 6 RPC methods |
+| Contract Test | [49 HTTP routes and 7 User RPC methods](tests/contracts/contracts_test.go) |
 | E2E | Registration, friends, messaging, offline sync, notifications and failure recovery |
 | Observability Smoke | 9 targets, dashboards, PromQL, and real message metric changes |
 
 `make e2e` initializes an empty database, Kafka topics, and a MinIO bucket. It injects Kafka, Redis, MySQL, Canal, and service restarts, then checks idempotent effects, recovery paths, metrics, and log redaction.
 
+`make observability-smoke` creates test users and checks metrics against an active local test stack. The separate full E2E script expects Node.js 22+, Playwright and Chromium. Install these browser test dependencies outside the repository.
+
+```sh
+npm install --prefix /tmp/relayim-browser playwright@1.56.1 --no-audit --no-fund
+/tmp/relayim-browser/node_modules/.bin/playwright install chromium
+export RELAYIM_PLAYWRIGHT_MODULE=/tmp/relayim-browser/node_modules/playwright/index.mjs
+make e2e
+```
+
+If ports are in use, set `RELAYIM_E2E_PORT_OFFSET=10000` for `make e2e`.
+
 ### Failure boundaries
 
 | Failure point | Visible behavior | Recovery path |
 |---|---|---|
-| Kafka publication | The client receives an explicit failure and consumers do not commit early | Retry the same event; Outbox or Stream work remains durable |
+| Kafka publication | The client receives an explicit failure and consumers do not commit early | Retry the same event. Outbox or Stream work remains durable |
 | Redis route or Stream | Readiness degrades and online delivery does not report silent success | Restore leases, reclaim Pending work, or use Offline sync |
 | MySQL write | The consumer returns an error without committing the offset | Retry against unique keys after recovery |
 | Canal projection | Hot cache may lag while MySQL history remains readable | Roll back, reconnect with backoff, and resume projection |
 | Service shutdown | New work stops and bounded shutdown begins | Resume from Kafka, Streams, or Outbox after Compose restart |
 
-Unit tests and the full E2E workflow cover these behaviors. See [Operations](docs/OPERATIONS.md) for the operational procedures.
+These are the intended recovery paths. See the [failure drill](scripts/e2e_full.sh) and [recorded validation](docs/RELEASE_FREEZE.md) for scope. See [Operations](docs/OPERATIONS.md) for the operational procedures.
 
 ## Project scale
 
 | Item | Count |
 |---|---:|
-| HTTP routes | 43 |
-| User RPC methods | 6 |
-| Database tables | 19 |
+| Gateway HTTP routes | 49 (38 User, 11 Offline) |
+| User RPC methods | 7 |
+| Versioned migrations | 11 |
 | Realtime nodes | 2 |
 | Prometheus targets | 9 |
 | Grafana dashboards | 2 |
 
-Contract tests, schema tests, Compose configuration, and the observability smoke test pin these values. They are not capacity or performance claims.
+These values describe the [route scope](tests/contracts/generated_runtime_test.go), [migration set](tests/schema/schema_test.go), [Compose stack](deploy/compose/docker-compose.yml) and [scrape configuration](deploy/observability/prometheus/prometheus.yml).
 
 ## Technology stack
 
@@ -306,6 +371,7 @@ See [Dependency Decisions](docs/DEPENDENCY_DECISIONS.md) for version selection a
 
 | Directory | Purpose |
 |---|---|
+| `frontend/` | Web chat, IndexedDB, sync recovery and development proxy. |
 | `api/` | go-zero HTTP API contract. |
 | `cmd/` | Process entry points for Gateway, User, Realtime, workers, Offline, and migrations. |
 | `common/` | Shared authentication, events, transactions, IDs, logging, metrics, and infrastructure clients. |
@@ -320,6 +386,8 @@ See [Dependency Decisions](docs/DEPENDENCY_DECISIONS.md) for version selection a
 
 | Document | Scope |
 |---|---|
+| [Illustrated guide](README_SHOWCASE.md) | Live conversations, diagrams and walkthroughs in Chinese |
+| [Acceptance notes](docs/RELEASE_FREEZE.md) | Test results and exclusions |
 | [Architecture](docs/ARCHITECTURE.md) | Service boundaries, data ownership, and failure semantics |
 | [Authentication](docs/AUTHENTICATION.md) | Tokens, sessions, trusted identity, and login limits |
 | [API compatibility](docs/API_COMPATIBILITY.md) | HTTP routes and RPC contracts |
@@ -333,4 +401,4 @@ See [Dependency Decisions](docs/DEPENDENCY_DECISIONS.md) for version selection a
 
 ## Design boundaries
 
-RelayIM-Go targets local reproducibility, learning, and interview demonstration. Infrastructure dependencies are single instances, while Realtime runs as dual nodes. A lightweight web client is included, with startup instructions in [Frontend](frontend/README.md). See [Limitations](docs/LIMITATIONS.md) and [Known issues](docs/KNOWN_ISSUES.md) for supported scope and validation boundaries.
+RelayIM-Go targets local reproducibility, learning, and interview demonstration. Infrastructure dependencies are single instances, while Realtime runs as dual nodes. A lightweight web client is included, with startup instructions in [Frontend](frontend/README.md). Retired RedPacket services and routes remain removed. Applied migrations and historical data are preserved. See [Limitations](docs/LIMITATIONS.md) and [Known issues](docs/KNOWN_ISSUES.md) for supported scope and validation boundaries.

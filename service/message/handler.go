@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	mysql "github.com/go-sql-driver/mysql"
+	"github.com/jiawei-wang-dev/relayim-go/common/chatmsg"
 	"github.com/jiawei-wang-dev/relayim-go/common/event"
 	relaymetrics "github.com/jiawei-wang-dev/relayim-go/common/metrics"
 )
@@ -95,12 +96,15 @@ func (h *StoreHandler) Handle(ctx context.Context, payload []byte) error {
 }
 
 func permanentMessageDataError(err error) bool {
+	if errors.Is(err, chatmsg.ErrInvalid) {
+		return true
+	}
 	var dbError *mysql.MySQLError
 	if !errors.As(err, &dbError) {
 		return false
 	}
 	switch dbError.Number {
-	case 1264, 1292, 1366, 1406, 3819: // Range, date/value, encoding, length, CHECK.
+	case 1264, 1292, 1366, 1406, 1452, 3819: // Range, date/value, encoding, length, foreign key, CHECK.
 		return true
 	default: // Deadlocks, outages and missing schema must still retry.
 		return false

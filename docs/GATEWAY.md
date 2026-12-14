@@ -2,19 +2,21 @@
 
 The order is CORS, exact method/path whitelist, JWT and Redis validation, signed
 identity injection, discovery, then reverse proxy. Only five authentication
-routes are public; similar names and wrong methods remain protected.
+routes are public. Similar names and wrong methods remain protected.
 
 etcd supplies an initial snapshot and Watch updates. A disconnected Watch is
 rebuilt after bounded backoff and a fresh snapshot. User instances are selected
-round-robin. There is no AI route. Contact, Group, Offline, and RedPacket
-prefixes return explicit 503 until their owning phases.
+round-robin. The [49 application routes](API_COMPATIBILITY.md) include 38 for User API
+and 11 for Offline. The User API handles contacts, groups and chat tools.
 
 The shared transport bounds dial, TLS, response-header, request, idle, and pool
-settings. No instance returns 503 and connection failure returns unified 502.
+settings. When discovery has no ready instance, the Gateway returns 503.
+A connection failure returns 502.
 Shutdown drains HTTP within a deadline and closes discovery, Redis, and idle
 proxy connections.
 
-Realtime is not reverse-proxied through the HTTP Gateway. Clients discover a
-leased `/relayim/services/realtime/<nodeId>` etcd value containing the public
-`ws://` or `wss://` URL and connect directly to `/ws/chat`. The Realtime service
-then performs its own JWT and exact Redis-session validation before upgrade.
+The WebSocket handshake goes to Realtime independently of the HTTP Gateway.
+The local web client uses its development proxy and the configured
+`RELAYIM_FRONTEND_REALTIME` upstream. Native clients can use the advertised
+WebSocket address from the service. Realtime validates the JWT and checks the
+exact Redis session before upgrading the connection.

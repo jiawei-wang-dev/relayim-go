@@ -82,7 +82,7 @@ func TestPhase6MultiNodeDelivery(t *testing.T) {
 	offlineACK := send(t, a, map[string]any{"clientMessageId": "single-offline", "receiverId": userB, "sessionId": singleID, "sessionType": 0, "type": 1, "content": "phase6-offline"})
 
 	waitStored(t, append(append([]int64{firstACK.MessageID, groupACK.MessageID, offlineACK.MessageID}, ordered...), retryACK.MessageID))
-	if count := countKafkaClientID(t, "single-once"); count != 1 {
+	if count := countKafkaClientID(t, requiredInt64(t, "RELAYIM_TEST_USER_A"), "single-once"); count != 1 {
 		t.Fatalf("canonical clientMessageId was published %d times, want one", count)
 	}
 }
@@ -188,7 +188,9 @@ func waitStored(t *testing.T, messageIDs []int64) {
 	t.Fatalf("messages were not stored: %v", unique)
 }
 
-func countKafkaClientID(t *testing.T, clientID string) int {
+// The deduplication key is scoped to a sender. Other test fixtures sharing
+// the same broker can legitimately use the same clientMessageId.
+func countKafkaClientID(t *testing.T, senderID int64, clientID string) int {
 	t.Helper()
 	count := 0
 	for partition := 0; partition < 3; partition++ {
@@ -201,10 +203,11 @@ func countKafkaClientID(t *testing.T, clientID string) int {
 			}
 			var envelope struct {
 				Payload struct {
+					SenderID        int64  `json:"senderId"`
 					ClientMessageID string `json:"clientMessageId"`
 				} `json:"payload"`
 			}
-			if json.Unmarshal(message.Value, &envelope) == nil && envelope.Payload.ClientMessageID == clientID {
+			if json.Unmarshal(message.Value, &envelope) == nil && envelope.Payload.SenderID == senderID && envelope.Payload.ClientMessageID == clientID {
 				count++
 			}
 		}

@@ -3,6 +3,7 @@ import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { once } from 'node:events';
 import net from 'node:net';
+import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 // No route.fulfill, fake WebSocket, synthetic receipt or business response:
@@ -17,10 +18,17 @@ const execute=promisify(execFile);
 // delivered code without mocking API responses, bypassing verification, or
 // writing credentials into logs. Production has no such hook.
 async function verificationCode(account,purpose){
-  if(!process.env.RELAYIM_BROWSER_COMPOSE_PROJECT || !process.env.RELAYIM_BROWSER_COMPOSE_ENV_FILE)throw new Error('verification delivery fixture is required');
+  const localFile = process.env.RELAYIM_TEST_VERIFICATION_FILE;
+  if(!localFile && (!process.env.RELAYIM_BROWSER_COMPOSE_PROJECT || !process.env.RELAYIM_BROWSER_COMPOSE_ENV_FILE))throw new Error('verification delivery fixture is required');
   const args=['compose','--project-name',process.env.RELAYIM_BROWSER_COMPOSE_PROJECT,'--env-file',process.env.RELAYIM_BROWSER_COMPOSE_ENV_FILE,'-f','deploy/compose/docker-compose.yml','-f','deploy/compose/docker-compose.e2e.yml','exec','-T','relayim-user-api','awk','-F|','-v','account='+account,'-v','purpose='+purpose,'$1==account&&$2==purpose{v=$3}END{print v}','/runtime/verification.delivery'];
   for(let i=0;i<40;i++){
-    try{const {stdout}=await execute('docker',args);if(/^\d{6}$/.test(stdout.trim()))return stdout.trim();}catch{}
+    try{
+      const code = localFile
+        ? (await readFile(localFile,'utf8')).split('\n').map(line=>line.split('|'))
+            .findLast(([target,reason])=>target===account && reason===purpose)?.[2]
+        : (await execute('docker',args)).stdout.trim();
+      if(/^\d{6}$/.test(code))return code;
+    }catch{}
     await new Promise(resolve=>setTimeout(resolve,200));
   }
   throw new Error('verification delivery unavailable');
@@ -113,8 +121,14 @@ try{
   b.page.once('dialog',dialog=>dialog.accept());await b.page.getByRole('button',{name:'解除拉黑',exact:true}).click();await b.page.getByRole('button',{name:'拉黑好友',exact:true}).waitFor();await closeSocial(b.page);
   console.log('PASS real relationship profile and block/unblock lifecycle');
 
-  for(let i=0;i<12;i++)await send(a.page,'reading-context-'+i+'-'+Date.now());
-  await b.page.waitForFunction(()=>document.querySelectorAll('#messages article').length>=13);
+  // Compact message groups can fit entirely at 900px. Create a real
+  // off-screen reading position before checking that it is preserved.
+  await b.page.setViewportSize({width:1280,height:540});
+  for(let i=0;i<16;i++)await send(a.page,'reading-context-'+i+'-'+Date.now());
+  await b.page.waitForFunction(()=>{
+    const el=document.querySelector('.transcript');
+    return el.querySelectorAll('article').length>=17 && el.scrollHeight-el.clientHeight>120;
+  });
   await b.page.locator('.transcript').evaluate(el=>{el.scrollTop=0;});
   const before=await b.page.locator('.transcript').evaluate(el=>el.scrollTop);
   const anchorText='preserve-reading-anchor-'+Date.now();const anchorRow=await send(a.page,anchorText);

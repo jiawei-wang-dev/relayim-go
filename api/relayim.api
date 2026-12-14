@@ -30,6 +30,7 @@ type UserRegisterRequest {
 }
 
 type LoginResponse {
+	ChatVersion  int32  `json:"chatVersion,omitempty"`
 	UserId       int64  `json:"userId"`
 	Account      string `json:"account"`
 	Nickname     string `json:"nickname"`
@@ -543,4 +544,76 @@ service relayim-api {
 
 	@handler markAllAsRead
 	post /:userId/read/all (MarkAllAsReadReq) returns (NotificationMarkResponse)
+}
+
+type ChatReviseRequest {
+	SessionId string   `json:"sessionId"`
+	MessageId string   `json:"messageId"`
+	Action    string   `json:"action"`
+	Revision  uint32   `json:"revision"`
+	Text      string   `json:"text,optional"`
+	Mentions  []string `json:"mentions,optional"`
+}
+
+type ChatFavoriteRequest {
+	SessionId string `json:"sessionId"`
+	MessageId string `json:"messageId"`
+	Saved     bool   `json:"saved"`
+}
+
+type ChatAnnouncementRequest {
+	SessionId string `json:"sessionId"`
+	Revision  uint32 `json:"revision"`
+	Text      string `json:"text"`
+}
+
+type ChatQuery {
+	Ids       string `form:"ids,optional"`
+	SessionId string `form:"sessionId,optional"`
+	MessageId string `form:"messageId,optional"`
+	After     string `form:"after,optional"`
+	Board     string `form:"board,optional"`
+	Before    string `form:"before,optional"`
+	Kind      string `form:"kind,optional"`
+	FileId    string `form:"fileId,optional"`
+}
+
+type ChatFile {
+	Id     string `json:"id"`
+	Name   string `json:"name"`
+	Size   int64  `json:"size"`
+	Mime   string `json:"mime"`
+	Sha256 string `json:"sha256"`
+}
+
+@server (
+	prefix:  /api/user/chat
+	group:   chat
+	timeout: 10s
+)
+service relayim-api {
+	// Multipart body is read once by the authenticated, bounded runtime.
+	@handler chatUpload
+	post /upload returns (ChatFile)
+
+	@handler chatFile
+	get /file (ChatQuery)
+
+	@handler chatRevise
+	post /revise (ChatReviseRequest)
+
+	@handler chatFavorite
+	post /favorite (ChatFavoriteRequest)
+
+	@handler chatAnnouncement
+	post /announcement (ChatAnnouncementRequest)
+
+	@handler chatState
+	get /state (ChatQuery)
+
+	@handler chatLibrary
+	get /library (ChatQuery)
+
+	@handler chatThread
+	get /thread (ChatQuery)
 }

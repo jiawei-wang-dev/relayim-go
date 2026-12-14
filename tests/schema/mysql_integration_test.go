@@ -524,6 +524,7 @@ func assertDomainTables(t *testing.T, ctx context.Context, db *sql.DB) {
 	tables := []string{
 		"user", "user_balance", "balance_log", "apply_friend", "friend", "session", "user_session",
 		"message", "system_notification", "red_packet", "red_packet_receive", "outbox_event", "dead_letter_event", "single_session_pair", "message_delivery_receipt",
+		"chat_attachment", "chat_state", "chat_revision", "chat_favorite", "chat_mention",
 	}
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(tables)), ",")
 	args := make([]any, 0, len(tables)+1)

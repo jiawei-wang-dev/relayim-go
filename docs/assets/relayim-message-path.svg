@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1220" height="546" viewBox="0 0 1220 546" role="img" aria-labelledby="t d">
+  <title id="t">RelayIM-Go 消息接入、存储和跨节点投递</title>
+  <desc id="d">发送端通过 Realtime A 进行用户校验和消息身份预留，再发布至 Kafka。Offline 独立落库。Message Worker 将在线投递写入目标节点的 Redis Stream，由 Realtime B 投给接收端。断线后通过 Gateway 和 Offline 补收。</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path fill="#108275" d="M0 0 8 4 0 8Z"/></marker>
+    <marker id="b" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path fill="#326aa1" d="M0 0 8 4 0 8Z"/></marker>
+    <marker id="c" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path fill="#63857f" d="M0 0 8 4 0 8Z"/></marker>
+    <style>
+      text{font-family:system-ui,'PingFang SC','Microsoft YaHei',sans-serif}
+      .title{fill:#153c39;font-size:21px;font-weight:650}
+      .aux{fill:#496966;font-size:17px}
+      .head{font-size:18px;font-weight:660;fill:#08796c}
+      .box{fill:#fff;stroke:#bad8d1;stroke-width:1.5}
+      .line{fill:none;stroke:#108275;stroke-width:2.6;marker-end:url(#a)}
+    </style>
+  </defs>
+  <rect width="1220" height="546" rx="18" fill="#f4f9f8"/>
+  <rect x="677" y="24" width="520" height="175" rx="14" fill="#e6f0fa"/>
+  <rect x="677" y="218" width="520" height="304" rx="14" fill="#e0f3ec"/>
+  <text class="head" x="34" y="65">消息接入</text>
+  <text x="705" y="64" fill="#286094" font-size="18" font-weight="660">持久化 · Store</text>
+  <text class="head" x="705" y="258">在线投递 · Route</text>
+  <g class="line">
+    <path d="M185 134H234"/><path d="M418 134H465"/>
+    <path d="M606 134H645V311Q645 325 659 325H700"/>
+    <path d="M924 325H971"/><path d="M1081 364V408"/><path d="M976 452H929"/>
+  </g>
+  <g fill="none" stroke="#326aa1" stroke-width="2.6" marker-end="url(#b)">
+    <path d="M645 134H700"/><path d="M924 134H971"/>
+  </g>
+  <circle cx="645" cy="134" r="5" fill="#108275"/>
+  <path d="M328 181V247" fill="none" stroke="#63857f" stroke-width="2.2" stroke-dasharray="6 5" marker-start="url(#c)" marker-end="url(#c)"/>
+  <g class="box">
+    <rect x="34" y="94" width="151" height="80" rx="10"/>
+    <rect x="239" y="94" width="179" height="80" rx="10"/>
+    <rect x="239" y="253" width="179" height="80" rx="10"/>
+    <rect x="470" y="94" width="136" height="80" rx="10" style="fill:#08796c;stroke:#08796c"/>
+    <rect x="705" y="94" width="219" height="80" rx="10" style="stroke:#b8d1e6"/>
+    <rect x="976" y="94" width="195" height="80" rx="10" style="stroke:#b8d1e6"/>
+    <rect x="705" y="285" width="219" height="80" rx="10"/>
+    <rect x="976" y="285" width="195" height="80" rx="10"/>
+    <rect x="976" y="413" width="195" height="80" rx="10"/>
+    <rect x="705" y="413" width="219" height="80" rx="10"/>
+  </g>
+  <g text-anchor="middle">
+    <g class="title">
+      <text x="109" y="128">发送端</text><text x="328" y="128">Realtime A</text><text x="538" y="128" fill="white">Kafka</text>
+      <text x="328" y="287">User RPC</text>
+      <text x="814" y="128">Offline</text><text x="1074" y="128">MySQL</text>
+      <text x="814" y="319">Message Worker</text><text x="1074" y="319">Redis Stream</text>
+      <text x="1074" y="447">Realtime B</text><text x="814" y="447">接收端</text>
+    </g>
+    <g class="aux">
+      <text x="109" y="154">WebSocket</text><text x="328" y="154">接收与发布</text><text x="538" y="154" fill="#d6fcf3">会话分区</text>
+      <text x="328" y="313">权限与身份预留</text>
+      <text x="814" y="154">幂等写入</text><text x="1074" y="154">消息与同步位置</text>
+      <text x="814" y="345">查询在线路由</text><text x="1074" y="345">目标节点的队列</text>
+      <text x="1074" y="473">校验连接并入队</text><text x="814" y="473">WebSocket</text>
+    </g>
+  </g>
+  <path d="M34 373H606" stroke="#cadfda"/>
+  <text class="head" x="34" y="412">断线后，从已保存的位置继续</text>
+  <text class="aux" x="34" y="451">接收端通过 Gateway 向 Offline 补拉消息。</text>
+  <text class="aux" x="34" y="484">IndexedDB 事务提交后，再确认本次同步进度。</text>
+</svg>

@@ -287,11 +287,22 @@ try {
   console.log('PASS foreground reconciliation recovers late Store after empty Pull without moving a full reading window or marking it read');
 
   await page.locator('#message-search').click();
+  assert.equal(await page.locator('#search-kinds').isVisible(),false);
+  assert.equal(await page.locator('#peer-toggle').isVisible(),false);
+  assert.equal(await page.locator('#attach').isVisible(),false);
   await page.getByRole('searchbox',{name:'消息关键词'}).fill('visible incoming');
   await page.locator('#message-search-form button').click();
+  assert.equal(await page.locator('#search-results mark').first().innerText(),'visible incoming');
   await page.locator('#search-results .search-result').click();
   const found = page.locator('.search-hit');
   assert.equal(await found.getAttribute('data-message-id'),rows[1].messageId);
+  await found.locator('.message-text').click();
+  await page.locator('#message-options').waitFor();
+  assert.equal(await page.locator('#reaction-palette').isVisible(),false);
+  assert.equal(await page.locator('#action-reply').isVisible(),true);
+  await page.keyboard.press('Escape');
+  await page.locator('#message-options').waitFor({state:'hidden'});
+  console.log('PASS account UI keeps local media, simulated peer and emoji reactions out of live conversations');
   await found.getByRole('button',{name:'引用回复'}).click();
   await page.locator('#latest').click();
   await page.locator('#reply-text').getByText('引用：visible incoming').waitFor();

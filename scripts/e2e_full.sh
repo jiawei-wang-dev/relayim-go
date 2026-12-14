@@ -155,6 +155,33 @@ export RELAYIM_TEST_GATEWAY_URL="$gateway_url"
 export RELAYIM_REDIS_ADDR="127.0.0.1:$redis_port" RELAYIM_REDIS_PASSWORD="$redis_password" RELAYIM_REDIS_NAMESPACE=relayim-full-e2e RELAYIM_MYSQL_DSN="relayim:${mysql_password}@tcp(127.0.0.1:$mysql_port)/relayim?parseTime=true&loc=UTC"
 (cd "$repo_dir" && go test ./tests/messaging -run Phase6 -count=1 -timeout=90s)
 
+# Each run needs empty favorites and a clean read cursor. Browser login can
+# rotate the session, so it must not reuse credentials from protocol tests.
+relayim_chat_fixture() (
+  local mode="$1" reg_a reg_b aid bid auth_a auth_b email_a email_b single group unused
+  reg_a="$(register "chat-$mode-a")"
+  reg_b="$(register "chat-$mode-b")"
+  IFS=$'\t' read -r aid auth_a unused email_a <<<"$reg_a"
+  IFS=$'\t' read -r bid auth_b unused email_b <<<"$reg_b"
+  curl -fsS "$gateway_url/api/contact/$aid/friend/$bid" -H "Authorization: Bearer $auth_a" -H 'Content-Type: application/json' -d '{"msg":"chat test"}' | jq -e '.code==0' >/dev/null
+  curl -fsS "$gateway_url/api/contact/$bid/application/1" -H "Authorization: Bearer $auth_b" -H 'Content-Type: application/json' -d "{\"receiveuserIds\":[\"$aid\"]}" | jq -e '.code==0' >/dev/null
+  single="$(curl -fsS "$gateway_url/api/contact/$aid/friend/$bid" -H "Authorization: Bearer $auth_a" | jq -er '.data.sessionId')"
+  group="$(curl -fsS "$gateway_url/api/group" -H "Authorization: Bearer $auth_a" -H 'Content-Type: application/json' -d "{\"creatorId\":$aid,\"memberIds\":[$bid]}" | jq -er '.data.sessionId')"
+  cd "$repo_dir"
+  if [[ "$mode" == protocol ]]; then
+    RELAYIM_TEST_CHAT=1 RELAYIM_TEST_TOKEN_A="$auth_a" RELAYIM_TEST_TOKEN_B="$auth_b" \
+    RELAYIM_TEST_USER_A="$aid" RELAYIM_TEST_USER_B="$bid" RELAYIM_TEST_SINGLE_SESSION="$single" RELAYIM_TEST_GROUP_SESSION="$group" \
+    go test ./tests/messaging -count=1 -run '^TestChatToolsRealServices$' -timeout=90s
+  else
+    RELAYIM_BROWSER_ACCOUNT_A="$email_a" RELAYIM_BROWSER_ACCOUNT_B="$email_b" RELAYIM_BROWSER_PASSWORD=Relay1234 \
+    RELAYIM_FRONTEND_GATEWAY="$gateway_url" RELAYIM_BROWSER_WS_A="$RELAYIM_TEST_WS_A" RELAYIM_BROWSER_WS_B="$RELAYIM_TEST_WS_B" \
+    node scripts/browser-chat.mjs
+  fi
+)
+relayim_chat_fixture protocol
+relayim_chat_fixture browser
+echo 'e2e: chat attachments, comments, mentions, saved messages, revisions and announcements verified'
+
 mysql_scalar() { "${compose[@]}" exec -T mysql mysql -urelayim -p"$mysql_password" relayim -Nse "$1" 2>/dev/null; }
 wait_sql() {
   local query="$1" expected="$2" wait_seconds="${3:-30}" value="" sql_deadline

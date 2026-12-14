@@ -3,23 +3,36 @@
 package {{.PkgName}}
 
 import (
-	"bytes"
-	"io"
+	{{if .HasRequest}}"bytes"
+	"io"{{if eq .PkgName "chat"}}
+	"errors"{{end}}{{end}}
 	"net/http"
 
-	"github.com/zeromicro/go-zero/rest/httpx"
+	{{if .HasRequest}}{{if eq .PkgName "chat"}}"github.com/jiawei-wang-dev/relayim-go/common/chatmsg"
+	{{end}}"github.com/zeromicro/go-zero/rest/httpx"{{end}}
 	{{.ImportPackages}}
 )
 
 {{if .HasDoc}}{{.Doc}}{{end}}
 func {{.HandlerName}}(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		{{if .HasRequest}}body, err := io.ReadAll(r.Body)
+		{{if .HasRequest}}{{if eq .PkgName "chat"}}// go-zero's size middleware checks the declared length only.
+		r.Body = http.MaxBytesReader(w, r.Body, chatmsg.MaxCommand)
+		{{end}}body, err := io.ReadAll(r.Body)
 		if err != nil {
-			httpx.ErrorCtx(r.Context(), w, err)
+			{{if eq .PkgName "chat"}}var limit *http.MaxBytesError
+			if errors.As(err, &limit) {
+				w.WriteHeader(http.StatusRequestEntityTooLarge)
+				return
+			}
+			{{end}}httpx.ErrorCtx(r.Context(), w, err)
 			return
 		}
-		r.Body = io.NopCloser(bytes.NewReader(body))
+		{{if eq .PkgName "chat"}}// Parse accepts JSON only with a positive ContentLength. Use the
+		// verified size and replay a fixed-length body even for chunked input.
+		r.ContentLength = int64(len(body))
+		r.TransferEncoding = nil
+		{{end}}r.Body = io.NopCloser(bytes.NewReader(body))
 		var req types.{{.RequestType}}
 		if err = httpx.Parse(r, &req); err != nil {
 			httpx.ErrorCtx(r.Context(), w, err)

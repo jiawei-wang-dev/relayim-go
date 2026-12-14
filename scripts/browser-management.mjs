@@ -115,7 +115,7 @@ try {
   await page.reload();await login();await page.locator('[data-tab=hidden]').click();await page.getByRole('button',{name:/Peer/}).click();
   await page.locator('#conversation-manage').click();assert.equal(await page.locator('[data-preference=pinned]').isChecked(),true);
   await page.locator('[data-preference=hidden]').uncheck();await page.locator('[data-preference=hidden]:enabled').waitFor();await page.locator('#conversation-close').click();await page.locator('[data-tab=all]').click();
-  console.log('PASS management real IndexedDB v5 upgrade/reload, hidden restore, manual unread isolation and draft/outbox retention');
+  console.log('PASS management real IndexedDB v6 upgrade/reload, hidden restore, manual unread isolation and draft/outbox retention');
   await page.locator('#notifications-open').click();await page.getByText('好友申请已通过',{exact:true}).first().waitFor();
   const start=calls.length;
   await page.locator('#notification-list input').nth(0).check();await page.locator('#notification-list input').nth(1).check();await page.locator('#notification-batch').click();
