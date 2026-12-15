@@ -19,9 +19,19 @@ RelayIM-Go 是一个基于 Go 和 go-zero 的即时通信系统，包含分布�
 
 收件人断线时，消息会继续写入 MySQL。重新登录后，客户端先补收并保存，再按实际阅读位置上报已读。发送、投递、阅读和离线同步有各自的确认条件。
 
+## 运行截图
+
+### 桌面端
+
 ![RelayIM 群聊中的照片讨论、共享行程和群成员列表](docs/assets/showcase/desktop/inbox.png)
 
-*本地演示 · [直接体验](#快速启动) · [真实双端收发](docs/desktop-gallery.md#真实双端) · [桌面图集](docs/desktop-gallery.md) · [手机图集](docs/mobile-gallery.md)*
+*本地演示 · 「大洋路周末计划」群里，大家在照片下讨论拍摄地点，约好集合时间，再把行程文件发到群里。*
+
+### 从最早版本到现在
+
+![四版手机聊天界面对比，从文字对话、蓝白版图文消息到海岸照片群聊，再到支持收藏、评论和群提醒的定版](docs/assets/relayim-chat-evolution.png)
+
+[深色桌面版](docs/assets/showcase/desktop/dark.png) · [自定义背景](docs/assets/showcase/desktop/wallpaper.png) · [真实双端](#真实双端) · [桌面图集 · 22 张](docs/desktop-gallery.md) · [手机图集 · 24 张](docs/mobile-gallery.md)
 
 ## 架构预览
 
@@ -86,27 +96,25 @@ make observability-health
 
 </details>
 
-## 运行截图
+## 聊天体验
 
-[桌面端 22 张](docs/desktop-gallery.md) · [手机端 24 张](docs/mobile-gallery.md) · [应用功能与权限](docs/CHAT_TOOLS.md)
+### 照片评论与自定义背景
 
-登录页和演示通讯录来自本机 Web 客户端。私聊、群聊来自两个测试账号经本机独立 Realtime 节点的真实通信，图片和对话均为测试素材。
+| 在深色模式下展开照片评论 | 给群聊换一张背景 |
+| --- | --- |
+| ![深色群聊与照片讨论串](docs/assets/showcase/desktop/dark-thread.png) | ![带自定义背景的群聊与共享行程](docs/assets/showcase/desktop/wallpaper.png) |
 
-### 登录
+*本地演示 · [查看原图](docs/assets/showcase/desktop/photo.png) · [查看收藏](docs/assets/showcase/desktop/saved.png) · [双端断线补收](docs/assets/showcase/desktop/reconnect.png)*
 
-<img src="./docs/assets/relayim-ui-sign-in.png" width="900" alt="RelayIM 独立登录页，左侧为海岸摄影与对话，右侧为登录表单和免登录演示入口">
+### 真实双端
 
-### 通讯录 · 本地演示
+两个测试账号分别连接本机的两个 Realtime 节点。下面是接收端在手机宽度浏览器中看到的对话、离线附件和群提醒。
 
-<img src="./docs/assets/relayim-ui-contacts.png" width="900" alt="RelayIM 演示通讯录，包含好友搜索和发消息入口">
+| 照片讨论与引用回复 | 重连后补收行程和照片 | 群里有人提到我 |
+| --- | --- | --- |
+| ![私聊里的照片、评论和集合时间](docs/assets/showcase/mobile/direct.png) | ![未读分隔线下的行程文件与照片](docs/assets/showcase/mobile/offline.png) | ![群公告与成员提醒](docs/assets/showcase/mobile/mentioned.png) |
 
-### 单聊
-
-<img src="./docs/assets/relayim-ui-direct.png" width="900" alt="RelayIM 私聊，展示照片评论、引用回复、已读和行程文件">
-
-### 群聊
-
-<img src="./docs/assets/relayim-ui-group.png" width="900" alt="RelayIM 群聊，展示成员提醒和置顶公告">
+[桌面私聊](docs/assets/relayim-ui-direct.png) · [桌面群聊](docs/assets/relayim-ui-group.png) · [登录页](docs/assets/relayim-ui-sign-in.png) · [通讯录演示](docs/assets/relayim-ui-contacts.png) · [应用功能与权限](docs/CHAT_TOOLS.md)
 
 ## 总体架构
 

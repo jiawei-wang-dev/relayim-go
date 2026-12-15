@@ -9,6 +9,7 @@
 <p align="center">
   <a href="./README.md">中文</a> ·
   <a href="./README_SHOWCASE.md">Illustrated guide (中文)</a> ·
+  <a href="#screenshots">Screenshots</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#message-acknowledgements">Acknowledgements</a> ·
@@ -19,9 +20,19 @@ RelayIM-Go is a Go and go-zero messaging system with a responsive web client. Pe
 
 If the recipient goes offline, the storage consumer still saves the message. The client catches up from its last durable position on reconnect. The sender sees a read receipt only when the recipient has actually viewed the conversation through that position and the server has recorded the update.
 
+## Screenshots
+
+### Desktop group chat
+
 ![The local group demo with a shared trip plan, photos and a discussion](docs/assets/showcase/desktop/inbox.png)
 
-*In-memory demo · [Try it locally](#quick-start) · [Desktop gallery](docs/desktop-gallery.md) · [Mobile gallery](docs/mobile-gallery.md)*
+*Local demo · Friends share coastal photos, comment on a shot and exchange the weekend itinerary.*
+
+### Four generations of the mobile layout
+
+![Four browser captures showing RelayIM from the first text chat to the current photo discussion with comments and bookmarks](docs/assets/relayim-chat-evolution.png)
+
+[Dark mode](docs/assets/showcase/desktop/dark.png) · [Custom background](docs/assets/showcase/desktop/wallpaper.png) · [Two live accounts](#live-client-preview) · [22 desktop screenshots](docs/desktop-gallery.md) · [24 mobile screenshots](docs/mobile-gallery.md)
 
 ## Architecture preview
 
@@ -105,11 +116,13 @@ See [Configuration](docs/CONFIGURATION.md) for environment variables and [Operat
 
 ## Live client preview
 
-Two local test accounts connected to separate Realtime nodes exchanged this photo, comment, quote and file.
+Two test accounts connected to separate Realtime nodes on a local stack. The recipient can comment on a photo, quote a meeting time and find a file after reconnecting.
 
-![Direct conversation on the live local stack](docs/assets/relayim-ui-direct.png)
+| Photo discussion | Files after reconnect | Group mention |
+| --- | --- | --- |
+| ![Thread on the original photo](docs/assets/showcase/mobile/direct.png) | ![Photo and file delivered after reconnecting](docs/assets/showcase/mobile/offline.png) | ![Unread mention in the group](docs/assets/showcase/mobile/mentioned.png) |
 
-[Group chat](docs/assets/relayim-ui-group.png) · [Files after reconnect](docs/assets/showcase/mobile/offline.png) · [Discussion](docs/assets/showcase/desktop/discussion.png)
+[Desktop conversation](docs/assets/relayim-ui-direct.png) · [Group announcement](docs/assets/relayim-ui-group.png)
 
 ## Architecture
 

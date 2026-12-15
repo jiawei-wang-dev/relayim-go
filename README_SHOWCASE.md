@@ -8,13 +8,23 @@ RelayIM-Go 基于 Go 和 go-zero 构建，Web 客户端适配桌面和手机。�
 
 `Go` · `go-zero` · `WebSocket` · `Kafka` · `Redis Streams` · `MySQL` · `MinIO`
 
-[系统架构](#系统架构) · [聊天体验](#聊天体验) · [快速开始](#快速开始) · [可靠投递](#可靠投递) · [验证结果](#验证结果) · [可观测性](#可观测性) · [项目文档](#项目文档)
+[运行截图](#运行截图) · [系统架构](#系统架构) · [聊天体验](#聊天体验) · [快速开始](#快速开始) · [可靠投递](#可靠投递) · [验证结果](#验证结果) · [可观测性](#可观测性) · [项目文档](#项目文档)
+
+## 运行截图
+
+### 桌面端
 
 ![RelayIM 桌面群聊，左侧是会话列表，中间是照片、讨论和行程，右侧是群成员与共享文件](docs/assets/showcase/desktop/inbox.png)
 
-*本地演示 · 在「大洋路周末计划」中点照片下的评论数，可以围绕同一张照片继续聊。*
+*本地演示 · 「大洋路周末计划」群里，大家在照片下讨论拍摄地点，约好集合时间，再把行程文件发到群里。*
 
-[桌面端图集 · 22 张](docs/desktop-gallery.md) · [手机端图集 · 24 张](docs/mobile-gallery.md) · [英文说明](README_EN.md)
+### 从最早版本到现在
+
+![四版手机聊天界面对比，从文字对话、蓝白版图文消息到海岸照片群聊，再到支持收藏、评论和群提醒的定版](docs/assets/relayim-chat-evolution.png)
+
+[深色桌面版](docs/assets/showcase/desktop/dark.png) · [自定义背景](docs/assets/showcase/desktop/wallpaper.png) · [真实双端](#聊天体验) · [桌面图集 · 22 张](docs/desktop-gallery.md) · [手机图集 · 24 张](docs/mobile-gallery.md)
+
+[免登录体验](#免登录体验) · [英文说明](README_EN.md)
 
 ## 系统架构
 
