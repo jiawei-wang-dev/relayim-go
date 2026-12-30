@@ -217,10 +217,10 @@ try{
 
   await requestFriend(a,c);await acceptFriend(c,'Full browser-a');
   await a.page.locator('#social-open').click();await a.page.locator('[data-social=create]').click();
-  await a.page.getByLabel('Full browser-b',{exact:true}).check();await a.page.locator('#social-body button[type=submit]').click();
+  await a.page.locator('#social-body').getByRole('checkbox',{name:'Full browser-b',exact:true}).check();await a.page.locator('#social-body button[type=submit]').click();
   await a.page.waitForFunction(()=>document.querySelector('#social').hidden && document.querySelector('#chat-subtitle').textContent.includes('群聊'));
   await a.page.locator('#members').click();await a.page.getByRole('button',{name:'邀请好友',exact:true}).click();
-  await a.page.getByLabel('Full browser-c',{exact:true}).check();await a.page.locator('#social-body button[type=submit]').click();
+  await a.page.locator('#social-body').getByRole('checkbox',{name:'Full browser-c',exact:true}).check();await a.page.locator('#social-body button[type=submit]').click();
   await a.page.locator('#social-body .social-row').filter({hasText:'Full browser-c'}).waitFor();await closeSocial(a.page);
   const groupText='real-group-read-'+Date.now(), groupRow=await send(a.page,groupText);
   await groupRow.locator('[aria-label="已发送"]').waitFor();
@@ -237,7 +237,7 @@ try{
   await c.page.getByText('已退出群聊',{exact:true}).waitFor();await closeSocial(c.page);
   await a.page.locator('#members').click();await a.page.getByText('RelayIM 群聊 · 2 位成员',{exact:true}).waitFor();assert.equal(await a.page.locator('#social-body .social-row').filter({hasText:'Full browser-c'}).count(),0);await closeSocial(a.page);
   console.log('PASS real UI group creation, member list, invitation and member exit');
-  await a.page.locator('#members').click();await a.page.getByRole('button',{name:'邀请好友',exact:true}).click();await a.page.getByLabel('Full browser-c',{exact:true}).check();await a.page.locator('#social-body button[type=submit]').click();
+  await a.page.locator('#members').click();await a.page.getByRole('button',{name:'邀请好友',exact:true}).click();await a.page.locator('#social-body').getByRole('checkbox',{name:'Full browser-c',exact:true}).check();await a.page.locator('#social-body button[type=submit]').click();
   const kickRow=a.page.locator('#social-body .social-row').filter({hasText:'Full browser-c'});await kickRow.waitFor();a.page.once('dialog',dialog=>dialog.accept());await kickRow.getByRole('button',{name:'移出群聊',exact:true}).click();await a.page.getByText('成员已移出',{exact:true}).waitFor();await closeSocial(a.page);
   await b.page.locator('#members').click();await b.page.getByText('RelayIM 群聊 · 2 位成员',{exact:true}).waitFor();assert.equal(await b.page.getByRole('button',{name:'移出群聊',exact:true}).count(),0);await closeSocial(b.page);
   console.log('PASS real group owner kick and ordinary-member permission-gated management');
