@@ -4,6 +4,24 @@
 
 本地后端启动后，可以直接在首屏使用已有 RelayIM 账号登录。界面从网关加载好友、群聊及离线摘要，经 WebSocket 收发文本、引用、评论、附件元数据与回执。图片和文件内容走受鉴权的 HTTP 请求。历史消息通过复合游标分页。消息及本地同步位置先提交 IndexedDB 事务，再发送 Offline ACK。刷新后重新登录同一账号，打开会话会先恢复本地消息。浏览器清除站点数据会清除本地记录，可以通过 History 重新获取。
 
+## 源码、构建与许可
+
+仓库已提交浏览器使用的构建产物。修改界面时，在仓库根目录运行以下命令，再刷新页面。
+
+```sh
+npm ci --prefix frontend/client
+npm run check --prefix frontend/client
+npm run build --prefix frontend/client
+node --test frontend/*.test.js
+```
+
+- [视图入口](client/entry.tsx)将 React 视图接入 [app.js](app.js)。[会话列表](client/inbox.tsx)直接使用已有会话排序、偏好和未读数据。公开构建不依赖 ReUI Pro。
+- [构建脚本](client/build.mjs)使用 esbuild 生成 `ui.js`、`ui.css` 和 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)。修改源码时一并提交更新后的产物。普通 JavaScript 业务模块由浏览器直接加载。
+- [Arc 免费组件](https://github.com/kuratlielia/uiarc)及适配部分保留 [MIT 声明](client/ARC-MIT.txt)，包括聊天输入、搜索、分页、按钮和头像。依赖版本由 [package-lock.json](client/package-lock.json) 锁定。
+- [表情选择器](client/arc/emoji-picker)随 RelayIM 完整应用提供，受 [Arc Pro 条款](https://uiarc.dev/license) 约束，不适用项目通用许可。直接开发该组件需遵守席位要求，不能提取后单独分发。参阅 [Arc Pro 声明](client/ARC-PRO.txt)和 [Unicode 数据许可](client/UNICODE-LICENSE.txt)。
+
+## 服务配置
+
 | 环境变量 | 默认值 |
 | --- | --- |
 | `RELAYIM_FRONTEND_PORT` | `3000` |

@@ -46,6 +46,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Rebuild browser assets from source
+        working-directory: frontend/client
+        run: |
+          npm ci --no-audit --no-fund
+          npm run check
+          rm -f ../ui.js ../ui.css ../THIRD_PARTY_NOTICES.txt
+          npm run build
+          git diff --exit-code --stat -- ../ui.js ../ui.css ../THIRD_PARTY_NOTICES.txt
       - run: npm install --prefix "$RUNNER_TEMP/relayim-browser" playwright@1.56.1 --no-audit --no-fund
       - run: "$RUNNER_TEMP/relayim-browser/node_modules/.bin/playwright install --with-deps chromium"
       - run: node scripts/browser-smoke.mjs

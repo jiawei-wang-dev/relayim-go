@@ -1,0 +1,101 @@
+/* The group identity sits outside the photograph to keep its contrast.
+   A photo-free thread never inherits the coastal group's image. */
+#info{container-type:inline-size}
+#info header .info-identity,#info.scenic header .info-identity{display:flex;flex:1;flex-flow:column-reverse;min-width:0;text-shadow:none;gap:3px;max-width:none}
+#info header,#info.scenic header,#info:not(.scenic) header{
+  height:80px;justify-content:start;background:var(--pane);gap:12px;padding:13px 18px;
+  border:0;align-items:center;color:var(--ink)
+}
+#info header h3,#info.scenic header h3{font-weight:400;font-size:12px;line-height:17px;opacity:1;color:var(--secondary)}
+#info header #info-name,#info.scenic header #info-name{margin:0;line-height:23px;font-size:16px;color:var(--ink);font-weight:610;letter-spacing:0;display:block}
+#info #info-picture{flex:none;width:46px;height:46px;font-size:18px}
+#info.scenic header:before{position:absolute;content:"";pointer-events:none;display:none}
+#info #info-close,#info.scenic header #info-close{position:static;color:var(--secondary);border-radius:50%;display:grid;place-items:center;width:34px;height:34px;background:var(--paper)}
+#info #info-close:hover{color:var(--primary);background:var(--active)}
+@media(min-height:670px){
+  #info.scenic[data-section=overview] header{
+    --cover:clamp(100px,39cqw,155px);
+    height:calc(var(--cover) + 64px);align-items:flex-end;padding-bottom:10px
+  }
+  #info.scenic[data-section=overview] header:before{
+    display:block;inset:0 0 auto;transform:none;aspect-ratio:auto;min-height:0;
+    background:url(/coast.jpg) 100% 70.9%/202% auto no-repeat;z-index:-1;height:var(--cover)
+  }
+  #info.scenic[data-section=overview] #info-picture{
+    width:60px;height:60px;border-radius:20px;box-shadow:0 0 0 4px var(--pane);margin-bottom:6px
+  }
+  #info.scenic[data-section=overview] #info-close{
+    position:absolute;right:12px;top:12px;color:var(--ink);background:var(--glass);backdrop-filter:blur(16px)
+  }
+}
+#info #info-tabs{padding:0 17px;border-bottom:1px solid var(--line)}
+#info-tabs [role=tablist]{gap:4px;padding:0}
+#info-tabs [role=tab]{height:42px;color:var(--secondary);border-radius:0;display:flex;align-items:center;justify-content:center;font-size:13px}
+#info-tabs [role=tab][data-state=active]{color:var(--primary)}
+#info-tabs [role=tab] [aria-hidden=true]{box-shadow:none;background:none;inset:0 16%;border:0;border-bottom:2px solid var(--primary);border-radius:0}
+#info-tabs [data-state=active] .resource-count{color:var(--primary)}
+#info-tabs .resource-filter,#info-tabs .resource-filter:focus-within{background:none;height:auto;margin:9px 0 12px;box-shadow:none}
+#info-tabs .resource-filter input{color:var(--ink);font-size:var(--text-field);border:0;padding:0}
+#info-content section{padding:17px 0}
+#info-content section h4{color:var(--ink);font-weight:570}
+#info-content section h4 small{font-size:12px;color:var(--secondary);margin-left:6px;font-weight:400}
+#info-content .member-strip .person{gap:7px}
+#info-content .person .avatar{width:38px;height:38px}
+#info-content .board-link{margin:12px -3px 0;padding:0 3px}
+#info-content .browse-shared{color:var(--primary);font-size:12px;font-weight:450}
+#info-content .strip{gap:6px}
+#info-content .strip button{border-radius:12px}
+#info .resource-row .document{background:var(--paper)}
+:root #info .switch-line input:not(:checked){background:var(--border-strong)}
+@media(max-width:690px){
+  #info #info-close,#info.scenic header #info-close{height:40px;width:40px}
+  #info #info-tabs{padding-inline:18px}
+  #info #info-tabs [role=tab]{height:44px;font-size:14px}
+  #info #info-content .member-strip .person{font-size:13px}
+  #info-content .person .avatar{width:42px;height:42px}
+  #info-content .browse-shared{min-height:34px;font-size:14px}
+}
+@media(max-height:540px){
+  #info header,#info.scenic header,#info:not(.scenic) header{height:51px;padding:4px 14px}
+  #info #info-picture{height:33px;width:33px}
+  #info header h3{display:none}
+  #info #info-tabs [role=tab]{height:36px}
+  #info-tabs .resource-filter{margin:4px 0 6px}
+}
+/* Single desktop menu aligned to the source, compact reaction bar and
+   thumb-friendly actions around a lifted original on mobile. */
+:root #message-options{--elevation:var(--elevated)}
+:root #message-options::backdrop{background:color-mix(in srgb,var(--overlay) 26%,transparent)}
+:root #message-options .action-list .icon{color:var(--primary)}
+:root #message-options .action-list #action-recall .icon{color:var(--danger)}
+#message-options #reaction-palette [aria-pressed=true]{background:var(--active);box-shadow:none}
+#message-options #reaction-palette button{transition:background var(--duration-fast)}
+@media(min-width:691px) and (min-height:481px),(min-width:961px){
+  :root #message-options:not(.paired,.manual-copy)[open]{
+    --menu-width:241px;--row:39px;--radius:16px;gap:0;border-radius:var(--radius);
+    background:var(--pane);box-shadow:var(--elevated)
+  }
+  :root #message-options:not(.paired,.manual-copy) :is(#reaction-palette,.action-list){box-shadow:none;background:transparent;border-radius:0}
+  :root #message-options:not(.paired,.manual-copy) #reaction-palette{border-bottom:1px solid var(--line);padding:7px 8px}
+  :root #message-options:not(.paired,.manual-copy) .action-list button{gap:12px;padding:0 11px;font-size:14px;border-radius:10px}
+}
+@media(max-width:690px),(max-width:960px) and (max-height:480px){
+  :root #message-options::backdrop{background:var(--overlay);backdrop-filter:blur(6px)}
+  :root #message-options:not(.paired) .action-list button .icon{color:var(--primary)}
+  :root #message-options .action-list #action-recall .icon{color:var(--danger)}
+  :root #message-options #action-author{font-weight:550;color:var(--ink)}
+  :root #message-options #action-time{font-size:12px;color:var(--secondary)}
+}
+@media(max-width:690px) and (min-height:541px){
+  :root #message-options:not(.paired){--menu-width:310px;--radius:20px}
+  :root #message-options:not(.paired)[open]{gap:8px}
+  :root #message-options:not(.paired) #action-excerpt{line-height:1.45}
+  :root #message-options:not(.paired) #action-context{padding:14px}
+  :root #message-options:not(.paired) #action-photos{aspect-ratio:2.2}
+  :root #message-options:not(.paired) .action-list{padding:7px 6px;gap:3px}
+  :root #message-options:not(.paired) .action-list button{font-size:12px;gap:6px;background:none}
+  :root #message-options:not(.paired) .action-list button:active{background:var(--active)}
+  :root #message-options:not(.paired) .action-list button .icon{height:22px;width:22px}
+  #message-options #reaction-palette{padding:6px 10px}
+  #message-options #reaction-palette button{height:42px}
+}

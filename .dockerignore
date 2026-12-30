@@ -15,3 +15,5 @@ scripts
 tests
 coverage*
 tmp
+
+**/node_modules

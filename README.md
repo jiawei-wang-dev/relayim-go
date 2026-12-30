@@ -62,6 +62,20 @@ RELAYIM_FRONTEND_PORT=3100 node frontend/server.mjs
 
 打开 [本机演示](http://localhost:3100/#demo)，点照片下的评论数，再用「双端演示」模拟断线和补收。演示内容保存在页面内存，刷新后重置。这里指定 3100，避免与 Grafana 默认的 3000 端口冲突。
 
+### 从源码编译前端
+
+使用 Node.js 22 或更新版本和 npm，在仓库根目录运行。依赖来自公开的 npm 仓库，无需私有组件源或访问令牌。
+
+```sh
+npm ci --prefix frontend/client
+npm run check --prefix frontend/client
+npm run build --prefix frontend/client
+node --test frontend/*.test.js
+RELAYIM_FRONTEND_PORT=3100 node frontend/server.mjs
+```
+
+内置 Arc Pro 表情选择器不适用项目通用许可。[前端源码与许可说明](frontend/README.md) · [第三方声明](frontend/THIRD_PARTY_NOTICES.txt)
+
 ### 连接真实服务
 
 需要 Go 1.24.10、Docker Compose v2、Make、`curl`、`jq` 和 `openssl`。已有环境升级前先备份并阅读[迁移说明](migrations/README.md)。以下流程用于新建本机环境。
@@ -420,7 +434,3 @@ make e2e
 ## 设计边界
 
 RelayIM-Go 当前定位为本地可复现、学习和面试演示系统，基础设施采用单实例，Realtime 使用双节点。仓库附带轻量网页客户端，运行方式见 [Frontend](frontend/README.md)。当前版本只运行即时通信服务，历史迁移和账本读取继续保留。旧部署升级见[退役说明](docs/RELEASE_FREEZE.md#保留边界)。当前边界及验证范围见 [Limitations](docs/LIMITATIONS.md) 与 [Known issues](docs/KNOWN_ISSUES.md)。
-
-### 客户端依赖与许可
-
-前端业务代码位于 `frontend/`。仓库随附可直接运行的视图构建产物 `ui.js` 和 `ui.css`，不包含独立组件工程。集成的 Arc Pro 与 ReUI 授权组件不适用项目许可，详见[第三方声明](frontend/THIRD_PARTY_NOTICES.txt)。

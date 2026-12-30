@@ -61,6 +61,20 @@ RELAYIM_FRONTEND_PORT=3100 node frontend/server.mjs
 
 Open the [local demo](http://localhost:3100/#demo). Click the comments under the photo or open the paired simulation with **双端演示**. Disconnect the main view with **模拟断线**, reply from the other side and reconnect with **重连并补收**. Refreshing resets the conversation. The example uses port 3100 because Grafana defaults to 3000.
 
+### Build the client from source
+
+Run these commands at the repository root with Node.js 22+ and npm. All packages come from the public npm registry. No private registry or component token is required.
+
+```sh
+npm ci --prefix frontend/client
+npm run check --prefix frontend/client
+npm run build --prefix frontend/client
+node --test frontend/*.test.js
+RELAYIM_FRONTEND_PORT=3100 node frontend/server.mjs
+```
+
+The integrated Arc Pro emoji picker is excluded from project-wide licensing. See the [Arc Pro notice](frontend/client/ARC-PRO.txt) and [third-party notices](frontend/THIRD_PARTY_NOTICES.txt).
+
 ### Connect two accounts
 
 Use Go 1.24.10, Docker Compose v2, Make, `curl`, `jq` and `openssl`. Back up an existing installation and read the [migration notes](migrations/README.md) before upgrading. For a new local stack, create the environment file only if absent.

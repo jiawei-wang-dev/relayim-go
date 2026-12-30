@@ -284,20 +284,10 @@ function renderList() {
   renderInbox({
     sections:tab==='all' && !query,query:$('filter').value,onQuery:filterThreads,
     filter:tab,onFilter:value=>{if(tab!==value){tab=value;renderList();$('threads').scrollTop=0;}},
-    selectedId:active?.key ?? '', onSelect:key=>{const t=threads.get(key);if(t)select(t);},
+    items:list, current:active?.key, preferences, draw:avatar, showPreview:$('show-preview').checked,
+    open:select, manage:account ? manageConversation : undefined,
+    timeLabel:time=>calendarLabel(time,reference,true),
     empty:list.length?undefined:!query && tab==='all'?conversationStart(true):node('p','empty',query?'没有匹配的会话':blank[tab]),
-    filtered:list.map(t=>{
-      const pref=preferences.get(t.key) || {};
-      return {
-        id:t.key,sender:{name:t.name,color:t.color},draw:avatar,
-        starred:pref.pinned,muted:pref.muted,priority:t.mention?'high':undefined,
-        unread:pref.muted?undefined:t.unread || (pref.manualUnread?'·':undefined),
-        time:calendarLabel(t.time,reference,true),
-        dateTime:t.time && Number.isFinite(Date.parse(t.time))?t.time:undefined,
-        showPreview:$('show-preview').checked,draft:t.draft,preview:t.preview || (t.kind?'群聊':'私聊'),
-        manage:account?()=>manageConversation(t):undefined,
-      };
-    }),
   });
   restoreThreadFocus(focus);
 }

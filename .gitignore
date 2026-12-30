@@ -17,3 +17,6 @@ bin/
 data/
 .runtime/
 .tools/
+
+# Frontend build dependencies
+node_modules/

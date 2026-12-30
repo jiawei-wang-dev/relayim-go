@@ -1,0 +1,9 @@
+Arc Pro — Emoji Picker (arc/emoji-picker)
+Copyright (c) 2026 Elia Kuratli
+https://uiarc.dev/license
+
+These files are integrated into RelayIM as part of the end product.
+They are excluded from any project-wide open-source license and are not
+covered by the Arc MIT license. Do not redistribute them as a standalone
+component. See the Arc Pro license for seat requirements and reuse terms.
+Unicode data and annotations retain their separate Unicode License v3.

@@ -20,8 +20,36 @@ try{
   await once(server.stdout,'data');
   browser=await engine.launch({executablePath:engine===chromium?env.RELAYIM_CHROME_PATH || undefined:undefined});
   await checkPendingUpgrade();
+  await checkSourceViews();
   for(const [width,height] of [[1440,900],[390,844],[320,568],[768,900],[691,550],[640,360]])await check(width,height);
 }finally{await browser?.close();server.kill();}
+
+async function checkSourceViews(){
+  const p=await browser.newPage({viewport:{width:1280,height:800}});
+  p.setDefaultTimeout(8000);
+  try {
+    await p.goto(origin+'/#demo');
+    await p.locator('#threads .thread[aria-current=true]').waitFor();
+    assert.deepEqual(await p.locator('#threads .inbox-section').allTextContents(),['置顶','最近会话']);
+    const filter=p.locator('#filter');
+    await filter.fill('陈知夏');
+    await p.locator('#threads .thread').filter({hasText:'陈知夏'}).waitFor();
+    assert.equal(await p.locator('#threads .thread').count(),1);
+    await filter.press('ArrowDown');
+    await p.locator('#threads .thread:focus').press('Enter');
+    await p.locator('#chat-title').filter({hasText:'陈知夏'}).waitFor();
+
+    const draft=p.locator('#draft');
+    await draft.fill('周六见！');
+    await draft.evaluate(el=>el.setSelectionRange(2,2));
+    await p.locator('#sticker-toggle').click();
+    await p.locator('#stickers input').fill('海浪');
+    await p.locator('#stickers [role=gridcell]').filter({hasText:'🌊'}).first().click();
+    await p.locator('#stickers').waitFor({state:'hidden'});
+    assert.equal(await draft.inputValue(),'周六🌊见！');
+    console.log('PASS inbox groups, keyboard selection and Chinese emoji insertion');
+  } finally { await p.close(); }
+}
 
 async function checkPendingUpgrade(){
   const p=await browser.newPage();
