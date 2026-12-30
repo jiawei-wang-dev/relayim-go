@@ -17,7 +17,7 @@ const compact=s=>String(s || '').replace(/\s+/g,' ').slice(0,160);
 const remembered=new WeakMap();
 
 export function createChatTools(options) {
-  const {account,active,threads,keyOf,avatar,render,renderList,author,select,openContext,sendComment,canSend}=options;
+  const {account,active,threads,keyOf,avatar,render,renderList,author,select,openContext,sendComment,canSend,referenceText,fileOrder}=options;
   const library=$('library'),discussion=$('discussion'),editor=$('compose-action');
   let collection,threadView,editing,toastTimer;
   const sync=chatSync({...options,onPatch});
@@ -79,7 +79,10 @@ export function createChatTools(options) {
     $('mention-open').disabled=$('send').disabled;
     if(!group)draft.close();
     updateBadge();
-    if(threadView && isValid(threadView) && discussion.open)drawDiscussion(threadView);
+    if(threadView && discussion.open){
+      if(isValid(threadView))drawDiscussion(threadView);
+      else discussion.close();
+    }
   }
   async function openBoard(t){
     if(!t?.kind || !enabled() || t.readingBoard)return;
@@ -159,58 +162,132 @@ export function createChatTools(options) {
     $('action-save').querySelector('span').textContent=m.saved?'取消收藏':'收藏';
     $('action-comment').querySelector('span').textContent=m.isComment?'查看全部评论':'评论';
     bind('action-save',true,()=>save(t,m,!m.saved));
-    bind('action-comment',!discussion.open,()=>openThread(m));
+    bind('action-comment',!discussion.open || (isDocked() && !m.isComment),()=>openThread(m));
     bind('action-edit',m.mine && !m.attachmentOnly && !m.file && !m.photos,()=>openEditor('edit',t,m));
     bind('action-recall',m.mine,()=>openEditor('recall',t,m));
   }
-  function locate(t,m){
+  function locate(t,m,origin,rows){
     if(!t || !threads().has(t.key))return;
     const key=keyOf(m);
     for(const dialog of [library,discussion])dialog.close();
     if(t!==active() || !document.querySelector('.workspace').classList.contains('open') || document.querySelector('.workspace').classList.contains('feature-open'))select(t);
-    openContext(key);
+    openContext(key,origin,rows);
   }
-  function drawLibrary(s){
+  // Keep the list and focus in place until the requested context exists.
+  // A different search, tab, owner or selection invalidates this request.
+  async function locateSaved(s,t,m){
+    const key=keyOf(m);
+    if(!key || s.lookup?.key===key || !library.open || collection!==s)return;
+    const request={key};
+    s.lookup=request;
+    s.resume=undefined;
+    const current=()=>library.open && collection===s && account()===s.owner && s.lookup===request &&
+      threads().get(t.key)===t && s.items.some(item=>item.t===t && keyOf(item.m)===key && !item.m.recalled);
+    try{
+      let rows;
+      if(s.owner){
+        $('library-status').textContent='正在定位…';
+        const data=await sync.get(s.owner,'thread',{kind:'context',sessionId:t.key,messageId:key});
+        if(!current())return;
+        rows=data.items;
+        if(!rows.some(row=>String(row.messageId)===key && String(row.sessionId)===t.key))throw new Error();
+      }
+      if(!current())return;
+      // Retain only navigation data. Refresh message text when returning.
+      const origin={kind:s.kind,key,input:$('library-query').value,pages:s.pages,scroll:$('library-list').scrollTop};
+      locate(t,m,origin,rows);
+    }catch{
+      if(current())$('library-status').textContent='暂时无法定位，再点一次重试';
+    }finally{
+      if(s.lookup===request)s.lookup=undefined;
+    }
+  }
+  function drawLibrary(s,start){
     if(!s || s!==collection)return;
     const box=$('library-list'),filter=$('library-query').value.trim().toLocaleLowerCase();
-    const favorite=s.kind==='favorites';
-    box.replaceChildren();
+    const favorite=s.kind==='favorites',more=$('library-more');
+    const focus=document.activeElement;
+    const focused=box.contains(focus) && focus.closest('.library-item');
+    const index=focused && [...box.children].indexOf(focused);
+    const advance=focus===more && start!==undefined;
+    let same,firstAdded;
+    // Favorites can load before any corresponding conversation history.
+    // Number by session, including prior pages, before applying the text filter.
+    const files=new Map(),orders=new Map();
     for(const {t,m} of s.items){
+      if(!t || !m.file || m.recalled)continue;
+      if(!files.has(t))files.set(t,[]);
+      files.get(t).push(m);
+    }
+    box.replaceChildren();
+    for(const [i,{t,m}] of s.items.entries()){
       if(m.recalled || !t || ![t.name,m.content,m.author].some(field=>field?.toLocaleLowerCase().includes(filter)))continue;
       const item=node('div','library-item');
+      item.dataset.key=keyOf(m);
+      if(focused && item.dataset.key===focused.dataset.key)same=item;
+      if(advance && i>=start)firstAdded??=item;
       const btn=node('button','library-link'),face=node('span','avatar');
       avatar(face,t.name,t.color);
       const info=node('span','library-main');
+      if(m.file && !orders.has(t))orders.set(t,fileOrder(t,files.get(t)));
+      const label=m.file?referenceText(t,m,orders.get(t)):summary(m);
       info.append(node('strong','',t.name),node('time','',stamp(m.createdTime)),
-        node('span','',((m.author && !own(m))?m.author+' · ':'')+compact(summary(m))));
+        node('span','',((m.author && !own(m))?m.author+' · ':'')+compact(label)));
       btn.append(face,info);
       btn.title='定位到原消息';
-      btn.onclick=()=>locate(t,m);
+      btn.onclick=()=>locateSaved(s,t,m);
       item.append(btn);
       if(favorite){
         const remove=node('button','unsave');
         remove.setAttribute('aria-label','取消收藏');remove.title='取消收藏';
+        remove.setAttribute('aria-description',t.name+' · '+compact(label));
         remove.append($('library-open').querySelector('svg').cloneNode(true));
         remove.onclick=()=>save(t,m,false,s.owner);
         item.append(remove);
       }
       box.append(item);
     }
-    $('library-more').hidden=!s.more || s.loading;
-    $('library-status').textContent=s.loading?'正在同步…':box.children.length?'':filter?'没有匹配的消息':
-      favorite?'还没有收藏。在消息菜单里选择「收藏」。':'没有未读的 @ 提醒';
+    box.setAttribute('aria-busy',String(s.loading));
+    more.hidden=!(s.more || s.failed);
+    more.setAttribute('aria-disabled',String(s.loading));
+    more.textContent=s.loading?'加载中…':s.failed?'重试':filter?'继续查找':'加载更多';
+    let status='';
+    if(s.loading)status=more.hidden?'正在同步…':'';
+    else if(s.failed)status=favorite?'收藏加载失败':'提醒加载失败';
+    else if(!box.children.length){
+      if(filter)status=s.more?'已加载的消息中没有匹配项':'没有匹配的消息';
+      else if(s.more)status='此页没有可显示的消息';
+      else status=favorite?'还没有收藏。在消息菜单里选择「收藏」。':'没有未读的 @ 提醒';
+    }
+    $('library-status').textContent=status;
+    if(!library.open)return;
+    // After removal move to a normal link. Repeating Enter must never
+    // remove a second bookmark. Don't steal focus from a new query.
+    let next;
+    if(focused){
+      const item=same || box.children[Math.min(index,box.children.length-1)];
+      next=item?.querySelector(same && focus.matches('.unsave')?'.unsave':'.library-link') || $('library-query');
+    }else if(advance){
+      next=firstAdded?.querySelector('.library-link') || (more.hidden?$('library-query'):more);
+    }
+    if(next){
+      next.focus({preventScroll:true});
+      next.scrollIntoView({block:'nearest'});
+    }
   }
-  async function openLibrary(kind='favorites',more=false) {
+  async function openLibrary(kind='favorites',more=false,resume) {
     const owner=account(),fav=kind==='favorites';
     if(!enabled())return;
     if(!more){
-      collection={owner,kind,items:[]};
+      collection={owner,kind,items:[],pages:0,resume};
       $('library-title').textContent=fav?'我的收藏':'提到我';
-      $('library-query').value='';$('library-query').placeholder=fav?'搜索收藏、联系人或会话':'搜索未读提醒';
+      $('library-query').value=resume?.input || '';$('library-query').placeholder=fav?'搜索收藏、联系人或会话':'搜索未读提醒';
       for(const b of library.querySelectorAll('[data-library]'))b.setAttribute('aria-pressed',String(b.dataset.library===kind));
     }
     const s=collection;
     if(!s || s.loading)return;
+    const start=s.items.length;
+    s.lookup=undefined;
     s.loading=true;drawLibrary(s);
     if(!library.open)library.showModal();
     try{
@@ -228,13 +305,37 @@ export function createChatTools(options) {
         }
         s.more=data.hasMore;s.before=data.items.at(-1)?.cursor;
       }
-      s.loading=false;drawLibrary(s);
-    }catch(error){if(collection===s){s.loading=false;$('library-status').textContent=error.message;}}
+      s.pages++;
+      s.failed=false;s.loading=false;drawLibrary(s,more && !s.resume?start:undefined);
+      if(s.resume && library.open){
+        const pos=s.resume,list=$('library-list');
+        const item=list.querySelector('[data-key="'+CSS.escape(pos.key)+'"] .library-link');
+        if(!item && s.more && s.pages<pos.pages)return openLibrary(kind,true);
+        s.resume=undefined;
+        if(document.activeElement===$('library-query'))return;
+        list.scrollTop=pos.scroll;
+        if(item){
+          item.closest('.library-item').classList.add('last-hit');
+          item.focus({preventScroll:true});
+          item.scrollIntoView({block:'nearest'});
+        }else{
+          $('library-status').textContent='原消息已不在当前结果中';
+          $('library-query').focus({preventScroll:true});
+        }
+      }
+    }catch{
+      if(collection!==s || account()!==owner)return;
+      s.failed=true;s.loading=false;drawLibrary(s);
+    }
   }
   $('library-open').onclick=()=>openLibrary();
   for(const button of library.querySelectorAll('[data-library]'))button.onclick=()=>openLibrary(button.dataset.library);
   $('library-more').onclick=()=>openLibrary(collection.kind,true);
-  $('library-query').oninput=()=>drawLibrary(collection);
+  $('library-query').oninput=()=>{
+    if(!collection)return;
+    collection.lookup=collection.resume=undefined;
+    drawLibrary(collection);
+  };
   library.onclose=()=>{if(!library.open){collection=undefined;$('library-list').replaceChildren();}};
 
   function openEditor(action,t,m){
@@ -356,31 +457,50 @@ export function createChatTools(options) {
     const visible=[...rows.values()].filter(m=>!m.recalled).sort(comparePosition);
     $('discussion-title').textContent='消息评论'+(visible.length?' · '+Math.max(root.comments||0,visible.length):'');
     const origin=$('discussion-root');
-    origin.replaceChildren(node('strong','',author(root)),node('span','',compact(root.content)),node('small','','定位原消息 ↗'));
+    origin.replaceChildren(node('strong','',author(root)),node('span','',compact(referenceText(t,root))),node('small','','定位原消息 ↗'));
     if(root.photos?.length && !root.recalled){
       const tile=node('span','root-preview');
       tile.append(picture(root.photos[0]));origin.prepend(tile);
     }
     origin.disabled=!key || root.recalled;
     origin.onclick=()=>locate(t,root);
-    list.replaceChildren();
-    for(const m of visible){
-      const row=node('div','comment-item'),name=author(m);
-      const face=node('span','avatar');avatar(face,name,t.color);
-      const info=node('div','comment-info');
-      info.append(node('strong','',name),node('time','',stamp(m.createdTime)+(m.revision?' · 已编辑':'')),node('p','',m.content));
-      if(m.failed)info.append(node('small','',m.status+'，请在消息列表重试'));
-      row.append(face,info);
-      if(keyOf(m) && !m.failed && !root.sampleComments?.includes(m)){
-        const menu=node('button','comment-menu','•••');
-        menu.setAttribute('aria-label','评论操作');
-        menu.onclick=()=>{
-          const actual=t.messages.find(item=>keyOf(item)===keyOf(m)) || m;
-          options.showMenu(actual);
-        };
-        row.append(menu);
+    // Keep unchanged controls and selections alive during unrelated frames.
+    // Reconcile by message identity, never by comment text or list index.
+    const newest=new Map();
+    const focused=list.contains(document.activeElement)?document.activeElement.dataset?.commentKey:undefined;
+    for(const [index,m] of visible.entries()){
+      const key=keyOf(m) || m.clientMessageId;
+      const name=author(m);
+      const allowed=Boolean(keyOf(m) && !m.failed && !root.sampleComments?.includes(m));
+      const fields=[name,m.content,m.createdTime,m.revision,m.failed?m.status:'',allowed];
+      let item=state.nodes?.get(key);
+      if(!item || !fields.every((f,i)=>item.fields[i]===f)){
+        const row=node('div','comment-item');
+        const face=node('span','avatar');avatar(face,name,t.color);
+        const info=node('div','comment-info');
+        const time=node('time','',stamp(m.createdTime)+(m.revision?' · 已编辑':''));
+        if(m.createdTime)time.dateTime=m.createdTime;
+        info.append(node('strong','',name),time,node('p','',m.content));
+        if(m.failed)info.append(node('small','',m.status+'，请在消息列表重试'));
+        row.append(face,info);
+        if(allowed){
+          const menu=node('button','comment-menu','•••');
+          menu.dataset.commentKey=key;
+          menu.setAttribute('aria-label','评论操作');
+          menu.onclick=()=>options.showMenu(t.messages.find(current=>keyOf(current)===key) || m,row);
+          row.append(menu);
+        }
+        item={row,fields};
       }
-      list.append(row);
+      newest.set(key,item);
+      const at=list.children[index];
+      if(at!==item.row)list.insertBefore(item.row,at || null);
+    }
+    while(list.children.length>visible.length)list.lastElementChild.remove();
+    state.nodes=newest;
+    if(focused && !list.contains(document.activeElement)){
+      const replacement=newest.get(focused)?.row.querySelector('button') || discussion.querySelector('.dialog-head button');
+      replacement.focus({preventScroll:true});
     }
     if(!visible.length)list.append(node('p','empty',state.loading?'正在加载评论…':'还没有评论，来聊聊这条消息吧。'));
     $('discussion-more').hidden=!state.more;
@@ -419,6 +539,40 @@ export function createChatTools(options) {
       if(threadView===s)$('discussion-status').textContent=e.message;
     }finally{s.loading=false;}
   }
+  const sideBySide=matchMedia('(min-width:1080px)');
+  function isDocked(){return discussion.open && discussion.classList.contains('docked');}
+  function markDiscussion(){
+    const list=$('messages');
+    list.querySelector('.comment-source')?.classList.remove('comment-source');
+    if(!threadView || !isDocked())return;
+    const attr=threadView.owner?'data-message-id':'data-preview-id';
+    const row=list.querySelector('['+attr+'="'+CSS.escape(threadView.key)+'"]');
+    row?.classList.add('comment-source');
+    return row;
+  }
+  function presentDiscussion(){
+    const dock=sideBySide.matches;
+    const switching=discussion.open && isDocked()!==dock;
+    const focus=switching && discussion.contains(document.activeElement)?document.activeElement:undefined;
+    const top=$('discussion-scroll').scrollTop;
+    if(switching)discussion.close();
+    discussion.classList.toggle('docked',dock);
+    if(!discussion.open){
+      if(dock)discussion.show();else discussion.showModal();
+    }
+    if(switching){
+      $('discussion-scroll').scrollTop=top;
+      focus?.focus({preventScroll:true});
+    }
+    markDiscussion();
+    options.panelChanged();
+  }
+  function adaptDiscussion(){
+    if(discussion.open && isDocked()!==sideBySide.matches &&
+       !document.querySelector('dialog[open]:not(#discussion)'))presentDiscussion();
+  }
+  sideBySide.addEventListener('change',adaptDiscussion);
+  document.addEventListener('close',adaptDiscussion,true);
   function openThread(m) {
     const t=active();
     if(!enabled() || !t)return;
@@ -429,7 +583,7 @@ export function createChatTools(options) {
     comment.reset();
     $('discussion-status').textContent='';
     $('comment-text').value=remembered.get(t)?.get(key) || '';
-    discussion.showModal();
+    presentDiscussion();
     loadThread(threadView);
     drawDiscussion(threadView,true);
     if(!matchMedia('(max-width:690px)').matches)$('comment-text').focus({preventScroll:true});
@@ -468,7 +622,18 @@ export function createChatTools(options) {
   };
   discussion.onclose=()=>{
     if(discussion.open)return;
+    // Posting a comment can replace the opener. Give keyboard users the
+    // matching control only if the browser hasn't already restored focus.
+    if(threadView && isValid(threadView) && (document.activeElement===document.body || discussion.contains(document.activeElement)) &&
+       !document.querySelector('dialog[open]') && discussion.classList.contains('docked')){
+      const attr=threadView.owner?'data-message-id':'data-preview-id';
+      const row=$('messages').querySelector('['+attr+'="'+CSS.escape(threadView.key)+'"]');
+      (row?.querySelector('.thread-link') || row?.querySelector('.message-comment'))?.focus({preventScroll:true});
+    }
     threadView=undefined;comment.reset();$('comment-text').value='';
+    discussion.classList.remove('docked');
+    markDiscussion();
+    options.panelChanged();
     $('discussion-root').replaceChildren();$('discussion-root').onclick=null;$('discussion-list').replaceChildren();
   };
   function close(){
@@ -490,6 +655,6 @@ export function createChatTools(options) {
   setInterval(refresh,3200);
   document.addEventListener('visibilitychange',refresh);
   return {sync,enabled,demo,draw,ids,updateBadge,boardButton,bindActions,commentCount,openThread,save,
-    close,resetDraft:draft.reset,hideChoices:draft.close,toast};
+    resumeLibrary:pos=>openLibrary(pos.kind,false,pos),close,isDocked,markDiscussion,resetDraft:draft.reset,hideChoices:draft.close,toast};
 }
 

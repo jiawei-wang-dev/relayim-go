@@ -3,6 +3,7 @@ import https from 'node:https';
 import { readFile } from 'node:fs/promises';
 import { avatarTarget } from './avatar-proxy.mjs';
 
+const previewOnly = process.env.RELAYIM_FRONTEND_PREVIEW_ONLY === '1';
 const gateway = new URL(process.env.RELAYIM_FRONTEND_GATEWAY || 'http://127.0.0.1:8080');
 const realtime = new URL(process.env.RELAYIM_FRONTEND_REALTIME || 'ws://127.0.0.1:8083/ws/chat');
 const port = Number(process.env.RELAYIM_FRONTEND_PORT || 3000);
@@ -22,7 +23,7 @@ function request(target, options, onResponse) {
 
 const assets = {
   '/lake.svg': ['lake.svg','image/svg+xml'],
-  ...Object.fromEntries(['chat-content.js','chat-sync.js','chat-tools.js','mention-picker.js','transfers.js','appearance.js','chat.css','theme.css']
+  ...Object.fromEntries(['ui.js','ui.css','chat-content.js','chat-sync.js','chat-tools.js','mention-picker.js','transfers.js','appearance.js','chat.css','theme.css']
     .map(name=>['/'+name,[name,name.endsWith('.css')?'text/css':'text/javascript']])),
   '/shoreline.svg': ['shoreline.svg', 'image/svg+xml'],
   '/timeline.js': ['timeline.js', 'text/javascript'],
@@ -47,6 +48,13 @@ const assets = {
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, origin);
+  // The isolated walkthrough serves the same assets, without forwarding
+  // credentials, uploads or avatar requests to any other local service.
+  if(previewOnly && (url.pathname.startsWith('/api/') || url.pathname==='/avatar-object')){
+    res.writeHead(503,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
+    res.end(JSON.stringify({message:'本机预览未连接账号服务，请使用免登录体验。'}));
+    return;
+  }
   if (url.pathname === '/avatar-object') {
     const allowedOrigins = [origin, `http://127.0.0.1:${port}`];
     if (!['GET','PUT'].includes(req.method) || req.headers.origin && !allowedOrigins.includes(req.headers.origin)) { res.writeHead(403).end(); return; }
@@ -118,6 +126,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.on('upgrade', (req, socket, head) => {
+  if(previewOnly){socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');return;}
   const allowedOrigins = [origin, `http://127.0.0.1:${port}`];
   const protocols = (req.headers['sec-websocket-protocol'] || '').split(',').map((value) => value.trim());
   const token = protocols.find((value) => /^bearer\.[\w.-]+$/.test(value))?.slice(7);

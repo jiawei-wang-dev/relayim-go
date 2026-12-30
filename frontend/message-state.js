@@ -42,6 +42,15 @@ export function applyReadCursor(messages, cursor) {
   }
 }
 
+// Don't mark a clipped edge as read. For a long message that cannot fit
+// in one screen, require a substantial portion of the reading area instead.
+export function readableBubble(box,viewport){
+  const height=box.bottom-box.top;
+  const available=viewport.bottom-viewport.top;
+  const shown=Math.min(box.bottom,viewport.bottom)-Math.max(box.top,viewport.top);
+  return height>0 && available>0 && shown>0 && shown+1>=(height<=available?height:available*.75);
+}
+
 export function latestVisibleIncoming(messages, visibleIDs) {
   return messages.filter((message) => !message.mine && visibleIDs.has(message.messageId))
     .reduce((cursor, message) => advancePosition(cursor, message), undefined);
@@ -53,4 +62,46 @@ export async function persistAndAcknowledge(store, owner, sessionID, rows, ackno
   const cursor = String(rows.at(-1).messageId);
   await store.save(owner, sessionID, rows, cursor);
   await acknowledge(cursor);
+}
+
+// Pull can overlap both the unread window and live delivery. Only the recipient of
+// a direct message can confirm delivery. The queue and server deduplicate retries.
+export function offlineDeliveries(thread, owner, rows) {
+  if (thread.kind !== 0 || !thread.peer) return [];
+  const ids = new Set();
+  for (const row of rows) {
+    const sender = String(row.senderId), key = String(row.messageId);
+    if (row.sessionType !== 0 || String(row.sessionId) !== thread.key) continue;
+    if (sender === String(owner) || sender !== String(thread.peer)) continue;
+    if (/^[1-9]\d*$/.test(sender) && /^[1-9]\d*$/.test(key)) ids.add(key);
+  }
+  return [...ids];
+}
+
+// Ordinals identify otherwise indistinguishable files in the currently
+// loaded conversation. Keep order independent of the sidebar's reverse sort.
+// A message can occur in both a history page and the active search window.
+export function fileOrdinals(rows,keyOf){
+  const unique=new Map();
+  for(const row of rows){
+    if(row.file || row.recalled)unique.set(keyOf(row) || row,row);
+  }
+  const groups=new Map(),ordinals=new Map();
+  for(const row of unique.values()){
+    if(!row.file || row.recalled)continue;
+    const name=row.file.name.normalize('NFC');
+    if(!groups.has(name))groups.set(name,[]);
+    groups.get(name).push(row);
+  }
+  for(const group of groups.values()){
+    if(group.length<2)continue;
+    group.sort(comparePosition).forEach((row,i)=>ordinals.set(keyOf(row) || row,i+1));
+  }
+  return ordinals;
+}
+
+// Context belongs to the local view. Never include a page-relative number
+// in message content, the original filename or a quoted message's identity.
+export function fileReference(row,ordinal){
+  return ordinal && row.file && !row.recalled ? '第 '+ordinal+' 份 · '+row.file.name : row.content;
 }

@@ -59,7 +59,7 @@ export class ReceiptQueue {
       }
       await this.store.deleteReceipt(this.owner, key);
       this.rows.delete(key);
-      if (!frame.success) this.onError(new Error(frame.code || '回执被拒绝'));
+      if (!frame.success) this.onError(new Error(frame.code || '回执被拒绝'), row);
     });
   }
   close() { this.closed = true; clearInterval(this.timer); }

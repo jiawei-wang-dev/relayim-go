@@ -41,6 +41,13 @@ export class FrameQueue {
   }
 }
 
+// Called only for an outgoing row returned by History or Chat Context.
+// The context endpoint omits receipt flags. Omission is not a retraction.
+export function confirmedStatus(row,known){
+  if(row.read===true || known?.status==='已读')return '已读';
+  if(row.delivered===true || known?.status==='已送达')return '已送达';
+  return '已发送';
+}
 export function recordDelivery(thread, messageID) {
   thread.delivered ||= new Set();
   thread.delivered.add(String(messageID));

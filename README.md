@@ -27,7 +27,9 @@ RelayIM-Go 是一个基于 Go 和 go-zero 的即时通信系统，包含分布�
 
 *本地演示 · 「大洋路周末计划」群里，大家在照片下讨论拍摄地点，约好集合时间，再把行程文件发到群里。*
 
-### 从最早版本到现在
+[消息操作](docs/assets/showcase/desktop/menu.png) · [中文表情搜索](docs/assets/showcase/desktop/emoji.png) · [手机群聊](docs/assets/showcase/mobile/group.png) · [手机查找消息](docs/assets/showcase/mobile/search.png)
+
+### 聊天界面演进（历史版本）
 
 ![四版手机聊天界面对比，从文字对话、蓝白版图文消息到海岸照片群聊，再到支持收藏、评论和群提醒的定版](docs/assets/relayim-chat-evolution.png)
 
@@ -418,3 +420,7 @@ make e2e
 ## 设计边界
 
 RelayIM-Go 当前定位为本地可复现、学习和面试演示系统，基础设施采用单实例，Realtime 使用双节点。仓库附带轻量网页客户端，运行方式见 [Frontend](frontend/README.md)。当前版本只运行即时通信服务，历史迁移和账本读取继续保留。旧部署升级见[退役说明](docs/RELEASE_FREEZE.md#保留边界)。当前边界及验证范围见 [Limitations](docs/LIMITATIONS.md) 与 [Known issues](docs/KNOWN_ISSUES.md)。
+
+### 客户端依赖与许可
+
+前端业务代码位于 `frontend/`。仓库随附可直接运行的视图构建产物 `ui.js` 和 `ui.css`，不包含独立组件工程。集成的 Arc Pro 与 ReUI 授权组件不适用项目许可，详见[第三方声明](frontend/THIRD_PARTY_NOTICES.txt)。

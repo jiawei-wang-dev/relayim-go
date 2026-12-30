@@ -71,3 +71,23 @@ test('failed receipt persistence never sends and transport unavailability does n
   f.queue.send = () => { throw new Error('closed queue sent work'); };
   await f.queue.tick();
 });
+
+test('only a matching permanent rejection identifies the affected conversation and read position',async()=>{
+  const f=fixture();
+  const results=[];
+  f.queue.onError=(error,row)=>results.push([error.message,row.type,row.sessionId,row.messageId,row.createdTime]);
+  await f.queue.enqueue('read_ack','2','100',createdTime);
+  await f.queue.enqueue('read_ack','2','120',createdTime);
+  await f.queue.enqueue('read_ack','3','130',createdTime);
+  const result={type:'read_ack_result',sessionId:'2',messageId:'120',success:false,code:'READ_ACK_FORBIDDEN'};
+  await f.queue.handle({...result,messageId:'100'});
+  await f.queue.handle({...result,type:'read_ack_ack',success:true,code:''});
+  await f.queue.handle({...result,code:'DEPENDENCY_UNAVAILABLE'});
+  assert.deepEqual(results,[]);
+  assert.equal(f.persisted.size,2);
+  await f.queue.handle(result);
+  await f.queue.handle(result);
+  assert.deepEqual(results,[['READ_ACK_FORBIDDEN','read_ack','2','120',createdTime]]);
+  assert.equal(f.persisted.size,1);
+  assert.equal(f.queue.rows.get('read_ack:3').messageId,'130');
+});

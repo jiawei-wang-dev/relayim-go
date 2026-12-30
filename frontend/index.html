@@ -2,12 +2,12 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
-<title>RelayIM · 消息</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/timeline.css"><link rel="stylesheet" href="/chat.css"><link rel="stylesheet" href="/theme.css">
+<title>RelayIM · 消息</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/timeline.css"><link rel="stylesheet" href="/chat.css"><link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/ui.css">
 </head>
 <body>
 <div class="workspace" hidden>
   <nav class="rail" aria-label="工作区">
-    <div class="mark" aria-label="RelayIM"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="13" fill="#087f70"/><g fill="none" stroke-width="5" stroke-linecap="round"><path stroke="#90f2d0" d="M10 25V15a5 5 0 0 1 10 0v10a5 5 0 0 0 10 0V15"/><path stroke="#fff" d="M10 28v-4a5 5 0 0 1 5-5h10a5 5 0 0 0 5-5v-2"/></g></svg></div>
+    <div class="mark" aria-label="RelayIM"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="13" fill="var(--solid)"/><path fill="var(--logo-mint)" d="M11 9h13a6 6 0 0 1 6 6v5a6 6 0 0 1-6 6h-4l-7 5v-5h-2a5 5 0 0 1-5-5v-7a5 5 0 0 1 5-5Z"/><path fill="#fff" d="M18 14h10a6 6 0 0 1 6 6v4a6 6 0 0 1-6 6v4l-6-4h-4a6 6 0 0 1-6-6v-4a6 6 0 0 1 6-6Z"/><path stroke="var(--solid)" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" d="m17.5 24 3.5-4 3.5 3 3.5-4"/></svg></div>
     <button id="home" data-label="消息" class="rail-button current" data-tip="消息" aria-label="消息"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.6a9 9 0 0 1-12.5 8.3L3 21l1.3-5A9 9 0 1 1 21 11.6ZM8 10h8m-8 4h5"/></svg></button>
     <button id="reload" class="rail-button" data-tip="刷新会话" aria-label="刷新会话"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6m6-1a8.5 8.5 0 1 0 0 6"/></svg></button>
     <button id="social-open" data-label="通讯录" class="rail-button" data-tip="通讯录与好友申请" aria-label="通讯录"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 20v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2m10-13a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0Zm4-3a3.5 3.5 0 0 1 0 7m1 3a5 5 0 0 1 5 5v1"/></svg></button>
@@ -19,10 +19,12 @@
   </nav>
   <aside class="inbox" id="inbox">
     <div class="inbox-head"><div class="inbox-title"><h1>消息</h1><span id="total-unread" hidden></span><button id="new-chat" title="发起聊天" aria-label="发起聊天"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h6m7-2 4 4-10 10-5 1 1-5z"/></svg></button></div>
-      <label class="search"><span aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6"/></svg></span><input id="filter" type="search" placeholder="搜索会话" aria-label="搜索会话"><kbd>⌘ K</kbd></label>
-      <div class="tabs" aria-label="会话筛选"><button data-tab="all" aria-pressed="true">全部</button><button data-tab="unread" aria-pressed="false">未读</button><button data-tab="group" aria-pressed="false">群聊</button><button data-tab="hidden" aria-pressed="false">已隐藏</button></div>
+      <div id="inbox-search"></div>
+      <div id="tabs-host"></div>
     </div>
     <div id="threads"></div>
+    <button id="directory-retry" type="button" hidden>部分会话加载失败 · 重试</button>
+    <button id="undo-hidden" type="button" aria-live="polite" hidden></button>
     <button id="notification-live" type="button" hidden>有新通知，点击查看</button>
     <footer><span class="dot"></span><span id="connection">演示模式</span><button id="connect">连接账号 ↗</button></footer>
   </aside>
@@ -34,18 +36,31 @@
       <button type="button" id="chat-avatar" class="avatar" aria-label="查看会话资料"></button>
       <div class="chat-identity"><h2 id="chat-title"></h2><p id="chat-subtitle"></p></div>
       <div class="chat-actions">
+        <button id="participant-stack" hidden type="button" aria-label="查看群成员"></button>
         <button id="peer-toggle" aria-expanded="false" aria-controls="peer" title="双端演示 · 本地模拟" aria-label="双端演示"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 18H4a2 2 0 0 1-2-2V6q0-2 2-2h12q2 0 2 2v1M6 21h4m-2-3v3m6-11h6q2 0 2 2v8q0 2-2 2h-6q-2 0-2-2v-8q0-2 2-2ZM17 19h.1"/></svg><span id="peer-label">双端演示</span></button>
-        <button id="message-search" type="button" hidden aria-label="搜消息" title="搜索聊天记录"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6"/></svg></button>
+        <button id="message-search" type="button" hidden aria-label="搜消息" aria-keyshortcuts="Meta+F Control+F" title="搜索聊天记录 · ⌘ / Ctrl + F"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6"/></svg></button>
         <button id="members" type="button" hidden aria-label="群成员" title="群成员"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 19v-1a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v1m9.5-12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0Zm4-3a3.5 3.5 0 0 1 0 7m1 3a5 5 0 0 1 5 5"/></svg></button>
         <button id="conversation-manage" type="button" hidden aria-label="会话管理" title="会话管理"><svg class="icon dots" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.15m6.75 0h.15m6.75 0h.15"/></svg></button>
         <button id="info-toggle" aria-label="会话信息" title="会话信息" aria-controls="info"><svg class="icon panel-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2Zm9 0v18"/></svg><svg class="icon dots" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.15m6.75 0h.15m6.75 0h.15"/></svg></button>
       </div>
     </header>
+    <nav id="context-nav" aria-label="消息定位" hidden>
+      <button id="return-context" type="button">‹ 返回搜索</button>
+      <span id="context-label"></span>
+      <span id="match-nav" role="group" aria-label="切换搜索结果" hidden>
+        <button type="button" id="match-prev" aria-label="上一条搜索结果" title="上一条结果"></button>
+        <output id="match-index" aria-live="polite"></output>
+        <button type="button" id="match-next" aria-label="下一条搜索结果" title="下一条结果"></button>
+      </span>
+      <button id="reading-back" type="button">回到原位置</button>
+    </nav>
     <button id="announcement" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l11-5v15L8 14H4a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1Zm4 0v5m-3 0 2 6h3l-2-6m13-5v5"/></svg><strong>群公告</strong><span id="announcement-text"></span><span aria-hidden="true">›</span></button>
     </div>
     <aside id="info" hidden aria-label="会话信息">
-      <header><h3 id="info-title">会话信息</h3><button id="info-close" aria-label="关闭会话信息">×</button></header>
+      <header><span id="info-picture" aria-hidden="true" class="avatar"></span><div class="info-identity"><h3 id="info-title">会话信息</h3><p id="info-name"></p></div><button id="info-close" aria-label="关闭会话信息"></button></header>
+      <div id="info-tabs" hidden></div>
       <div id="info-content"></div>
+      <button type="button" id="info-back">返回聊天</button>
     </aside>
     <aside id="peer" hidden aria-label="模拟对端">
       <header><span class="avatar" id="peer-avatar"></span><div><strong id="peer-title"></strong><small>模拟对端</small></div><button type="button" id="peer-close" aria-label="关闭对端">×</button></header>
@@ -60,24 +75,22 @@
       </section>
     </aside>
     <section class="transcript" aria-label="聊天记录">
-      <button id="unread-jump" type="button" hidden>首条未读</button>
       <button id="older" hidden>加载更早消息</button>
-      <button id="latest" hidden>返回最新消息</button>
       <div id="messages" role="log" aria-label="消息"></div>
-      <button id="new-messages" type="button" hidden>有新消息 ↓</button>
     </section>
+    <div class="jump-actions">
+        <button id="unread-jump" aria-live="polite" type="button" hidden>首条未读</button>
+        <button id="new-messages" type="button" aria-live="polite" hidden>有新消息 ↓</button>
+        <button id="latest" type="button" hidden>回到最新 ↓</button>
+    </div>
     <form class="composer" id="composer">
       <p id="recovery-status" role="status" hidden></p>
       <div id="reply-preview" hidden>
         <div><strong id="reply-author"></strong><p id="reply-text"></p></div>
         <button id="cancel-reply" aria-label="取消引用" title="取消引用" type="button">×</button>
       </div>
-      <div id="stickers" class="stickers" aria-label="表情包" hidden></div>
       <div id="mention-choices" class="mention-choices" role="listbox" aria-label="提醒群成员" hidden></div>
-      <div class="compose-box">
-        <input id="attachment" type="file" hidden>
-        <button type="button" id="attach" aria-label="添加本地附件" title="添加图片或文件 · 仅本地演示"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m20 11-8 8a6 6 0 0 1-8.5-8.5l7.2-7.2a4 4 0 1 1 5.7 5.7l-7.2 7.2a2 2 0 1 1-2.8-2.8l6.6-6.6"/></svg></button><button id="sticker-toggle" type="button" aria-label="表情包" aria-controls="stickers" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM8 14q4 5 8 0M9 9v.5M15 9v.5"/></svg></button><button type="button" id="mention-open" aria-label="提醒群成员" title="提醒群成员" aria-controls="mention-choices" aria-expanded="false" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm0-4v6a2.8 2.8 0 0 0 5.5-.4A9.5 9.5 0 1 0 17 20"/></svg></button><textarea id="draft" rows="1" maxlength="2000" aria-label="消息内容" placeholder="发消息…" title="Enter 发送，Shift + Enter 换行"></textarea>
-      <button id="send" type="submit" aria-label="发送"><span>发送</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 10 22 2l-8 20-3-9zM11 13 22 2"/></svg></button></div>
+      <div class="compose-box"></div>
       <p id="notice" role="status"></p>
     </form>
   </main>
@@ -119,18 +132,27 @@
   <form method="dialog" class="dialog-head"><h2>个人资料</h2><button aria-label="关闭资料">×</button></form>
   <div id="profile-body"></div>
 </dialog>
-<dialog id="message-options" aria-labelledby="action-author">
-  <form method="dialog" class="dialog-head"><h2 id="action-author"></h2><button aria-label="关闭消息操作">×</button></form>
-  <p id="action-excerpt"></p>
-  <div id="reaction-palette" aria-label="选择表情回应"></div>
-  <button id="action-reply" type="button"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5-7 7 7 7v-4q9-1 13 5Q22 8 9 9Z"/></svg>引用回复</button>
-  <button id="action-comment" type="button" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-7l-5 3v-3a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3Zm2 5h8m-8 4h5"/></svg><span>评论</span></button>
-  <button id="action-save" type="button" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4a1.5 1.5 0 0 1 1.5-1.5h9A1.5 1.5 0 0 1 18 4v17l-6-4-6 4Z"/></svg><span>收藏</span></button>
-  <button id="action-copy" type="button"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 8h10q2 0 2 2v10q0 2-2 2H9q-2 0-2-2V10q0-2 2-2ZM3 15V4q0-2 2-2h10"/></svg>复制文字</button>
-  <button id="action-details" type="button"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 7v.2m0 4V17"/></svg>消息详情</button>
-  <button id="action-edit" type="button" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4m-2-6a2 2 0 0 1 3 3L8 18l-5 2 1.5-5Z"/></svg>编辑消息</button>
-  <button id="action-recall" type="button" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 4-5 5 5 5M3 9h11a6 6 0 0 1 0 12h-3"/></svg>撤回消息</button>
-  <p id="action-error" role="status"></p>
+<dialog id="message-options" aria-label="消息操作" aria-describedby="action-author action-time action-excerpt" autofocus>
+  <section id="action-context">
+    <form method="dialog">
+      <span class="avatar" id="action-avatar" aria-hidden="true"></span>
+      <strong id="action-author"></strong><time id="action-time"></time>
+      <button aria-label="关闭消息操作"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+    </form>
+    <p id="action-excerpt"></p>
+    <div id="action-photos" class="album" aria-hidden="true"></div>
+    <p id="action-error" role="status"></p>
+  </section>
+  <div id="reaction-palette" role="group" aria-label="选择表情回应"></div>
+  <div class="action-list" role="group" aria-label="可用操作">
+    <button id="action-reply" type="button"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5-7 7 7 7v-4q9-1 13 5Q22 8 9 9Z"/></svg>引用回复</button>
+    <button id="action-comment" type="button" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-7l-5 3v-3a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3Zm2 5h8m-8 4h5"/></svg><span>评论</span></button>
+    <button id="action-save" type="button" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4a1.5 1.5 0 0 1 1.5-1.5h9A1.5 1.5 0 0 1 18 4v17l-6-4-6 4Z"/></svg><span>收藏</span></button>
+    <button id="action-copy" type="button"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 8h10q2 0 2 2v10q0 2-2 2H9q-2 0-2-2V10q0-2 2-2ZM3 15V4q0-2 2-2h10"/></svg>复制文字</button>
+    <button id="action-details" type="button"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 7v.2m0 4V17"/></svg>消息详情</button>
+    <button id="action-edit" type="button" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4m-2-6a2 2 0 0 1 3 3L8 18l-5 2 1.5-5Z"/></svg>编辑消息</button>
+    <button id="action-recall" type="button" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 4-5 5 5 5M3 9h11a6 6 0 0 1 0 12h-3"/></svg>撤回消息</button>
+  </div>
 </dialog>
 <dialog id="library" aria-labelledby="library-title">
   <form method="dialog" class="dialog-head"><h2 id="library-title">我的收藏</h2><button aria-label="关闭收藏">×</button></form>
@@ -192,22 +214,24 @@
 </dialog>
 <dialog id="file-view" aria-label="文件详情">
   <form method="dialog" class="dialog-head"><h2>文件详情</h2><button aria-label="关闭文件">×</button></form>
-  <h3 id="file-name"></h3><pre id="file-text"></pre><button type="button" class="primary" id="file-retry" hidden>重新获取</button><a id="download-file" class="primary">下载文件</a>
+  <h3 id="file-name"></h3><p id="file-source"></p><pre id="file-text"></pre><button type="button" class="primary" id="file-retry" hidden>重新获取</button><a id="download-file" class="primary">下载文件</a>
+  <button type="button" id="file-back">返回</button>
 </dialog>
+<dialog id="stickers" aria-label="表情"></dialog>
 <dialog id="search-dialog" aria-labelledby="search-title">
-  <div class="dialog-head"><h2 id="search-title">搜索会话消息</h2><button id="search-close" type="button" aria-label="关闭搜索">×</button></div>
-  <form id="message-search-form"><label>消息关键词<input name="query" type="search" autocomplete="off" placeholder="输入关键词" required maxlength="120"></label><button type="submit">搜索</button></form>
+  <div class="dialog-head"><h2 id="search-title">搜索会话消息</h2><button id="search-close" type="button" aria-label="关闭搜索"></button></div>
+  <form id="message-search-form"></form>
   <div class="tabs" id="search-kinds" aria-label="消息类型" hidden>
     <button data-kind="all" type="button" aria-pressed="true">全部</button>
     <button data-kind="photos" type="button" aria-pressed="false">照片</button>
     <button data-kind="file" type="button" aria-pressed="false">文件</button>
   </div>
-  <p id="search-status" role="status"></p><div id="search-results"></div>
+  <p id="search-status" role="status"></p><div id="search-results" role="listbox" aria-label="搜索结果"></div>
   <button id="search-more" type="button" hidden>继续查找更早消息</button>
 </dialog>
 <main id="login" class="auth-page" aria-labelledby="auth-title">
   <section class="auth-intro" aria-labelledby="auth-brand">
-    <div class="auth-brand"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="13" fill="#087f70"/><g fill="none" stroke-width="5" stroke-linecap="round"><path stroke="#90f2d0" d="M10 25V15a5 5 0 0 1 10 0v10a5 5 0 0 0 10 0V15"/><path stroke="#fff" d="M10 28v-4a5 5 0 0 1 5-5h10a5 5 0 0 0 5-5v-2"/></g></svg>RelayIM</div>
+    <div class="auth-brand"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="13" fill="var(--solid)"/><path fill="var(--logo-mint)" d="M11 9h13a6 6 0 0 1 6 6v5a6 6 0 0 1-6 6h-4l-7 5v-5h-2a5 5 0 0 1-5-5v-7a5 5 0 0 1 5-5Z"/><path fill="#fff" d="M18 14h10a6 6 0 0 1 6 6v4a6 6 0 0 1-6 6v4l-6-4h-4a6 6 0 0 1-6-6v-4a6 6 0 0 1 6-6Z"/><path stroke="var(--solid)" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" d="m17.5 24 3.5-4 3.5 3 3.5-4"/></svg>RelayIM</div>
     <div class="story"><h1 id="auth-brand">下一站，海边见。</h1>
       <div class="story-chat"><i class="avatar" data-face="0"></i><span>到灯塔了，风刚刚好！</span></div>
       <div class="story-chat answer"><span>回头看，我在你后面 👋</span><i class="avatar" data-face="1"></i></div>
@@ -221,7 +245,13 @@
     </div>
     <p class="auth-help">登录 RelayIM，继续上次的对话。</p>
     <label>账号<input name="account" placeholder="邮箱或手机号" autocomplete="username" required></label>
-    <label id="auth-password">密码<input name="password" type="password" placeholder="输入密码" autocomplete="current-password" required></label>
+    <div id="auth-password" class="secret-field">
+      <label for="auth-secret">密码</label>
+      <input id="auth-secret" name="password" type="password" placeholder="输入密码" autocomplete="current-password" required>
+      <button type="button" id="show-password" aria-controls="auth-secret" aria-label="显示密码" title="显示密码">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12-2 22 12Q12 26 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="secret-slash" d="M4 4L20 20"/></svg>
+      </button>
+    </div>
     <label id="auth-confirm" hidden>确认密码<input name="confirmPassword" type="password" autocomplete="new-password" disabled></label>
     <label id="auth-nickname" hidden>昵称<input name="nickname" maxlength="64" disabled></label>
     <label id="auth-code" hidden>验证码<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" disabled><button id="send-code" type="button">获取验证码</button></label>
@@ -229,8 +259,8 @@
     <button id="sign-in" type="submit">登录</button>
     <button id="sign-out" type="button" hidden>退出账号</button>
     <div class="auth-demo">
-      <button id="enter-demo" type="button">免登录体验 RelayIM <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
-      <small>本地模拟双端聊天，刷新后重置</small>
+      <button id="enter-demo" type="button" aria-describedby="demo-hint"><span class="demo-faces" aria-hidden="true"><i data-face="0"></i><i data-face="3"></i><i data-face="1"></i></span>免登录体验 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
+      <small id="demo-hint">本地模拟双端聊天，刷新后重置</small>
     </div>
   </form></div>
 </main>
@@ -243,7 +273,7 @@
 </dialog>
 <dialog id="conversation-settings" aria-labelledby="conversation-title">
   <div class="dialog-head"><h2 id="conversation-title">会话管理</h2><button id="conversation-close" type="button" aria-label="关闭会话管理">×</button></div>
-  <p>仅保存本账号在此浏览器的偏好。手动未读是本地书签，不回退已读位置；免打扰隐藏数字徽标，不中断接收或同步；隐藏不删除消息、草稿或待发项。</p>
+  <p>会话设置仅对本浏览器的当前账号生效。</p>
   <div id="conversation-options"></div><p id="conversation-notice" role="status"></p>
 </dialog>
 <script type="module" src="/app.js"></script>

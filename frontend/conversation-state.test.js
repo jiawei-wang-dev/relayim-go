@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FrameQueue, sendFailure, recordDelivery, applyReceipts, collectSummaries, capHistory } from './conversation-state.js';
+import { FrameQueue, confirmedStatus, sendFailure, recordDelivery, applyReceipts, collectSummaries, capHistory } from './conversation-state.js';
 import { wireBody, parseWire } from './wire.js';
 
 test('history cap keeps active window and pending work and signals both paging directions', () => {
@@ -45,4 +45,14 @@ test('social numeric ID arrays are exact without converting message or applicati
   const body=wireBody({creatorId:'726913028331520001',memberIds:['726913028331520002'],inviteeIds:['726913028331520003'],receiveuserIds:['726913028331520004'],content:'123'});
   assert.match(body,/"memberIds":\[726913028331520002\]/);assert.match(body,/"receiveuserIds":\["726913028331520004"\]/);
   assert.equal(parseWire(body).content,'123');
+});
+
+test('server history and quote context present the strongest known receipt only',()=>{
+  assert.equal(confirmedStatus({}), '已发送');
+  assert.equal(confirmedStatus({}, {status:'发送超时'}), '已发送');
+  assert.equal(confirmedStatus({delivered:true}), '已送达');
+  assert.equal(confirmedStatus({read:true}, {status:'已送达'}), '已读');
+  assert.equal(confirmedStatus({delivered:true}, {status:'已读'}), '已读');
+  assert.equal(confirmedStatus({}, {status:'已送达'}), '已送达');
+  assert.equal(confirmedStatus({}, {status:'已读'}), '已读');
 });

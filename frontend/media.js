@@ -127,19 +127,25 @@ viewer.onkeydown=e=>{
 };
 // Keep native two-finger zoom and vertical panning available in the lightbox.
 const stage=$('photo-stage');
-let touch;
-stage.addEventListener('touchstart',event=>{
-  touch=event.touches.length===1?event.touches[0]:undefined;
-},{passive:true});
-stage.addEventListener('touchcancel',()=>{touch=undefined;});
-stage.addEventListener('touchend',event=>{
-  const start=touch;
-  touch=undefined;
-  if(!start || gallery.length<2 || window.visualViewport?.scale>1)return;
-  const end=event.changedTouches[0];
-  const x=end.clientX-start.clientX;
-  if(Math.abs(x)>44 && Math.abs(x)>Math.abs(end.clientY-start.clientY)*1.5)show(current+(x>0?-1:1));
-},{passive:true});
+function swipeSurface(surface,dialog,slide){
+  let touch;
+  surface.addEventListener('touchstart',event=>{
+    touch=event.touches.length===1 && !event.target.closest('button') && !(window.visualViewport?.scale>1)?event.touches[0]:undefined;
+  },{passive:true});
+  surface.addEventListener('touchcancel',()=>{touch=undefined;});
+  surface.addEventListener('touchend',event=>{
+    const start=touch;
+    touch=undefined;
+    if(!start || window.visualViewport?.scale>1)return;
+    const end=event.changedTouches[0];
+    const x=end.clientX-start.clientX;
+    const y=end.clientY-start.clientY;
+    if(y>64 && y>Math.abs(x)*1.6 && matchMedia('(max-width:690px)').matches)dialog.close();
+    else if(slide && Math.abs(x)>44 && Math.abs(x)>Math.abs(y)*1.5)slide(x);
+  },{passive:true});
+}
+swipeSurface(stage,viewer,x=>{if(gallery.length>1)show(current+(x>0?-1:1));});
+swipeSurface($('discussion').querySelector('.dialog-head'),$('discussion'));
 export function photoGrid(photos,sidebar=false){
   const grid=document.createElement('div');
   grid.className=sidebar?'strip':'album';
@@ -163,18 +169,19 @@ function closeFile(){
   fileRequest?.abort();fileRequest=undefined;fileViewed=undefined;
   const a=$('download-file');
   if(a.hasAttribute('href')){URL.revokeObjectURL(a.href);urls.delete(a.href);a.removeAttribute('href');}
-  $('file-text').textContent=$('file-name').textContent='';
+  $('file-text').textContent=$('file-name').textContent=$('file-source').textContent='';
 }
 $('file-view').addEventListener('close',()=>{if(!$('file-view').open)closeFile();});
-async function openFile(file) {
+async function openFile(file,source) {
   closeFile();
   const a=$('download-file'),text=$('file-text'),viewer=$('file-view');
   fileViewed=file;
   const request=fileRequest=new AbortController();
   const valid=()=>fileRequest===request && viewer.open;
   $('file-name').textContent=file.name;
+  $('file-source').textContent=source;
   $('file-retry').hidden=a.hidden=true;
-  $('file-retry').onclick=()=>openFile(file);
+  $('file-retry').onclick=()=>openFile(file,source);
   text.textContent='正在获取文件…';
   if(!viewer.open)viewer.showModal();
   try {
@@ -191,7 +198,7 @@ async function openFile(file) {
     $('file-retry').hidden=false;
   }
 }
-export function fileButton(file){
+export function fileButton(file,{author,date,time,ordinal,sidebar}={}){
   const button=document.createElement('button');
   button.type='button';
   button.className='document';
@@ -200,8 +207,21 @@ export function fileButton(file){
   const title=document.createElement('strong');
   title.textContent=file.name;
   const size=document.createElement('small');
-  size.textContent=sizeLabel(file.size);
+  const label=ordinal?'第 '+ordinal+' 份':'';
+  const bytes=sizeLabel(file.size);
+  const source=[author,date,time,label,bytes].filter(Boolean).join(' · ');
+  if(ordinal){
+    const order=document.createElement('b');
+    order.className='file-order';
+    order.title='按当前已加载的同名文件发送顺序排列';
+    order.textContent=label;
+    size.append(order,' ');
+  }
+  const detail=[sidebar && author, (sidebar || ordinal) && time, bytes].filter(Boolean).join(' · ');
+  size.append(detail);
+  button.title=file.name+' · '+source;
+  button.setAttribute('aria-label',[file.name,source].join(' · '));
   button.append(ext,title,size);
-  button.onclick=()=>openFile(file);
+  button.onclick=()=>openFile(file,source);
   return button;
 }
